@@ -70,4 +70,7 @@ try{
   await handle.close();
   await rm(lock,{force:true});
  }
+ // Release the IPC channel (if any): an open channel keeps the event loop
+ // alive, so the process could not exit after a shutdown requested over IPC.
+ if(typeof process.disconnect==='function')process.disconnect();
 }
