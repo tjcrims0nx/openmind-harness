@@ -21,6 +21,15 @@ const handle=await open(lock,'wx',0o600).catch(error=>{
 });
 const shutdown=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>shutdown.abort());
+// A parent can also request a graceful shutdown over an IPC channel. This is
+// the reliable mechanism on Windows, where a console signal sent to a
+// detached worker terminates it instead of invoking its handler. No-op
+// when the daemon was not started with an IPC channel.
+if(typeof process.send==='function'){
+ process.on('message',message=>{
+  if(message&&message.type==='omh-shutdown')shutdown.abort();
+ });
+}
 const trace=new TraceJournal(join(state,'audit.jsonl'),{enabled:process.env.OMH_TRACE==='1'});
 let heartbeatWrite;
 let heartbeatTimer;
