@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 import {TaskQueue} from './task-queue.mjs';
 test('enqueue, execute, persist and reload',async()=>{const d=await mkdtemp(join(tmpdir(),'omh-'));try{const file=join(d,'queue.json');const q=await new TaskQueue(file,{echo:async x=>x}).load();await q.enqueue('echo',{a:1});assert.equal((await q.runNext()).status,'completed');const next=await new TaskQueue(file,{echo:async x=>x}).load();assert.deepEqual(next.list()[0].result,{a:1});}finally{await rm(d,{recursive:true,force:true});}});
 test('reject unregistered tasks',async()=>{const d=await mkdtemp(join(tmpdir(),'omh-'));try{const q=await new TaskQueue(join(d,'q.json')).load();await assert.rejects(q.enqueue('shell',{command:'rm -rf /'}),TypeError);}finally{await rm(d,{recursive:true,force:true});}});
@@ -48,4 +49,104 @@ test('worker durably records recovery even when no task is runnable', async t =>
  const {tasks: [task]} = JSON.parse(await readFile(file, 'utf8'));
  assert.equal(task.status, 'failed');
  assert.ok(Number.isFinite(Date.parse(task.finishedAt)));
+});
+
+test('fresh active task is never reclaimed', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const startedAt = new Date().toISOString();
+ await writeFile(file, JSON.stringify({version: 1, tasks: [{
+  id: 'active', kind: 'read', status: 'running', attempts: 1, startedAt, input: {},
+ }]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.equal(queue.list()[0].status, 'running');
+ assert.equal(await queue.runNext(), null);
+ assert.equal(calls, 0);
+ const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+ assert.equal(tasks[0].status, 'running');
+});
+
+test('long-running active task beyond the stale threshold is not duplicated', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ const now = new Date().toISOString();
+ await writeFile(file, JSON.stringify({version: 1, tasks: [{
+  id: 'long-running', kind: 'read', status: 'running', attempts: 1,
+  startedAt: old, lastSeenAt: now, input: {},
+ }]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.equal(queue.list()[0].status, 'running');
+ assert.equal(await queue.runNext(), null);
+ assert.equal(calls, 0);
+ const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+ assert.equal(tasks[0].status, 'running');
+ assert.equal(tasks[0].lastSeenAt, now);
+});
+
+test('genuinely interrupted task recovers with a stale lease or no lease', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ await writeFile(file, JSON.stringify({version: 1, tasks: [
+  {id: 'stale-lease', kind: 'read', status: 'running', attempts: 1, startedAt: old, lastSeenAt: old, input: {}},
+  {id: 'no-lease', kind: 'read', status: 'running', attempts: 1, startedAt: old, input: {}},
+ ]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.deepEqual(queue.list().map(x => x.status), ['queued', 'queued']);
+ const first = await queue.runNext();
+ assert.equal(first.id, 'stale-lease');
+ assert.equal(first.status, 'completed');
+ const second = await queue.runNext();
+ assert.equal(second.id, 'no-lease');
+ assert.equal(second.status, 'completed');
+ assert.equal(calls, 2);
+});
+
+test('running handler refreshes its lease while it executes', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ let calls = 0;
+ const queue = new TaskQueue(file, {slow: async () => { ++calls; await gate; return 'done'; }}, {leaseRefreshMs: 50});
+ await queue.load();
+ await queue.enqueue('slow', {});
+ const running = queue.runNext();
+ let firstSeen;
+ for (let i = 0; i < 100; i++) {
+  const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+  if (tasks[0]?.status === 'running' && tasks[0].lastSeenAt) { firstSeen = tasks[0].lastSeenAt; break; }
+  await delay(50);
+ }
+ assert.ok(firstSeen, 'task was claimed with a lease');
+ let advanced = false;
+ for (let i = 0; i < 100; i++) {
+  const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+  if (tasks[0]?.lastSeenAt && tasks[0].lastSeenAt > firstSeen) { advanced = true; break; }
+  await delay(50);
+ }
+ assert.equal(advanced, true, 'lease did not advance while the handler ran');
+ let secondCalls = 0;
+ const other = new TaskQueue(file, {slow: async () => ++secondCalls}, {leaseRefreshMs: 50});
+ await other.load();
+ assert.equal(other.list()[0].status, 'running');
+ assert.equal(await other.runNext(), null);
+ assert.equal(secondCalls, 0);
+ release();
+ const done = await running;
+ assert.equal(done.status, 'completed');
+ assert.equal(done.result, 'done');
+ assert.equal(calls, 1);
+ assert.equal(secondCalls, 0);
 });
