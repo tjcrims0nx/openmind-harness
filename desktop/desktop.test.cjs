@@ -22,6 +22,7 @@ test('renderer uses isolated sandbox and restricts navigations',()=>{
  assert.match(main,/webSecurity:true/);
  assert.match(main,/setWindowOpenHandler/);
  assert.match(main,/will-navigate/);
+ assert.match(main,/windowRef.loadURL\(dashboardURL \?\?/,'a reopened window loads the running dashboard');
  assert.match(main,/setPermissionRequestHandler/);
  assert.doesNotMatch(main,/--no-sandbox/);
 });

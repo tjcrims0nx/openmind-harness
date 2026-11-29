@@ -164,7 +164,7 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
        return send(403,'Chat submission not authorized');
       let body;
       if(request.method==='POST'){
-       if(request.headers['content-type']?.split(';')[0].trim()!=='application/json')
+       if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')
         return send(415,'JSON required');
        try{body=await readJson(request,22000);}
        catch{return send(400,'Invalid chat payload');}

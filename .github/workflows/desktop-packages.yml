@@ -6,6 +6,7 @@ on:
     paths:
       - 'desktop/**'
       - 'dashboard/**'
+      - 'frontend-next/**'
       - 'modules/**'
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
@@ -14,6 +15,7 @@ on:
     paths:
       - 'desktop/**'
       - 'dashboard/**'
+      - 'frontend-next/**'
       - 'modules/**'
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
@@ -44,6 +46,11 @@ jobs:
           node-version: '24'
       - name: Install desktop build tooling
         run: npm install --no-audit --no-fund
+      - name: Build OpenUI
+        working-directory: frontend-next
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
       - name: Check desktop source and chat contract
         run: node --test desktop.test.cjs
       - name: Package OMH desktop
@@ -74,6 +81,11 @@ jobs:
           node-version: '24'
       - name: Install desktop dependencies
         run: npm install --no-audit --no-fund
+      - name: Build OpenUI
+        working-directory: frontend-next
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
       - name: Install Linux GUI dependencies
         run: |
           sudo apt-get update

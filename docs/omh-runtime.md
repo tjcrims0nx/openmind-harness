@@ -4,11 +4,9 @@ The independent OMH runtime is a **real local CLI** on top of the existing OpenC
 
 ## Native iPadOS client (separate repository)
 
-The [omh-iOS](https://github.com/tjcrims0nx/omh-iOS) development branch `rebrand/omh` hosts an experimental **native UIKit iPad workspace**, tracked in [PR #4](https://github.com/tjcrims0nx/omh-iOS/pull/4). It reads this runtime dashboard's loopback `GET /api/state` JSON and displays native sidebar/detail lists. The browser dashboard remains accessible as a secondary diagnostic screen, and the OpenCode editor remains a separate embedded web view. iPhone uses a different WebKit-first home. The native iPad UI does not replace the OMH daemon, sandbox, MCP or OpenCode runtime.
+The iOS and iPadOS beta ships a native SwiftUI dashboard. The build on commit `7a5ad32` passed the iPad and iPhone simulator checks. The IPA requires signing for installation on a physical device. See the [iOS source PR](https://github.com/tjcrims0nx/omh-iOS/pull/9), [simulator CI run](https://github.com/tjcrims0nx/omh-iOS/actions/runs/46065106092) and [unsigned beta release](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1).
 
-The client presents current state only; task cancellation, writes, plugin controls and approvals must still follow the runtime's existing authorization boundaries. A visible row is not evidence that a task runner or sandbox is operational. The iPad sidebar and header now have adaptive width for rotation and Stage Manager windows, but narrow-window visuals and runtime connectivity require simulator/physical-device testing.
-
-The iOS guest uses a **pinned harness revision** at IPA build time; a new commit here is not automatically deployed into an existing IPA. See the [iPad workspace guide](https://github.com/tjcrims0nx/omh-iOS/blob/rebrand/omh/docs/IPAD_WORKSPACE.md) and [build/release verification](https://github.com/tjcrims0nx/omh-iOS/blob/rebrand/omh/docs/BUILD_AND_VERIFY.md). GitHub Actions builds an **unsigned** IPA. Simulator smoke results and physical-device signing/launch must be checked separately. Linux Bubblewrap isolation must not be inferred from the binary's presence in the emulated guest.
+The iOS guest uses a pinned harness revision at IPA build time. To pick up a harness update, bump that pin and rebuild the guest. The native app uses the guest runtime for task state and OpenCode. Its simulator checks do not establish Bubblewrap enforcement or successful installation on physical devices.
 
 ## Start
 
@@ -25,6 +23,18 @@ Set `OMH_WORKSPACE` to a dedicated absolute workspace if you don't want to use y
 ### Runtime dashboard
 
 Run `node scripts/omh-dashboard.mjs` and open `http://127.0.0.1:4177` on the same machine. The installer also copies this entry point and its assets into the installed runtime. Set `OMH_DASHBOARD_PORT` to change the port.
+
+#### Local dashboard HTTP contract
+
+| Request | Successful response |
+| --- | --- |
+| `GET /api/state` | A snapshot with `version: 1`, runtime collections, `worker.online`, `platform` and `adminActionsAvailable`. HTTP 200 confirms the snapshot is readable. Worker readiness comes from the heartbeat. |
+| `GET /api/session` | A per-server `csrf` token. Fetch a fresh token after the dashboard restarts. |
+| `GET /api/connectors` | Provider IDs and configuration status. |
+| `GET /api/chat` | Chat provider IDs, model names and configuration status. |
+| `POST /api/chat` | Provider ID, model and response text on success. The request accepts `provider` and `messages` with `role` and `content` fields. |
+
+Use the dashboard's loopback origin. For mutations, send `Content-Type: application/json` and `X-OMH-CSRF` from the current session, plus `X-OMH-Admin-Token` for administrator actions. Treat HTTP 403 as an authorization failure and 409 as a state conflict. Chat provider errors use an `error` field when a JSON response is available. Request guards and other dashboard routes may return plain text, so check the status and media type before parsing. New clients should tolerate additional snapshot fields and check the snapshot version.
 
 The dashboard exposes five ordinary, downward-only controls: cancel a queued task, retry a failed `workspace.read` task up to the configured limit, pause an enabled schedule, disable a plugin manifest, and reject a pending skill proposal. Three additional **opt-in administrator actions** are available only when the server starts with a strong `OMH_DASHBOARD_ADMIN_TOKEN`: resume a paused schedule, enable a declarative plugin manifest, or accept/publish a reviewed text skill proposal. Configure a **random token of at least 32 bytes** in the local process environment, then enter that token when the interface prompts during an admin action. The token is never served by `/api/session`, recorded in browser storage, or echoed in HTTP responses.
 

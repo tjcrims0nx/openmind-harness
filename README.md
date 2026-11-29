@@ -49,9 +49,11 @@
 
 Native SwiftUI dashboard with custom providers (custom-openai, custom-anthropic). Sideload the unsigned IPA with your own signing. Built from omh-iOS `7a5ad32`.
 
-[All desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
+**Android — v0.1.0-alpha.1 (native client prototype)**
 
-Select the matching package from the release assets. Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
+The [OMH-Droid release](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1) provides a debug-signed APK for Android 8.0 and later and a `SHA256SUMS.txt` file. The client supports chat with configured HTTPS providers and persistent local conversations. Local agent execution, terminal, MCP and sandboxing are outside this prototype's scope. For the Android terminal-based harness, see the [Termux setup](INSTALL.md).
+
+Select the package for your platform and compare its SHA-256 hash with the value in the [desktop and iOS beta release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1) or Android's `SHA256SUMS.txt`. Desktop and iOS packages are unsigned. See [desktop installation and uninstall instructions](desktop/README.md) for platform details.
 
 ### ⚡ Overview
 
