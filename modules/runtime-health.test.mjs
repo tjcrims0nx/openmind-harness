@@ -67,11 +67,16 @@ test('daemon interrupts a long idle tick and releases its heartbeat and lock', {
 }));
 
 const daemonPath=fileURLToPath(new URL('../scripts/omh-daemon.mjs',import.meta.url));
-test('daemon interrupts a long idle tick on SIGINT and releases its heartbeat and lock', ()=>dir(async d=>{
+test('daemon shuts down gracefully and releases its heartbeat and lock', ()=>dir(async d=>{
  const state=join(d,'state');
+ // SIGINT is the graceful shutdown signal on POSIX. On Windows a console
+ // signal sent to a detached worker terminates it instead of invoking its
+ // handler, so the shutdown is requested over an IPC channel there.
+ const useIpc=process.platform==='win32';
  const child=spawn(process.execPath,[daemonPath],{
   cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
-  stdio:['ignore','ignore','pipe'],detached:true,windowsHide:true
+  stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
+  detached:true,windowsHide:true
  });
  let stderr='';
  child.stderr.on('data',chunk=>{stderr+=chunk;});
@@ -95,10 +100,8 @@ test('daemon interrupts a long idle tick on SIGINT and releases its heartbeat an
    await delay(100);
   }
   assert.notEqual(second.lastSeen,first.lastSeen);
-  // SIGINT is the graceful shutdown signal on Windows; the daemon handles
-  // it on every platform. The child runs detached so the signal is
-  // delivered to its own process group, never to the test runner.
-  child.kill('SIGINT');
+  if(useIpc)child.send({type:'omh-shutdown'});
+  else child.kill('SIGINT');
   const deadline = new AbortController();
   const code = await Promise.race([
    exit,
@@ -117,13 +120,14 @@ test('a replacement worker starts and publishes its own heartbeat after a clean 
  const state=join(d,'state');
  const heartbeatFile=join(state,'daemon-health.json');
  const lockFile=join(state,'daemon.lock');
- // SIGTERM is the graceful shutdown signal on POSIX; SIGINT is the
- // graceful shutdown signal on Windows.
- const signal=process.platform==='win32'?'SIGINT':'SIGTERM';
+ // SIGTERM is the graceful shutdown signal on POSIX; on Windows the
+ // shutdown is requested over an IPC channel (see the test above).
+ const useIpc=process.platform==='win32';
  const spawnWorker=()=>{
   const child=spawn(process.execPath,[daemonPath],{
    cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
-   stdio:['ignore','ignore','pipe'],detached:true,windowsHide:true
+   stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
+   detached:true,windowsHide:true
   });
   let stderr='';
   child.stderr.on('data',chunk=>{stderr+=chunk;});
@@ -146,7 +150,8 @@ test('a replacement worker starts and publishes its own heartbeat after a clean 
   throw Error('worker never reached its idle tick');
  };
  const shutdown=async worker=>{
-  worker.child.kill(signal);
+  if(useIpc)worker.child.send({type:'omh-shutdown'});
+  else worker.child.kill('SIGTERM');
   const deadline=new AbortController();
   const code=await Promise.race([
    worker.exit,
