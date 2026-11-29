@@ -8,7 +8,11 @@ const STALE_MS=15*60*1000;
 const CANCELLATION_POLL_MS=250;
 const DEFAULT_MAX_ATTEMPTS=3;
 export class TaskQueue {
- constructor(file,handlers={}){if(typeof file!=='string'||!file)throw TypeError('File required');this.file=file;this.handlers=handlers;this.tasks=[];}
+ constructor(file,handlers={},{leaseRefreshMs=60000}={}){
+  if(typeof file!=='string'||!file)throw TypeError('File required');
+  if(!Number.isInteger(leaseRefreshMs)||leaseRefreshMs<1)throw TypeError('Invalid lease refresh interval');
+  this.file=file;this.handlers=handlers;this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];
+ }
  async #read(){
   try{
    const data=JSON.parse(await readFile(this.file,'utf8'));
@@ -22,7 +26,13 @@ export class TaskQueue {
  #recover(tasks){
   const now=Date.now();
   return tasks.map(task=>{
-   if(task.status!=='running'||now-Date.parse(task.startedAt)<=STALE_MS)return task;
+   if(task.status!=='running')return task;
+   // A running task is stale only when its liveness lease has gone quiet.
+   // The lease (lastSeenAt) is refreshed while the worker executes; fall back
+   // to startedAt for tasks written before the lease existed. A task with no
+   // usable timestamp is treated as interrupted, as before.
+   const lastSeen=Date.parse(task.lastSeenAt||task.startedAt);
+   if(Number.isFinite(lastSeen)&&now-lastSeen<=STALE_MS)return task;
    const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
     task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
    if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
@@ -146,7 +156,7 @@ export class TaskQueue {
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
-   t.status='running';t.startedAt=new Date().toISOString();t.attempts=(t.attempts||0)+1;
+   t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
    await this.#persist();return structuredClone(t);
   });
@@ -154,6 +164,8 @@ export class TaskQueue {
   const cancellation=new AbortController();
   const stopPolling=new AbortController();
   const monitor=task.cancellable?this.#watchCancellation(task,cancellation,stopPolling.signal):null;
+  const leaseStop=new AbortController();
+  const lease=this.#refreshLease(task,leaseStop);
   let result,error,cancelled=false;
   try{
    const fn=this.handlers[task.kind];
@@ -164,7 +176,9 @@ export class TaskQueue {
    if(!cancelled)error=String(e?.message||e);
   }finally{
    stopPolling.abort();
+   leaseStop.abort();
    await monitor;
+   await lease;
   }
   return this.#locked(async()=>{
    const t=this.tasks.find(x=>x.id===task.id);
@@ -190,6 +204,28 @@ export class TaskQueue {
     }
    }catch{
     // An unavailable snapshot can be retried on the next poll.
+   }
+  }
+ }
+ /** Keep the claimed task's liveness lease fresh while its handler runs. */
+ async #refreshLease(task,stop){
+  while(!stop.signal.aborted){
+   try{
+    await delay(this.leaseRefreshMs,undefined,{signal:stop.signal});
+   }catch{
+    return;
+   }
+   if(stop.signal.aborted)return;
+   try{
+    await this.#locked(async()=>{
+     const t=this.tasks.find(x=>x.id===task.id);
+     // The lease is lost when another worker recovered or reclaimed the task.
+     if(!t||t.status!=='running'||t.attempts!==task.attempts){stop.abort();return;}
+     t.lastSeenAt=new Date().toISOString();
+     await this.#persist();
+    });
+   }catch{
+    // A transient lock or snapshot error leaves the lease to the next refresh.
    }
   }
  }
