@@ -6,25 +6,30 @@ import {setTimeout as delay} from 'node:timers/promises';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
 const STALE_MS=15*60*1000;
 const CANCELLATION_POLL_MS=250;
+const DEFAULT_MAX_ATTEMPTS=3;
 export class TaskQueue {
  constructor(file,handlers={}){if(typeof file!=='string'||!file)throw TypeError('File required');this.file=file;this.handlers=handlers;this.tasks=[];}
- async #read({recover=true}={}){
+ async #read(){
   try{
    const data=JSON.parse(await readFile(this.file,'utf8'));
    if(!Array.isArray(data.tasks))throw Error('Invalid queue');
    return data.tasks.map(t=>{
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
-    if(recover&&t.status==='running'&&(!Number.isFinite(Date.parse(t.startedAt))||
-       Date.now()-Date.parse(t.startedAt)>STALE_MS)){
-     if(t.cancelRequestedAt)return {...t,status:'failed',recovered:true,
-      error:'Worker stopped before confirming cancellation'};
-     return {...t,status:'queued',recovered:true};
-    }
     return t;
    });
   }catch(e){if(e.code==='ENOENT')return [];throw e;}
  }
- async load(){this.tasks=await this.#read();return this;}
+ #recover(tasks){
+  const now=Date.now();
+  return tasks.map(task=>{
+   if(task.status!=='running'||now-Date.parse(task.startedAt)<=STALE_MS)return task;
+   const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
+    task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
+   if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
+   return {...task,status:'queued',recovered:true};
+  });
+ }
+ async load(){this.tasks=this.#recover(await this.#read());return this;}
  async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
  async save(){await this.#persist();}
  async #locked(fn){
@@ -40,7 +45,12 @@ export class TaskQueue {
    }
   }
   if(!h)throw Error('Queue lock unavailable');
-  try{this.tasks=await this.#read();return await fn();}
+  try{
+   const stored=await this.#read();
+   this.tasks=this.#recover(stored);
+   if(this.tasks.some((task,index)=>task!==stored[index]))await this.#persist();
+   return await fn();
+  }
   finally{await h.close();await rm(lock,{force:true});}
  }
  async enqueue(kind,input={}, {idempotencyKey}={}){
@@ -91,7 +101,7 @@ export class TaskQueue {
   });
  }
  /** Explicit retry of a failed task; no unbounded automatic retries. */
- async retry(id,{maxAttempts=3}={}){
+ async retry(id,{maxAttempts=DEFAULT_MAX_ATTEMPTS}={}){
   if(typeof id!=='string'||!id)throw new TypeError('Task id required');
   if(!Number.isInteger(maxAttempts)||maxAttempts<1||maxAttempts>10)throw new RangeError('Invalid retry limit');
   return this.#locked(async()=>{
@@ -172,7 +182,7 @@ export class TaskQueue {
   while(!stop.aborted){
    try{
     await delay(CANCELLATION_POLL_MS,undefined,{signal:stop});
-    const tasks=await this.#read({recover:false});
+    const tasks=await this.#read();
     const current=tasks.find(item=>item.id===task.id);
     if(!stop.aborted&&current?.status==='running'&&current.attempts===task.attempts&&current.cancelRequestedAt){
      controller.abort();
