@@ -41,6 +41,8 @@
 | 🍎 macOS Apple Silicon (arm64) | `.dmg` / `.zip` | [macOS packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 | 🐧 Linux x86_64 / amd64 | `.AppImage` / `.deb` | [Linux packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 
+The published beta macOS ZIP and Linux DEB contain the classic dashboard. OpenUI is available when built from source. See the [desktop source instructions](desktop/README.md#run-from-source).
+
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
 | Platform | Package | Download |
