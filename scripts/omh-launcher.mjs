@@ -50,6 +50,10 @@ child.once('exit',(code,signal)=>{
  if(!shuttingDown)exitCode=code??1;
  else if(code!==null)exitCode=code;
  process.exitCode=exitCode;
+ // Release the IPC channel to the parent (if any): an open channel keeps the
+ // event loop alive, so the launcher could not exit after the daemon did.
+ // This is what bit the daemon before; the launcher needs the same release.
+ if(typeof process.disconnect==='function')process.disconnect();
 });
 child.once('error',error=>{
  process.stderr.write('OMH launcher: daemon failed to start: '+error.message+'\n');
