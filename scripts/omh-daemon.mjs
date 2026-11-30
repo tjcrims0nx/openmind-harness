@@ -15,31 +15,62 @@ if(!Number.isInteger(tickMs)||tickMs<1000||tickMs>60000)throw Error('OMH_TICK_MS
 await mkdir(state,{recursive:true});
 const lock=join(state,'daemon.lock');
 const heartbeatFile=join(state,'daemon-health.json');
-let handle;
-try{handle=await open(lock,'wx',0o600);await handle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));}
-catch(e){throw new Error('OMH daemon already locked; verify no live worker before removing daemon.lock: '+e.message);}
-let running=true;
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{running=false;});
+const handle=await open(lock,'wx',0o600).catch(error=>{
+ if(error.code!=='EEXIST')throw error;
+ throw new Error('OMH daemon already locked; verify no live worker before removing daemon.lock',{cause:error});
+});
+const shutdown=new AbortController();
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>shutdown.abort());
+// A parent can also request a graceful shutdown over an IPC channel. This is
+// the reliable mechanism on Windows, where a console signal sent to a
+// detached worker terminates it instead of invoking its handler. No-op
+// when the daemon was not started with an IPC channel.
+if(typeof process.send==='function'){
+ process.on('message',message=>{
+  if(message&&message.type==='omh-shutdown')shutdown.abort();
+ });
+}
 const trace=new TraceJournal(join(state,'audit.jsonl'),{enabled:process.env.OMH_TRACE==='1'});
-let heartbeatBusy=false;
-const heartbeat=async()=>{
- if(heartbeatBusy)return;
- heartbeatBusy=true;
- try{await writeHeartbeat(heartbeatFile);}
- catch(error){process.stderr.write('OMH heartbeat error: '+String(error?.code||error?.name)+'\n');}
- finally{heartbeatBusy=false;}
+let heartbeatWrite;
+let heartbeatTimer;
+const heartbeat=()=>{
+ if(heartbeatWrite)return heartbeatWrite;
+ heartbeatWrite=writeHeartbeat(heartbeatFile)
+  .catch(error=>process.stderr.write('OMH heartbeat error: '+String(error?.code||error?.name)+'\n'))
+  .finally(()=>{heartbeatWrite=undefined;});
+ return heartbeatWrite;
 };
-await heartbeat();
-const heartbeatTimer=setInterval(heartbeat,2000);
 try{
+ await handle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+ await heartbeat();
+ heartbeatTimer=setInterval(heartbeat,2000);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
  const scheduler=await new Scheduler(join(state,'schedules.json'),queue).load();
- while(running){
+ while(!shutdown.signal.aborted){
   try{
    await scheduler.tick();
+   if(shutdown.signal.aborted)break;
    const task=await queue.runNext();
    if(task){await trace.record('task.finished',{id:task.id,kind:task.kind,status:task.status,error:task.error});for(const event of task.result?.events||[])await trace.record('agent.event',event);}
   }catch(e){process.stderr.write('OMH daemon: '+e.message+'\n');}
-  if(running)await delay(tickMs);
+  try{
+   await delay(tickMs,undefined,{signal:shutdown.signal});
+  }catch(error){
+   if(error.name!=='AbortError')throw error;
+  }
  }
-}finally{clearInterval(heartbeatTimer);await handle.close();await rm(lock,{force:true});await clearHeartbeat(heartbeatFile);}
+}finally{
+ clearInterval(heartbeatTimer);
+ // Drain any in-flight write before clearing the heartbeat. Retain the lock
+ // until cleanup completes so a replacement worker's heartbeat stays intact.
+ try{
+  await heartbeatWrite;
+  await clearHeartbeat(heartbeatFile);
+ }finally{
+  await handle.close();
+  await rm(lock,{force:true});
+ }
+ // Release the IPC channel (if any): an open channel keeps the event loop
+ // alive, so the process could not exit after a shutdown requested over IPC.
+ if(typeof process.disconnect==='function')process.disconnect();
+}
