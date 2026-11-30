@@ -330,7 +330,7 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
     });
   }catch(error){
     if(error.code==='EADDRINUSE'){
-      const clear=new Error(`OMH dashboard port ${port} on ${HOST} is already in use by another process (possibly another OMH dashboard). Stop the other process or set OMH_DASHBOARD_PORT to a free port. No runtime state was changed.`);
+      const clear=new Error(`OMH dashboard port ${port} on ${HOST} is already in use (EADDRINUSE) by another process (possibly another OMH dashboard). Stop the other process or set OMH_DASHBOARD_PORT to a free port. No runtime state was changed.`);
       clear.code='EADDRINUSE';
       throw clear;
     }
