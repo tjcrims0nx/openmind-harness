@@ -1,9 +1,9 @@
 /** Durable, single-executor-per-task queue with atomic file locks. */
 import {readFile,writeFile,rename,mkdir,open,rm,stat} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {dirname,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {quarantineCorruptFile} from './state-recovery.mjs';
+import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
 const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
@@ -13,23 +13,38 @@ export class TaskQueue {
  constructor(file,handlers={},{leaseRefreshMs=60000}={}){
   if(typeof file!=='string'||!file)throw TypeError('File required');
   if(!Number.isInteger(leaseRefreshMs)||leaseRefreshMs<1)throw TypeError('Invalid lease refresh interval');
-  this.file=file;this.handlers=handlers;this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];
+  this.file=file;this.handlers=handlers;this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];this.recovered=false;this.quarantined=null;
  }
- async #read(){
+ // Read assuming the caller holds the queue lock. Only a parse/shape
+ // failure is corruption (quarantine, start empty); any other read error
+ // is operational and fails closed, unquarantined.
+ async #readLocked(){
+  let raw;
+  try{raw=await readFile(this.file,'utf8');}
+  catch(e){if(e.code==='ENOENT')return [];throw operationalReadError(this.file,e);}
+  let data;
   try{
-   const data=JSON.parse(await readFile(this.file,'utf8'));
+   data=JSON.parse(raw);
    if(!Array.isArray(data.tasks))throw Error('Invalid queue');
    return data.tasks.map(t=>{
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
     return t;
    });
   }catch(e){
-   if(e.code==='ENOENT')return [];
-   // A corrupt queue file must not crash the process or lose data:
-   // quarantine it (rename aside) and start from an empty queue.
-   await quarantineCorruptFile(this.file);
+   if(!isCorruptStateError(e))throw e;
+   const dest=await quarantineCorruptFile(this.file,raw);
+   if(dest){this.recovered=true;this.quarantined=basename(dest);}
    return [];
   }
+ }
+ // Read-only snapshot for polling (cancellation watch): never quarantines.
+ // A corrupt or unreadable snapshot is retried on the next poll.
+ async #readSnapshot(){
+  try{
+   const data=JSON.parse(await readFile(this.file,'utf8'));
+   if(!Array.isArray(data.tasks))return [];
+   return data.tasks.filter(t=>t&&STATES.has(t.status)&&typeof t.id==='string'&&typeof t.kind==='string');
+  }catch{return [];}
  }
  #recover(tasks){
   const now=Date.now();
@@ -75,7 +90,7 @@ export class TaskQueue {
    return true;
   }
  }
- async load(){this.tasks=this.#recover(await this.#read());return this;}
+ async load(){return this.#locked(async()=>this);}
  async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
  async save(){await this.#persist();}
  async #locked(fn){
@@ -92,7 +107,7 @@ export class TaskQueue {
   }
   if(!h)throw Error('Queue lock unavailable');
   try{
-   const stored=await this.#read();
+   const stored=await this.#readLocked();
    this.tasks=this.#recover(stored);
    if(this.tasks.some((task,index)=>task!==stored[index]))await this.#persist();
    return await fn();
@@ -232,7 +247,7 @@ export class TaskQueue {
   while(!stop.aborted){
    try{
     await delay(CANCELLATION_POLL_MS,undefined,{signal:stop});
-    const tasks=await this.#read();
+    const tasks=await this.#readSnapshot();
     const current=tasks.find(item=>item.id===task.id);
     if(!stop.aborted&&current?.status==='running'&&current.attempts===task.attempts&&current.cancelRequestedAt){
      controller.abort();

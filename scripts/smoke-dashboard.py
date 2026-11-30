@@ -250,13 +250,18 @@ def run(root):
 
             # A damaged store is quarantined and the dashboard recovers
             # automatically (Connected, empty queue), preserving the corrupt
-            # file aside; restoring the file brings the tasks back.
+            # file aside — but it must show a recovery warning, not imply
+            # a healthy empty queue. The warning persists until the
+            # quarantined file is cleared; restoring the tasks file and
+            # clearing the quarantine brings the tasks back and clears it.
             path = root / "state/tasks.json"
             previous = path.read_bytes()
             path.write_text("{")
             page.locator("#refresh").click()
             expect(page.locator("#connection")).to_have_text("Connected")
             expect(page.locator("#task-count")).to_have_text("0")
+            expect(page.get_by_role("alert")).to_contain_text("State recovered")
+            expect(page.get_by_role("alert")).to_contain_text("tasks.json")
             quarantined = list((root / "state").glob("tasks.json.corrupt-*"))
             assert len(quarantined) == 1, quarantined
             assert quarantined[0].read_bytes() == b"{"
@@ -264,6 +269,14 @@ def run(root):
             page.locator("#refresh").click()
             expect(page.locator("#connection")).to_have_text("Connected")
             expect(page.locator("#task-count")).to_have_text("6")
+            # Warning persists while the quarantined file is still on disk.
+            expect(page.get_by_role("alert")).to_contain_text("State recovered")
+            for q in quarantined:
+                q.unlink()
+            page.locator("#refresh").click()
+            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.locator("#task-count")).to_have_text("6")
+            expect(page.get_by_role("alert")).to_be_hidden()
             assert not errors, errors
             browser.close()
     finally:

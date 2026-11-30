@@ -1,28 +1,31 @@
 /** Declarative plugin studio: review, register and toggle plugin capabilities. */
 import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
-import {dirname} from 'node:path';
+import {dirname,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {withStateLock} from './state-lock.mjs';
-import {quarantineCorruptFile} from './state-recovery.mjs';
+import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
 const valid=x=>typeof x==='string'&&/^[a-z][a-z0-9.-]{1,63}$/.test(x);
 export class PluginRegistry {
- constructor(file){if(!file)throw TypeError('Plugin registry path required');this.file=file;this.plugins=[];}
- async load(){
-  try{
-   const d=JSON.parse(await readFile(this.file,'utf8'));
-   if(!Array.isArray(d.plugins))throw Error('Invalid plugin manifest store');
-   this.plugins=d.plugins;
-  }catch(e){
-   if(e.code==='ENOENT'){this.plugins=[];return this;}
-   // A corrupt plugin registry must not crash the process or lose data:
-   // quarantine it (rename aside) and start from an empty registry.
-   await quarantineCorruptFile(this.file);
+ constructor(file){if(!file)throw TypeError('Plugin registry path required');this.file=file;this.plugins=[];this.recovered=false;this.quarantined=null;}
+ async #loadLocked(){
+  let raw;
+  try{raw=await readFile(this.file,'utf8');}
+  catch(e){if(e.code==='ENOENT'){this.plugins=[];return this;}throw operationalReadError(this.file,e);}
+  let d;
+  try{d=JSON.parse(raw);if(!Array.isArray(d.plugins))throw Error('Invalid plugin manifest store');}
+  catch(e){
+   if(!isCorruptStateError(e))throw e;
+   const dest=await quarantineCorruptFile(this.file,raw);
+   if(dest){this.recovered=true;this.quarantined=basename(dest);}
    this.plugins=[];
+   return this;
   }
+  this.plugins=d.plugins;
   return this;
  }
+ async load(){return withStateLock(this.file,async()=>this.#loadLocked());}
  async save(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,plugins:this.plugins},null,2),{mode:0o600});await rename(tmp,this.file);}
- async #transaction(change){return withStateLock(this.file,async()=>{await this.load();const result=await change();await this.save();return result;});}
+ async #transaction(change){return withStateLock(this.file,async()=>{await this.#loadLocked();const result=await change();await this.save();return result;});}
  async register({name,version,description='',capabilities=[],approved=false}={}){
   if(approved!==true)throw Error('Plugin installation requires approval');
   if(!valid(name)||typeof version!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)||typeof description!=='string'||description.length>1000||!Array.isArray(capabilities)||capabilities.length>100||!capabilities.every(valid))throw TypeError('Invalid plugin manifest');

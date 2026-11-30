@@ -525,9 +525,17 @@ async function load() {
     renderView();
     $('#connection').textContent = 'Connected';
     // Provider chat connectivity is independent from worker telemetry.
-    $('#health-title').textContent = 'Harness online';
     document.body.dataset.online = 'true';
-    $('#error').hidden = true;
+    // A quarantined store starts empty, so a Connected dashboard with an
+    // empty queue must not look healthy: show the recovery warning.
+    if (state.recovery && state.recovery.warning) {
+      $('#health-title').textContent = 'Harness online — state recovered';
+      $('#error').textContent = state.recovery.warning;
+      $('#error').hidden = false;
+    } else {
+      $('#health-title').textContent = 'Harness online';
+      $('#error').hidden = true;
+    }
   } catch (error) {
     $('#connection').textContent = 'Offline';
     // A disconnected worker must not hide an available hosted chat provider.
