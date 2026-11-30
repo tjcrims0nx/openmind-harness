@@ -240,12 +240,12 @@ async function crashWhileHoldingGate(lock){
  const closed=once(child,'close');
  const deadline=new AbortController();
  try{
-  const result=await Promise.race([
+  const [message]=await Promise.race([
    once(child,'message'),
    closed.then(()=>{throw Error('Gate owner exited before the crash checkpoint');}),
    delay(10000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Gate checkpoint timed out');}),
   ]);
-  assert.deepEqual(result,['gate acquired']);
+  assert.equal(message,'gate acquired');
   const gate=lock+'.acquire.d';
   const [marker]=await readdir(gate);
   assert.equal(JSON.parse(await readFile(join(gate,marker),'utf8')).pid,child.pid);
