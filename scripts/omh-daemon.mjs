@@ -16,12 +16,7 @@ if(!Number.isInteger(tickMs)||tickMs<1000||tickMs>60000)throw Error('OMH_TICK_MS
 await mkdir(state,{recursive:true});
 const lock=join(state,'daemon.lock');
 const heartbeatFile=join(state,'daemon-health.json');
-// Acquire the daemon lock, serialized with every other startup.
-// A stale lock is reclaimed only when its owner is provably dead, and
-// the reclaim is atomic (rename-to-claim), so it can never remove a
-// newly acquired lock. A live owner — or a lock whose owner cannot be
-// determined — still blocks startup.
-const handle=await acquireDaemonLock(lock);
+await acquireDaemonLock(lock);
 const shutdown=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>shutdown.abort());
 // The shutdown message must match exactly: a plain object whose only own
@@ -49,8 +44,6 @@ const heartbeat=()=>{
  return heartbeatWrite;
 };
 try{
- // The winner's pid is already written into the lock by
- // acquireDaemonLock, before the recovery lock was released.
  await heartbeat();
  heartbeatTimer=setInterval(heartbeat,2000);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
@@ -76,7 +69,6 @@ try{
   await heartbeatWrite;
   await clearHeartbeat(heartbeatFile);
  }finally{
-  await handle.close();
   await rm(lock,{force:true});
  }
  // Release the IPC channel (if any): an open channel keeps the event loop

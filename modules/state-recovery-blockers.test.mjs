@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,writeFile,mkdir,readdir,stat,rename} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile,mkdir,readdir,stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
@@ -12,7 +12,7 @@ import {TraceJournal} from './trace-journal.mjs';
 import {quarantineCorruptFile} from './state-recovery.mjs';
 import {readHeartbeat} from './runtime-health.mjs';
 import {readState} from '../scripts/omh-dashboard.mjs';
-import {reclaimStaleLock,acquireDaemonLock} from './daemon-lock.mjs';
+import {acquireDaemonLock} from './daemon-lock.mjs';
 
 const dir=async(fn)=>{const d=await mkdtemp(join(tmpdir(),'omh-blockers-'));try{return await fn(d);}finally{await rm(d,{recursive:true,force:true});}};
 
@@ -162,51 +162,72 @@ test('blocker 6: quarantine diagnostics contain no absolute filesystem path',()=
  assert.ok(stderr.includes('memory.json'),'diagnostic must still name the store');
 }));
 
-// --- Blocker 1: simultaneous startups must not both acquire the daemon lock ---
-// EVIDENCE NOTE (2026-11-30, per Taylor's review): the deterministic
-// interleaving test below is the meaningful proof for this race. It
-// forces the exact interleaving — a live lock appearing after the
-// reclaim has already decided its owner is dead — and the old
-// unconditional `rm` would delete that live lock, so the test FAILS
-// against the original implementation and PASSES against the fix.
-// The concurrent-spawn test after it is timing-based only: it passed
-// 6/6 against the original implementation, because the read-check-rm
-// race window is only microseconds wide and does not reproduce
-// reliably by timing alone. Keep both tests — the deterministic one
-// proves the bug, the concurrent one proves the fixed code survives
-// real simultaneous startups — but do not treat a concurrent-test
-// pass as proof the race is gone on its own.
-test('blocker 1: a live lock appearing mid-reclaim survives the reclaim',()=>dir(async d=>{
+test('a lock appearing just before publication is preserved',()=>dir(async d=>{
  const lock=join(d,'daemon.lock');
- const dead=await (async()=>{const p=spawn(process.execPath,['-e','']);await new Promise(r=>p.once('close',r));return p.pid;})();
- await writeFile(lock,JSON.stringify({pid:dead,startedAt:new Date().toISOString()}));
- const live=JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()});
- // Interleave: after the reclaim has decided the owner is dead, a live
- // owner acquires the lock path. The reclaim must not remove it.
- const reclaimed=await reclaimStaleLock(lock,{onChecked:async()=>{await writeFile(lock,live);}});
- assert.equal(reclaimed,true,'dead owner was reclaimed');
- assert.equal(await readFile(lock,'utf8'),live,'live lock was deleted by the reclaim');
- assert.equal((await readdir(d)).filter(n=>n.includes('.claim-')).length,0);
- // A live lock is never reclaimed, and an unparseable lock is never reclaimed.
- assert.equal(await reclaimStaleLock(lock),false);
+ await writeFile(lock,JSON.stringify({pid:await deadPid()}));
+ const live=JSON.stringify({pid:process.pid});
+ await assert.rejects(acquireDaemonLock(lock,{onBeforePublish:()=>writeFile(lock,live)}),/already locked/);
  assert.equal(await readFile(lock,'utf8'),live);
- await writeFile(lock,'{broken');
- assert.equal(await reclaimStaleLock(lock),false);
- assert.equal(await readFile(lock,'utf8'),'{broken');
- // A dead lock is reclaimed and the path is freed.
- await writeFile(lock,JSON.stringify({pid:dead,startedAt:new Date().toISOString()}));
- assert.equal(await reclaimStaleLock(lock),true);
- await assert.rejects(readFile(lock),{code:'ENOENT'});
+ assert.deepEqual(await readdir(d),['daemon.lock']);
 }));
+
+test('a hard-link error never replaces the destination with a rename',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const live=JSON.stringify({pid:process.pid});
+ await assert.rejects(acquireDaemonLock(lock,{publishLink:async(source,destination)=>{
+  assert.equal(JSON.parse(await readFile(source,'utf8')).pid,process.pid);
+  await writeFile(destination,live);
+  throw Object.assign(new Error('Hard links unavailable'),{code:'EPERM'});
+ }}),{code:'EPERM'});
+ assert.equal(await readFile(lock,'utf8'),live);
+}));
+
+test('a delayed abandoned-gate contender preserves the replacement owner',{timeout:10000},()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const gate=lock+'.acquire.d';
+ await mkdir(gate);
+ await writeFile(join(gate,'owner-'+await deadPid()+'-00000000-0000-4000-8000-000000000000'),'');
+ let observed, resume;
+ const inspected=new Promise(resolve=>{observed=resolve;});
+ const paused=new Promise(resolve=>{resume=resolve;});
+ const delayed=assert.rejects(acquireDaemonLock(lock,{retries:10,delayMs:1,onAbandonedGate:async()=>{
+  observed();
+  await paused;
+ }}),/recovery in progress/);
+ try{
+  await inspected;
+  await acquireDaemonLock(lock,{onBeforePublish:async()=>{
+   const marker=await readdir(gate);
+   resume();
+   await delayed;
+   assert.deepEqual(await readdir(gate),marker);
+   await assert.rejects(readFile(lock),{code:'ENOENT'});
+  }});
+  assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+ }finally{
+  resume();
+  await delayed;
+ }
+}));
+
+test('an empty abandoned gate can recover and unknown daemon owners still block',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ await mkdir(lock+'.acquire.d');
+ await writeFile(lock,'{broken');
+ await assert.rejects(acquireDaemonLock(lock),/already locked/);
+ assert.equal(await readFile(lock,'utf8'),'{broken');
+ await rm(lock);
+ await acquireDaemonLock(lock);
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+}));
+
 const daemonPath=fileURLToPath(new URL('../scripts/omh-daemon.mjs',import.meta.url));
 const deadPid=async()=>{
  const probe=spawn(process.execPath,['-e','']);
  await new Promise(resolve=>probe.once('close',resolve));
  return probe.pid;
 };
-// Timing-based only: this test passed 6/6 against the original
-// implementation (see the evidence note above the deterministic test).
-// It is kept as a real-startup sanity check, not as the race proof.
+// Exercise actual concurrent daemon subprocesses in addition to the forced interleaving.
 test('blocker 1: only one of many simultaneous startups with a stale lock wins',()=>dir(async d=>{
  const state=join(d,'state');
  await mkdir(state,{recursive:true});
