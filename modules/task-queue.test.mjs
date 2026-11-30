@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {spawn} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -149,4 +150,76 @@ test('running handler refreshes its lease while it executes', async t => {
  assert.equal(done.result, 'done');
  assert.equal(calls, 1);
  assert.equal(secondCalls, 0);
+});
+
+test('stale lease with a live worker is never reclaimed', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ // The owning worker is this test process itself, so it is alive even though
+ // its lease went stale (as it would if its event loop were blocked).
+ await writeFile(file, JSON.stringify({version: 1, tasks: [{
+  id: 'blocked-worker', kind: 'read', status: 'running', attempts: 1,
+  startedAt: old, lastSeenAt: old, workerPid: process.pid, input: {},
+ }]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.equal(queue.list()[0].status, 'running');
+ assert.equal(await queue.runNext(), null);
+ assert.equal(calls, 0);
+ const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+ assert.equal(tasks[0].status, 'running');
+ assert.equal(tasks[0].workerPid, process.pid);
+});
+
+test('stale lease with a dead worker is reclaimed', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ // A pid that is guaranteed dead: spawn a process and wait for it to exit.
+ const dead = spawn(process.execPath, ['--version']);
+ const deadPid = dead.pid;
+ await new Promise(resolve => dead.on('exit', resolve));
+ assert.throws(() => process.kill(deadPid, 0), {code: 'ESRCH'});
+ await writeFile(file, JSON.stringify({version: 1, tasks: [
+  {id: 'dead-worker', kind: 'read', status: 'running', attempts: 1, startedAt: old, lastSeenAt: old, workerPid: deadPid, input: {}},
+  {id: 'dead-worker-exhausted', kind: 'read', status: 'running', attempts: 3, startedAt: old, lastSeenAt: old, workerPid: deadPid, input: {}},
+ ]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.deepEqual(queue.list().map(x => x.status), ['queued', 'failed']);
+ const first = await queue.runNext();
+ assert.equal(first.id, 'dead-worker');
+ assert.equal(first.status, 'completed');
+ assert.equal(first.attempts, 2);
+ assert.equal(await queue.runNext(), null);
+ assert.equal(calls, 1);
+ const {tasks} = JSON.parse(await readFile(file, 'utf8'));
+ assert.equal(tasks.find(x => x.id === 'dead-worker-exhausted').status, 'failed');
+ assert.match(tasks.find(x => x.id === 'dead-worker-exhausted').error, /attempt limit/i);
+});
+
+test('stale lease without a worker pid is reclaimed', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ // Tasks written before the worker-pid guard existed carry no workerPid;
+ // they fall back to lease-only recovery.
+ await writeFile(file, JSON.stringify({version: 1, tasks: [{
+  id: 'legacy', kind: 'read', status: 'running', attempts: 1,
+  startedAt: old, lastSeenAt: old, input: {},
+ }]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.equal(queue.list()[0].status, 'queued');
+ const result = await queue.runNext();
+ assert.equal(result.id, 'legacy');
+ assert.equal(result.status, 'completed');
+ assert.equal(calls, 1);
 });

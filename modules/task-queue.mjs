@@ -33,11 +33,27 @@ export class TaskQueue {
    // usable timestamp is treated as interrupted, as before.
    const lastSeen=Date.parse(task.lastSeenAt||task.startedAt);
    if(Number.isFinite(lastSeen)&&now-lastSeen<=STALE_MS)return task;
+   // A stale lease alone does not prove the worker stopped: a blocked event
+   // loop can stop the lease refresh while the worker is still alive. Only
+   // reclaim when the owning worker process is gone. Tasks without a worker
+   // pid (written before the guard existed) fall back to lease-only recovery.
+   if(Number.isInteger(task.workerPid)&&task.workerPid>0&&this.#workerAlive(task.workerPid))return task;
    const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
     task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
    if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
    return {...task,status:'queued',recovered:true};
   });
+ }
+ // Signal 0 checks whether a process exists without delivering a signal.
+ // ESRCH means the worker is gone; EPERM (or any other error) means it is
+ // alive or its state is uncertain, so treat it as alive — never reclaim
+ // on uncertainty.
+ #workerAlive(pid){
+  try{process.kill(pid,0);return true;}
+  catch(error){
+   if(error&&error.code==='ESRCH')return false;
+   return true;
+  }
  }
  async load(){this.tasks=this.#recover(await this.#read());return this;}
  async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
@@ -156,7 +172,7 @@ export class TaskQueue {
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
-   t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.attempts=(t.attempts||0)+1;
+   t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
    await this.#persist();return structuredClone(t);
   });
