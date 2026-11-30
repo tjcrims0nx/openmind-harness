@@ -114,5 +114,16 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).hr
  const port=Number(process.env.OMH_LIVE_PORT??4188);
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid OMH_LIVE_PORT');
  const server=createLiveBridge();
- server.listen(port,'127.0.0.1',()=>console.log('OMH live gateway listening on 127.0.0.1:'+port));
+ // Report an occupied port cleanly instead of crashing with a raw stack
+ // trace: the operator needs the port and the remedy, not a Node dump.
+ const onError=error=>{
+  if(error.code==='EADDRINUSE'){
+   process.stderr.write(`OMH live gateway: port ${port} on 127.0.0.1 is already in use by another process (possibly another OMH live gateway). Stop the other process or set OMH_LIVE_PORT to a free port. No runtime state was changed.\n`);
+   process.exitCode=1;
+   return;
+  }
+  throw error;
+ };
+ server.once('error',onError);
+ server.listen(port,'127.0.0.1',()=>{server.removeListener('error',onError);console.log('OMH live gateway listening on 127.0.0.1:'+port);});
 }
