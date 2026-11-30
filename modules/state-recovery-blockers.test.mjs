@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile,mkdir,readdir,stat} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import {join,basename} from 'node:path';
@@ -227,19 +228,67 @@ const deadPid=async()=>{
  await new Promise(resolve=>probe.once('close',resolve));
  return probe.pid;
 };
-// Exercise actual concurrent daemon subprocesses in addition to the forced interleaving.
-test('blocker 1: only one of many simultaneous startups with a stale lock wins',()=>dir(async d=>{
+async function crashWhileHoldingGate(lock){
+ const moduleURL=new URL('./daemon-lock.mjs',import.meta.url).href;
+ const child=spawn(process.execPath,['--input-type=module','-e',`
+  import {acquireDaemonLock} from ${JSON.stringify(moduleURL)};
+  await acquireDaemonLock(process.argv[1],{onBeforePublish:()=>{
+   process.send('gate acquired');
+   return new Promise(()=>{setInterval(()=>{},1000);});
+  }});
+ `,lock],{stdio:['ignore','ignore','inherit','ipc'],windowsHide:true});
+ const closed=once(child,'close');
+ const deadline=new AbortController();
+ try{
+  const result=await Promise.race([
+   once(child,'message'),
+   closed.then(()=>{throw Error('Gate owner exited before the crash checkpoint');}),
+   delay(10000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Gate checkpoint timed out');}),
+  ]);
+  assert.deepEqual(result,['gate acquired']);
+  const gate=lock+'.acquire.d';
+  const [marker]=await readdir(gate);
+  assert.equal(JSON.parse(await readFile(join(gate,marker),'utf8')).pid,child.pid);
+  assert.equal(child.kill('SIGKILL'),true);
+  const [code]=await closed;
+  assert.notEqual(code,0,'worker must exit without normal cleanup');
+  assert.deepEqual(await readdir(gate),[marker]);
+  await assert.rejects(readFile(lock),{code:'ENOENT'});
+ }finally{
+  deadline.abort();
+  if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  await closed;
+ }
+}
+
+const recoveryScenarios=[
+ ['stale daemon lock',async lock=>writeFile(lock,JSON.stringify({pid:await deadPid()}))],
+ ['crash while holding the recovery gate',crashWhileHoldingGate],
+];
+for(const [scenario,prepare] of recoveryScenarios){
+test('exactly one daemon starts after '+scenario,{timeout:40000},()=>dir(async d=>{
  const state=join(d,'state');
  await mkdir(state,{recursive:true});
- const pid=await deadPid();
- await writeFile(join(state,'daemon.lock'),JSON.stringify({pid,startedAt:new Date(Date.now()-3600000).toISOString()}));
+ const workspaceFile=join(d,'workspace.txt');
+ const credentialFile=join(state,'credentials.json');
+ const workspaceBytes=Buffer.from('workspace fixture\n');
+ const credentialBytes=Buffer.from('{"key":"placeholder-only"}\n');
+ await writeFile(workspaceFile,workspaceBytes);
+ await writeFile(credentialFile,credentialBytes);
+ await prepare(join(state,'daemon.lock'));
  const useIpc=process.platform==='win32';
  const starters=Array.from({length:8},()=>spawn(process.execPath,[daemonPath],{
   cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
   stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
   detached:true,windowsHide:true
  }));
- const killAll=async()=>{for(const c of starters){if(c.exitCode===null){try{c.kill('SIGKILL');}catch{}} }await Promise.all(starters.map(c=>c.exitCode!==null?Promise.resolve():new Promise(r=>c.once('close',r))));};
+ const exitsByChild=new Map(starters.map(child=>[child,once(child,'close')]));
+ const killAll=async()=>{
+  for(const child of starters){
+   if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  }
+  await Promise.all(exitsByChild.values());
+ };
  try{
   // Wait until all but one starter have exited (the winner stays alive).
   // Losers exit quickly on the lock; the bound is generous (20s) because
@@ -263,9 +312,18 @@ test('blocker 1: only one of many simultaneous startups with a stale lock wins',
   // Clean up the winner.
   const winner=alive[0];
   if(useIpc)winner.send({type:'omh-shutdown'});else winner.kill('SIGINT');
-  await Promise.race([new Promise(r=>winner.once('close',r)),delay(5000).then(()=>{throw Error('winner shutdown timed out');})]);
+  const deadline=new AbortController();
+  const [code]=await Promise.race([
+   exitsByChild.get(winner),
+   delay(5000,undefined,{signal:deadline.signal}).then(()=>{throw Error('winner shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0);
+  assert.deepEqual(await readFile(workspaceFile),workspaceBytes);
+  assert.deepEqual(await readFile(credentialFile),credentialBytes);
+  assert.ok(!(await readdir(state)).some(name=>name.startsWith('daemon.lock.acquire.d')));
   await assert.rejects(readFile(join(state,'daemon.lock')),{code:'ENOENT'});
  }finally{
   await killAll();
  }
 }));
+}
