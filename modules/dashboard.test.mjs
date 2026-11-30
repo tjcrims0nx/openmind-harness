@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp, rm} from 'node:fs/promises';
-import {request} from 'node:http';
+import {createServer, request} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
-import {createDashboardServer} from '../scripts/omh-dashboard.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
+import {createDashboardServer, startDashboardServer} from '../scripts/omh-dashboard.mjs';
 import {PluginRegistry} from './plugin-registry.mjs';
 import {SkillProposalStore} from './skill-proposals.mjs';
 import {MemoryStore} from './memory.mjs';
@@ -99,4 +102,57 @@ test('dashboard reads runtime stores over loopback without leaking task or note 
   denied.resume();
   assert.equal(denied.statusCode, 403);
   assert.equal((await fetch(base + '/tasks.json')).status, 404);
+});
+
+test('dashboard reports a clear error when its port is already in use', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'omh-dashboard-port-'));
+  t.after(() => rm(state, {recursive: true, force: true}));
+  // Occupy a port with a throwaway server so the dashboard cannot bind it.
+  const occupier = createServer((req, res) => { res.end('occupied'); });
+  await new Promise(resolve => occupier.listen(0, '127.0.0.1', resolve));
+  const port = occupier.address().port;
+  try {
+    let caught;
+    try { await startDashboardServer(state, {port}); }
+    catch (error) { caught = error; }
+    assert.ok(caught, 'dashboard started on an occupied port');
+    assert.equal(caught.code, 'EADDRINUSE');
+    assert.match(caught.message, new RegExp(String(port)));
+    assert.match(caught.message, /already in use/);
+    assert.match(caught.message, /OMH_DASHBOARD_PORT/);
+  } finally {
+    await new Promise(resolve => occupier.close(resolve));
+  }
+});
+
+test('dashboard CLI exits cleanly with a clear message when its port is already in use', async t => {
+  const state = await mkdtemp(join(tmpdir(), 'omh-dashboard-cli-'));
+  t.after(() => rm(state, {recursive: true, force: true}));
+  const occupier = createServer((req, res) => { res.end('occupied'); });
+  await new Promise(resolve => occupier.listen(0, '127.0.0.1', resolve));
+  const port = occupier.address().port;
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/omh-dashboard.mjs', import.meta.url))], {
+    env: {...process.env, OMH_WORKSPACE: state, OMH_STATE_DIR: state, OMH_DASHBOARD_PORT: String(port)},
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const exit = new Promise(resolve => child.once('close', resolve));
+  try {
+    const code = await Promise.race([
+      exit,
+      delay(10000).then(() => { throw Error('dashboard CLI did not exit'); }),
+    ]);
+    assert.equal(code, 1, 'dashboard CLI exit code on occupied port: ' + stdout + stderr);
+    assert.match(stderr, new RegExp(String(port)));
+    assert.match(stderr, /already in use/);
+    assert.match(stderr, /OMH_DASHBOARD_PORT/);
+    assert.doesNotMatch(stderr, /^\s+at\s/m, 'dashboard CLI printed a stack trace on occupied port');
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await exit;
+    await new Promise(resolve => occupier.close(resolve));
+  }
 });

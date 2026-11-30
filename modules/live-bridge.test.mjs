@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 import {createLiveBridge} from '../scripts/omh-live.mjs';
 import {TaskQueue} from './task-queue.mjs';
 import {PluginRegistry} from './plugin-registry.mjs';
@@ -80,3 +84,37 @@ test('remote governance only permits downward safety controls',()=>fixture(async
  assert.equal((await post('accept',{id:proposal.id})).status,403);
  assert.equal((await post('resume',{id:schedule.id})).status,403);
 }));
+
+test('live gateway exits cleanly with a clear message when its port is already in use',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'omh-live-port-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const state=join(root,'.omh');
+ // Occupy a port with a throwaway server so the gateway cannot bind it.
+ const occupier=createServer((req,res)=>{res.end('occupied');});
+ await new Promise(resolve=>occupier.listen(0,'127.0.0.1',resolve));
+ const port=occupier.address().port;
+ const child=spawn(process.execPath,[fileURLToPath(new URL('../scripts/omh-live.mjs',import.meta.url))],{
+  env:{...process.env,OMH_STATE_DIR:state,OMH_LIVE_PORT:String(port),OMH_LIVE_TOKEN:token},
+  stdio:['ignore','pipe','pipe'],
+ });
+ let stdout='';
+ let stderr='';
+ child.stdout.on('data',chunk=>{stdout+=chunk;});
+ child.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>child.once('close',resolve));
+ try{
+  const code=await Promise.race([
+   exit,
+   delay(10000).then(()=>{throw Error('live gateway did not exit');}),
+  ]);
+  assert.equal(code,1,'live gateway exit code on occupied port: '+stdout+stderr);
+  assert.match(stderr,new RegExp(String(port)));
+  assert.match(stderr,/already in use/);
+  assert.match(stderr,/OMH_LIVE_PORT/);
+  assert.doesNotMatch(stderr,/^\s+at\s/m,'live gateway printed a stack trace on occupied port');
+ }finally{
+  if(child.exitCode===null)child.kill('SIGKILL');
+  await exit;
+  await new Promise(resolve=>occupier.close(resolve));
+ }
+});
