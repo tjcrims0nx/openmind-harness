@@ -191,3 +191,132 @@ test('a replacement worker starts and publishes its own heartbeat after a clean 
   await first.exit;
  }
 }));
+
+const launcherPath=fileURLToPath(new URL('../scripts/omh-launcher.mjs',import.meta.url));
+test('the launcher establishes IPC and relays shutdown to the daemon', ()=>dir(async d=>{
+ const state=join(d,'state');
+ const heartbeatFile=join(state,'daemon-health.json');
+ const lockFile=join(state,'daemon.lock');
+ // The launcher is the console-facing process: on POSIX it receives the
+ // console signal and relays shutdown over IPC. On Windows a console signal
+ // sent to a child process terminates it instead of invoking its handler,
+ // so the shutdown is requested over the launcher's own IPC channel there.
+ const useIpc=process.platform==='win32';
+ const child=spawn(process.execPath,[launcherPath],{
+  cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+  stdio:useIpc?['ignore','pipe','pipe','ipc']:['ignore','pipe','pipe'],
+  detached:true,windowsHide:true
+ });
+ let stderr='';
+ child.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>child.once('close',resolve));
+ // If the launcher is killed, its daemon child is orphaned. Read the daemon
+ // pid from the lock file and terminate it so a failed test leaves no orphan.
+ const killDaemon=async()=>{
+  try{
+   const lock=JSON.parse(await readFile(lockFile,'utf8'));
+   if(Number.isInteger(lock.pid)&&lock.pid>0){
+    try{process.kill(lock.pid,'SIGKILL');}catch{}
+    for(let i=0;i<50;i++){
+     try{process.kill(lock.pid,0);}catch(error){if(error.code==='ESRCH')return;}
+     await delay(100);
+    }
+   }
+  }catch{}
+ };
+ try{
+  // Wait until the daemon (forked by the launcher) is online and idle.
+  let online=false;
+  for(let i=0;i<80;i++){
+   if(child.exitCode!==null)throw Error('Launcher exited prematurely: '+stderr);
+   online=(await readHeartbeat(heartbeatFile)).online;
+   if(online)break;
+   await delay(100);
+  }
+  assert.equal(online,true,stderr);
+  const first=await readHeartbeat(heartbeatFile);
+  let second;
+  for(let i=0;i<50;i++){
+   second=await readHeartbeat(heartbeatFile);
+   if(second.lastSeen!==first.lastSeen)break;
+   await delay(100);
+  }
+  assert.notEqual(second.lastSeen,first.lastSeen);
+  const daemonPid=second.pid;
+  assert.ok(Number.isInteger(daemonPid)&&daemonPid>0);
+  assert.notEqual(daemonPid,child.pid);
+  // Shut down the launcher; it relays shutdown to the daemon over IPC.
+  if(useIpc)child.send({type:'omh-shutdown'});
+  else child.kill('SIGINT');
+  const deadline=new AbortController();
+  const code=await Promise.race([
+   exit,
+   delay(10000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Launcher shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0,stderr);
+  assert.equal((await readHeartbeat(heartbeatFile)).online,false);
+  await assert.rejects(readFile(lockFile),{code:'ENOENT'});
+  // No orphaned daemon: its pid is gone.
+  if(process.platform!=='win32'){
+   assert.throws(()=>process.kill(daemonPid,0),{code:'ESRCH'});
+  }
+ }finally{
+  if(child.exitCode===null)child.kill('SIGKILL');
+  await exit;
+  await killDaemon();
+ }
+}));
+
+test('daemon ignores malformed and unrelated IPC messages', ()=>dir(async d=>{
+ const state=join(d,'state');
+ const heartbeatFile=join(state,'daemon-health.json');
+ const lockFile=join(state,'daemon.lock');
+ const child=spawn(process.execPath,[daemonPath],{
+  cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+  stdio:['ignore','ignore','pipe','ipc'],
+  detached:true,windowsHide:true
+ });
+ let stderr='';
+ child.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>child.once('close',resolve));
+ try{
+  // Wait until the daemon is online and idle.
+  let online=false;
+  for(let i=0;i<80;i++){
+   if(child.exitCode!==null)throw Error('Daemon exited prematurely: '+stderr);
+   online=(await readHeartbeat(heartbeatFile)).online;
+   if(online)break;
+   await delay(100);
+  }
+  assert.equal(online,true,stderr);
+  const first=await readHeartbeat(heartbeatFile);
+  let second;
+  for(let i=0;i<50;i++){
+   second=await readHeartbeat(heartbeatFile);
+   if(second.lastSeen!==first.lastSeen)break;
+   await delay(100);
+  }
+  assert.notEqual(second.lastSeen,first.lastSeen);
+  // Malformed and unrelated messages must be ignored: the daemon stays up.
+  const junk=['hello',42,null,{type:'restart'},{type:'omh-shutdown-now'}];
+  for(const message of junk){
+   child.send(message);
+   await delay(500);
+   assert.equal(child.exitCode,null,'daemon exited after IPC message: '+JSON.stringify(message));
+   assert.equal((await readHeartbeat(heartbeatFile)).online,true,'heartbeat offline after IPC message: '+JSON.stringify(message));
+  }
+  // The correct type shuts down even with extra fields (only `type` is checked).
+  child.send({type:'omh-shutdown',extra:'ignored'});
+  const deadline=new AbortController();
+  const code=await Promise.race([
+   exit,
+   delay(5000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Daemon shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0,stderr);
+  assert.equal((await readHeartbeat(heartbeatFile)).online,false);
+  await assert.rejects(readFile(lockFile),{code:'ENOENT'});
+ }finally{
+  if(child.exitCode===null)child.kill('SIGKILL');
+  await exit;
+ }
+}));
