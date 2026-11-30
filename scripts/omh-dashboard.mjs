@@ -321,10 +321,21 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
   const server=await createDashboardServer(state,{adminToken,workspace,chatEnv,chatFetcher,evidenceMcp:evidence});
   // Bind the port BEFORE starting the evidence MCP: if another OMH owns
   // the port, this call rejects and never spawns a duplicate server.
-  await new Promise((resolve,reject)=>{
-    server.once('error',reject);
-    server.listen(port,HOST,()=>{server.removeListener('error',reject);resolve();});
-  });
+  // An occupied port is reported as a clear, actionable error (not the raw
+  // Node EADDRINUSE): the operator needs the port and the remedy.
+  try{
+    await new Promise((resolve,reject)=>{
+      server.once('error',reject);
+      server.listen(port,HOST,()=>{server.removeListener('error',reject);resolve();});
+    });
+  }catch(error){
+    if(error.code==='EADDRINUSE'){
+      const clear=new Error(`OMH dashboard port ${port} on ${HOST} is already in use by another process (possibly another OMH dashboard). Stop the other process or set OMH_DASHBOARD_PORT to a free port. No runtime state was changed.`);
+      clear.code='EADDRINUSE';
+      throw clear;
+    }
+    throw error;
+  }
   // The evidence MCP starts with OMH when the operator enabled it, and
   // stops with OMH. A failed start must never prevent the dashboard itself.
   await evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',error.message));
@@ -343,6 +354,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const state = resolve(process.env.OMH_STATE_DIR || join(workspace, '.omh'));
   const port = Number(process.env.OMH_DASHBOARD_PORT ?? 4177);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('Invalid OMH dashboard port');
-  const {server}=await startDashboardServer(state,{port});
-  console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
+  try{
+    const {server}=await startDashboardServer(state,{port});
+    console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
+  }catch(error){
+    // Report a startup failure cleanly: a raw stack trace hides the
+    // actionable cause (notably an occupied port) from the operator.
+    process.stderr.write('OMH dashboard: '+error.message+'\n');
+    process.exitCode=1;
+  }
 }
