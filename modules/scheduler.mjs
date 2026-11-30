@@ -3,9 +3,23 @@ import {readFile,writeFile,mkdir,rename,open,rm,stat} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
+import {quarantineCorruptFile} from './state-recovery.mjs';
 export class Scheduler{
  constructor(file,queue){this.file=file;this.queue=queue;this.jobs=[];}
- async load(){try{const data=JSON.parse(await readFile(this.file,'utf8'));if(!Array.isArray(data.jobs))throw Error('Invalid scheduler');this.jobs=data.jobs;}catch(e){if(e.code!=='ENOENT')throw e;this.jobs=[];}return this;}
+ async load(){
+  try{
+   const data=JSON.parse(await readFile(this.file,'utf8'));
+   if(!Array.isArray(data.jobs))throw Error('Invalid scheduler');
+   this.jobs=data.jobs;
+  }catch(e){
+   if(e.code==='ENOENT'){this.jobs=[];return this;}
+   // A corrupt schedule file must not crash the process or lose data:
+   // quarantine it (rename aside) and start from an empty schedule.
+   await quarantineCorruptFile(this.file);
+   this.jobs=[];
+  }
+  return this;
+ }
  async save(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,jobs:this.jobs},null,2),{mode:0o600});await rename(tmp,this.file);}
  async #locked(fn){
   await mkdir(dirname(this.file),{recursive:true});const lock=this.file+'.lock';let h;
