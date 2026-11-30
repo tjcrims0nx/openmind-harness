@@ -5,6 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
 const STALE_MS=15*60*1000;
+const ABANDONED_MS=60*60*1000;
 const CANCELLATION_POLL_MS=250;
 const DEFAULT_MAX_ATTEMPTS=3;
 export class TaskQueue {
@@ -32,17 +33,29 @@ export class TaskQueue {
    // to startedAt for tasks written before the lease existed. A task with no
    // usable timestamp is treated as interrupted, as before.
    const lastSeen=Date.parse(task.lastSeenAt||task.startedAt);
-   if(Number.isFinite(lastSeen)&&now-lastSeen<=STALE_MS)return task;
-   // A stale lease alone does not prove the worker stopped: a blocked event
-   // loop can stop the lease refresh while the worker is still alive. Only
-   // reclaim when the owning worker process is gone. Tasks without a worker
-   // pid (written before the guard existed) fall back to lease-only recovery.
-   if(Number.isInteger(task.workerPid)&&task.workerPid>0&&this.#workerAlive(task.workerPid))return task;
-   const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
-    task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
-   if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
-   return {...task,status:'queued',recovered:true};
+   const staleMs=Number.isFinite(lastSeen)?now-lastSeen:Infinity;
+   if(staleMs<=STALE_MS)return task;
+   // A lease quiet for over an hour means the worker is not making progress:
+   // it is dead (its pid may have been reused), stuck, or gone. Reclaim
+   // regardless of the worker pid — this is the long-stop that bounds the
+   // legacy-task and pid-reuse delays to 60 minutes.
+   if(staleMs>ABANDONED_MS)return this.#reclaim(task,now);
+   // In the 15–60 minute window, reclaim only when there is a worker pid
+   // and that worker is dead. A live worker is never reclaimed (a blocked
+   // event loop cannot cause a second worker to claim its task), and a
+   // legacy task without a worker pid waits until the abandoned threshold.
+   if(Number.isInteger(task.workerPid)&&task.workerPid>0){
+    if(this.#workerAlive(task.workerPid))return task;
+    return this.#reclaim(task,now);
+   }
+   return task;
   });
+ }
+ #reclaim(task,now){
+  const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
+   task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
+  if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
+  return {...task,status:'queued',recovered:true};
  }
  // Signal 0 checks whether a process exists without delivering a signal.
  // ESRCH means the worker is gone; EPERM (or any other error) means it is

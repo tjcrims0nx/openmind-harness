@@ -15,7 +15,9 @@ test('crash recovery persists exhausted and unconfirmed cancellation failures', 
  const dir = await mkdtemp(join(tmpdir(), 'omh-recovery-'));
  t.after(() => rm(dir, {recursive: true, force: true}));
  const file = join(dir, 'tasks.json');
- const startedAt = new Date(Date.now() - 16 * 60_000).toISOString();
+ // Seeded past the 60-minute abandoned threshold, so these legacy tasks
+ // (no worker pid) are reclaimed via the long-stop.
+ const startedAt = new Date(Date.now() - 61 * 60_000).toISOString();
  const interrupted = {kind: 'read', status: 'running', startedAt, input: {}};
  await writeFile(file, JSON.stringify({version: 1, tasks: [
   {...interrupted, id: 'exhausted', attempts: 3},
@@ -95,7 +97,9 @@ test('genuinely interrupted task recovers with a stale lease or no lease', async
  const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
  t.after(() => rm(dir, {recursive: true, force: true}));
  const file = join(dir, 'tasks.json');
- const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ // Seeded past the 60-minute abandoned threshold, so these legacy tasks
+ // (no worker pid) are reclaimed via the long-stop.
+ const old = new Date(Date.now() - 61 * 60_000).toISOString();
  await writeFile(file, JSON.stringify({version: 1, tasks: [
   {id: 'stale-lease', kind: 'read', status: 'running', attempts: 1, startedAt: old, lastSeenAt: old, input: {}},
   {id: 'no-lease', kind: 'read', status: 'running', attempts: 1, startedAt: old, input: {}},
@@ -207,9 +211,11 @@ test('stale lease without a worker pid is reclaimed', async t => {
  const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
  t.after(() => rm(dir, {recursive: true, force: true}));
  const file = join(dir, 'tasks.json');
- const old = new Date(Date.now() - 16 * 60_000).toISOString();
+ // Seeded past the 60-minute abandoned threshold, so this legacy task
+ // (no worker pid) is reclaimed via the long-stop.
+ const old = new Date(Date.now() - 61 * 60_000).toISOString();
  // Tasks written before the worker-pid guard existed carry no workerPid;
- // they fall back to lease-only recovery.
+ // they fall back to the abandoned threshold for recovery.
  await writeFile(file, JSON.stringify({version: 1, tasks: [{
   id: 'legacy', kind: 'read', status: 'running', attempts: 1,
   startedAt: old, lastSeenAt: old, input: {},
@@ -220,6 +226,55 @@ test('stale lease without a worker pid is reclaimed', async t => {
  assert.equal(queue.list()[0].status, 'queued');
  const result = await queue.runNext();
  assert.equal(result.id, 'legacy');
+ assert.equal(result.status, 'completed');
+ assert.equal(calls, 1);
+});
+
+test('legacy task without a worker pid waits for the abandoned threshold', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const recent = new Date(Date.now() - 20 * 60_000).toISOString();
+ const abandoned = new Date(Date.now() - 61 * 60_000).toISOString();
+ await writeFile(file, JSON.stringify({version: 1, tasks: [
+  {id: 'legacy-recent', kind: 'read', status: 'running', attempts: 1, startedAt: recent, lastSeenAt: recent, input: {}},
+  {id: 'legacy-abandoned', kind: 'read', status: 'running', attempts: 1, startedAt: abandoned, lastSeenAt: abandoned, input: {}},
+ ]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ // A legacy task whose lease has been quiet for 20 minutes is not yet
+ // abandoned: without a worker pid there is no liveness signal, so it waits
+ // until the 60-minute abandoned threshold.
+ assert.equal(queue.list().find(x => x.id === 'legacy-recent').status, 'running');
+ // A legacy task quiet for 61 minutes is abandoned and is reclaimed.
+ assert.equal(queue.list().find(x => x.id === 'legacy-abandoned').status, 'queued');
+ const result = await queue.runNext();
+ assert.equal(result.id, 'legacy-abandoned');
+ assert.equal(result.status, 'completed');
+ assert.equal(await queue.runNext(), null);
+ assert.equal(calls, 1);
+});
+
+test('live worker pid does not prevent recovery past the abandoned threshold', async t => {
+ const dir = await mkdtemp(join(tmpdir(), 'omh-lease-'));
+ t.after(() => rm(dir, {recursive: true, force: true}));
+ const file = join(dir, 'tasks.json');
+ const abandoned = new Date(Date.now() - 61 * 60_000).toISOString();
+ // The worker pid is this live test process, but the lease has been quiet
+ // for over an hour: a healthy worker refreshes every 60s, so this worker
+ // is not making progress (dead, stuck, or its pid was reused). The
+ // abandoned long-stop reclaims it.
+ await writeFile(file, JSON.stringify({version: 1, tasks: [{
+  id: 'reused-pid', kind: 'read', status: 'running', attempts: 1,
+  startedAt: abandoned, lastSeenAt: abandoned, workerPid: process.pid, input: {},
+ }]}));
+ let calls = 0;
+ const queue = new TaskQueue(file, {read: async () => ++calls});
+ await queue.load();
+ assert.equal(queue.list()[0].status, 'queued');
+ const result = await queue.runNext();
+ assert.equal(result.id, 'reused-pid');
  assert.equal(result.status, 'completed');
  assert.equal(calls, 1);
 });
