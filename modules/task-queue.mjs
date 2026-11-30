@@ -3,6 +3,7 @@ import {readFile,writeFile,rename,mkdir,open,rm,stat} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {quarantineCorruptFile} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
 const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
@@ -22,7 +23,13 @@ export class TaskQueue {
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
     return t;
    });
-  }catch(e){if(e.code==='ENOENT')return [];throw e;}
+  }catch(e){
+   if(e.code==='ENOENT')return [];
+   // A corrupt queue file must not crash the process or lose data:
+   // quarantine it (rename aside) and start from an empty queue.
+   await quarantineCorruptFile(this.file);
+   return [];
+  }
  }
  #recover(tasks){
   const now=Date.now();
