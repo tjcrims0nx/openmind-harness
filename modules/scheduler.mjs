@@ -19,6 +19,14 @@ export class Scheduler{
    this.jobs=[];
    return this;
   }
+  // Legacy persisted schedules may carry a baked-in approval flag in
+  // their inputs (stored before approval stripping existed). Strip it
+  // on load so a previously stored approval can never be replayed on
+  // a later tick. Approval is per-execution, granted by a human at
+  // execution time -- it is never a durable property of a schedule.
+  for(const job of data.jobs){
+   if(job&&job.input&&typeof job.input==='object')delete job.input.approved;
+  }
   this.jobs=data.jobs;
   return this;
  }

@@ -221,7 +221,17 @@ export class TaskQueue {
    // the handler ignored the abort signal and finished (or errored): the
    // outcome is cancellation, not completion or failure, and no result is
    // recorded. A cancelled task must actually stop.
-   if(cancelled||t.cancelRequestedAt){t.status='cancelled';delete t.result;delete t.error;}
+   // But a recorded cancellation is not proof the operation actually
+   // stopped, and discarding a result does not reverse side effects:
+   // when the handler errored, preserve its error as evidence. An
+   // error on a cancelled task means the stop was not confirmed (for
+   // example an unconfirmed abort); reporting a clean cancellation
+   // while discarding that evidence would hide a failed stop.
+   if(cancelled||t.cancelRequestedAt){
+    t.status='cancelled';delete t.result;
+    if(error!==undefined)t.error=error;
+    else delete t.error;
+   }
    else if(error!==undefined){t.error=error;t.status='failed';}
    else{t.result=result;t.status='completed';delete t.error;}
    t.finishedAt=new Date().toISOString();
