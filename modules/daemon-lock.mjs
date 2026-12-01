@@ -50,7 +50,7 @@ function locked(){
  return new Error('OMH daemon already locked; verify no live worker before removing daemon.lock');
 }
 
-export async function acquireDaemonLock(lockPath,{retries=200,delayMs=25,onAbandonedGate,onBeforePublish,publishLink=link}={}){
+export async function acquireDaemonLock(lockPath,{retries=200,delayMs=25,onAbandonedGate,onBeforePublish,onBeforeStaleRemove,publishLink=link}={}){
  const gate=lockPath+'.acquire.d';
  const owner='owner-'+process.pid+'-'+randomUUID();
  const staged=gate+'.'+owner;
@@ -82,6 +82,10 @@ export async function acquireDaemonLock(lockPath,{retries=200,delayMs=25,onAband
   const previous=await readLock(lockPath);
   if(previous){
    if(isProcessAlive(previous.pid))throw locked();
+   // Test seam (no-op unless provided): invoked after reading a stale lock
+   // record and before removing it, so a test can simulate a concurrent
+   // old-version daemon replacing the lock file.
+   if(onBeforeStaleRemove)await onBeforeStaleRemove();
    await rm(lockPath,{force:true});
   }
 

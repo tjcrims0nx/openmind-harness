@@ -229,11 +229,19 @@ test('an abandoned gate with a stray entry still recovers the dead owner',()=>di
  await writeFile(join(gate,'owner-'+await deadPid()+'-00000000-0000-4000-8000-000000000000'),'');
  // A stray file in the gate directory (left by a filesystem tool, an
  // operator, or a previous version) must not wedge the daemon: the dead
- // owner is still recoverable.
+ // owner is still recoverable. The stray entry is preserved for inspection
+ // (quarantined aside), not deleted.
  await writeFile(join(gate,'stray.txt'),'stray');
  await acquireDaemonLock(lock);
  assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
- assert.deepEqual(await readdir(d),['daemon.lock']);
+ // The gate directory is gone, but the stray entry survives in a
+ // quarantine directory next to it, with its bytes intact.
+ const names=await readdir(d);
+ assert.equal(names.filter(n=>n==='daemon.lock').length,1);
+ const qdirs=names.filter(n=>n.startsWith('daemon.lock.acquire.d.quarantine-'));
+ assert.equal(qdirs.length,1);
+ assert.deepEqual(await readdir(join(d,qdirs[0])),['stray.txt']);
+ assert.equal(await readFile(join(d,qdirs[0],'stray.txt'),'utf8'),'stray');
 }));
 
 test('a gate with no valid owner marker recovers',()=>dir(async d=>{
@@ -243,7 +251,54 @@ test('a gate with no valid owner marker recovers',()=>dir(async d=>{
  await writeFile(join(gate,'stray.txt'),'stray');
  await acquireDaemonLock(lock);
  assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
- assert.deepEqual(await readdir(d),['daemon.lock']);
+ // The stray entry is preserved for inspection (quarantined aside),
+ // not deleted.
+ const names=await readdir(d);
+ assert.equal(names.filter(n=>n==='daemon.lock').length,1);
+ const qdirs=names.filter(n=>n.startsWith('daemon.lock.acquire.d.quarantine-'));
+ assert.equal(qdirs.length,1);
+ assert.equal(await readFile(join(d,qdirs[0],'stray.txt'),'utf8'),'stray');
+}));
+
+// --- Remaining concerns (PR #32): unknown gate entries must be preserved
+// for inspection (not deleted), and a lock replaced during stale recovery
+// must be cleanly rejected. These tests reproduce both defects. ---
+test('an unknown directory in an abandoned gate is quarantined, not deleted',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const gate=lock+'.acquire.d';
+ await mkdir(gate);
+ await writeFile(join(gate,'owner-'+await deadPid()+'-00000000-0000-4000-8000-000000000000'),'');
+ // An unknown directory (not just a file) must be preserved with its
+ // contents, not recursively deleted.
+ await mkdir(join(gate,'stray-dir'));
+ await writeFile(join(gate,'stray-dir','inner.txt'),'inner');
+ await acquireDaemonLock(lock);
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+ const names=await readdir(d);
+ const qdirs=names.filter(n=>n.startsWith('daemon.lock.acquire.d.quarantine-'));
+ assert.equal(qdirs.length,1);
+ assert.equal(await readFile(join(d,qdirs[0],'stray-dir','inner.txt'),'utf8'),'inner');
+}));
+
+test('a lock file replaced during stale recovery is preserved and startup is rejected',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ // A stale lock from a dead owner.
+ await writeFile(lock,JSON.stringify({pid:await deadPid(),startedAt:new Date().toISOString()}));
+ // Simulate a concurrent old-version daemon: between the new daemon's
+ // read of the stale lock and its removal, the old daemon reclaims the
+ // lock and starts. The new daemon must detect the replacement, reject
+ // cleanly, and preserve the live lock — not delete it.
+ const livePid=process.pid;
+ let caught=null;
+ try{
+  await acquireDaemonLock(lock,{retries:2,delayMs:1,onBeforeStaleRemove:async()=>{
+   await writeFile(lock,JSON.stringify({pid:livePid,startedAt:new Date().toISOString()}));
+  }});
+ }catch(error){caught=error;}
+ assert.ok(caught,'acquireDaemonLock must reject when the lock is replaced during recovery');
+ assert.match(caught.message,/mixed-version|concurrent|not supported/i,'error must name the unsupported combination: '+caught.message);
+ // The live lock file is preserved, not deleted or replaced.
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,livePid);
 }));
 
 test('a live gate owner still blocks even with a stray entry',()=>dir(async d=>{
