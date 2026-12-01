@@ -457,30 +457,41 @@ test('exactly one daemon starts after '+scenario,{timeout:40000},()=>dir(async d
 }));
 }
 
-test('replacement daemon recovers a read interrupted after its claim',{timeout:25000},()=>dir(async d=>{
+const taskCrashScenarios=[
+ {title:'replacement daemon recovers a read interrupted after its claim',operation:'read',status:'completed'},
+ {title:'replacement daemon preserves an existing write after a crash before acknowledgment',operation:'write',status:'failed'},
+];
+for(const {title,operation,status} of taskCrashScenarios){
+test(title,{timeout:25000},()=>dir(async d=>{
  const state=join(d,'state');
  const queueFile=join(state,'tasks.json');
  const workspaceFile=join(d,'workspace.txt');
- await writeFile(workspaceFile,'workspace fixture\n');
- const queue=new TaskQueue(queueFile,{'workspace.read':()=>{}});
- const task=await queue.enqueue('workspace.read',{path:'workspace.txt'});
- const observations=join(d,'read-attempts.txt');
- // Pause the first subprocess at the workspace read, after its real queue
- // claim is durable. Instrument only this fixture read, in test subprocesses.
+ const content='workspace fixture\n';
+ const writing=operation==='write';
+ if(!writing)await writeFile(workspaceFile,content);
+ const kind='workspace.'+operation;
+ const queue=new TaskQueue(queueFile,{[kind]:()=>{}});
+ const task=await queue.enqueue(kind,{path:'workspace.txt',...(writing?{content,approved:true}:{})});
+ const observations=join(d,'io-attempts.txt');
+ // Pause a read before I/O, or a write after the exclusive create succeeds.
+ // The checkpoint runs only for this fixture in the test subprocesses.
  const preload='data:text/javascript,'+encodeURIComponent(`
   import fs from 'node:fs';
   import {basename} from 'node:path';
   import {syncBuiltinESMExports} from 'node:module';
-  const {readFile,appendFile}=fs.promises;
-  fs.promises.readFile=async function(file,...args){
-   if(typeof file==='string'&&basename(file)==='workspace.txt'){
-    await appendFile(process.env.OMH_TEST_READS,process.pid+'\\n');
-    if(process.env.OMH_TEST_PAUSE_READ==='1'){
-     process.send('read entered');
-     await new Promise(()=>{setInterval(()=>{},1000);});
-    }
+  const {appendFile}=fs.promises;
+  const operation=process.env.OMH_TEST_OPERATION;
+  const method=operation==='write'?'writeFile':'readFile';
+  const original=fs.promises[method];
+  fs.promises[method]=async function(file,...args){
+   if(typeof file!=='string'||basename(file)!=='workspace.txt')return original(file,...args);
+   await appendFile(process.env.OMH_TEST_OBSERVATIONS,process.pid+'\\n');
+   if(process.env.OMH_TEST_PAUSE_IO==='1'){
+    if(operation==='write')await original(file,...args);
+    process.send('I/O checkpoint');
+    await new Promise(()=>{setInterval(()=>{},1000);});
    }
-   return readFile(file,...args);
+   return original(file,...args);
   };
   syncBuiltinESMExports();
  `);
@@ -489,7 +500,7 @@ test('replacement daemon recovers a read interrupted after its claim',{timeout:2
   const child=spawn(process.execPath,['--import',preload,daemonPath],{
    cwd:d,windowsHide:true,stdio:['ignore','ignore','inherit','ipc'],
    env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'1000',
-    OMH_TRACE:'1',OMH_TEST_PAUSE_READ:pause?'1':'0',OMH_TEST_READS:observations},
+    OMH_TRACE:'1',OMH_TEST_PAUSE_IO:pause?'1':'0',OMH_TEST_OBSERVATIONS:observations,OMH_TEST_OPERATION:operation},
   });
   const closed=once(child,'close');
   children.push({child,closed});
@@ -501,11 +512,13 @@ test('replacement daemon recovers a read interrupted after its claim',{timeout:2
   const first=start(true);
   const [message]=await Promise.race([
    once(first.child,'message'),
-   first.closed.then(()=>{throw Error('Original daemon exited before reading');}),
-   delay(8000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Read checkpoint timed out');}),
+   first.closed.then(()=>{throw Error('Original daemon exited before the I/O checkpoint');}),
+   delay(8000,undefined,{signal:deadline.signal}).then(()=>{throw Error('I/O checkpoint timed out');}),
   ]);
   deadline.abort();
-  assert.equal(message,'read entered');
+  assert.equal(message,'I/O checkpoint');
+  assert.equal(await readFile(workspaceFile,'utf8'),content);
+  const before=await stat(workspaceFile);
   const snapshot=await rawTasks();
   assert.equal(snapshot.tasks[0].status,'running');
   assert.equal(snapshot.tasks[0].workerPid,first.child.pid);
@@ -525,7 +538,7 @@ test('replacement daemon recovers a read interrupted after its claim',{timeout:2
    if(completed||replacement.child.exitCode!==null)break;
    await delay(50);
   }
-  assert.equal(completed?.fields.status,'completed');
+  assert.equal(completed?.fields.status,status);
   replacement.child.send({type:'omh-shutdown'});
   const shutdownDeadline=new AbortController();
   const [code]=await Promise.race([
@@ -536,8 +549,17 @@ test('replacement daemon recovers a read interrupted after its claim',{timeout:2
   const {tasks}=await rawTasks();
   assert.equal(tasks.length,1);
   assert.equal(tasks[0].id,task.id);
-  assert.equal(tasks[0].status,'completed');
-  assert.equal(tasks[0].result,'workspace fixture\n');
+  assert.equal(tasks[0].status,status);
+  if(writing){
+   assert.match(tasks[0].error,/EEXIST/);
+   assert.equal(tasks[0].result,undefined);
+   assert.equal(await readFile(workspaceFile,'utf8'),content);
+   const after=await stat(workspaceFile);
+   assert.equal(after.mtimeMs,before.mtimeMs);
+   assert.equal(after.ino,before.ino);
+  }else{
+   assert.equal(tasks[0].result,content);
+  }
   assert.equal(tasks[0].attempts,2);
   assert.equal(await readFile(observations,'utf8'),first.child.pid+'\n'+replacement.child.pid+'\n');
   assert.equal((await trace.read()).filter(entry=>entry.type==='task.finished'&&entry.fields.id===task.id).length,1);
@@ -550,3 +572,4 @@ test('replacement daemon recovers a read interrupted after its claim',{timeout:2
   await Promise.all(children.map(({closed})=>closed));
  }
 }));
+}
