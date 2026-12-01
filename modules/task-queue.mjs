@@ -217,7 +217,11 @@ export class TaskQueue {
    if(!t)throw Error('Task disappeared');
    // A stale lease may have been recovered/reclaimed by another worker.
    if(t.status!=='running'||t.attempts!==task.attempts)return structuredClone(t);
-   if(cancelled){t.status='cancelled';}
+   // A cancellation requested while the handler ran takes effect even when
+   // the handler ignored the abort signal and finished (or errored): the
+   // outcome is cancellation, not completion or failure, and no result is
+   // recorded. A cancelled task must actually stop.
+   if(cancelled||t.cancelRequestedAt){t.status='cancelled';delete t.result;delete t.error;}
    else if(error!==undefined){t.error=error;t.status='failed';}
    else{t.result=result;t.status='completed';delete t.error;}
    t.finishedAt=new Date().toISOString();

@@ -35,7 +35,12 @@ export class Scheduler{
  }
  async add({kind,input={},everyMs,enabled=true}={}){
   if(!Object.hasOwn(this.queue.handlers,kind)||!Number.isInteger(everyMs)||everyMs<60000||everyMs>31536000000)throw TypeError('Invalid schedule');
-  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(input),everyMs,enabled,nextAt:Date.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
+  // Approval is per-execution, granted by a human at execution time. It is
+  // never stored in a schedule: a baked-in approval would let an
+  // approval-gated operation execute on every tick with no human in the loop.
+  const storedInput={...input};
+  delete storedInput.approved;
+  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(storedInput),everyMs,enabled,nextAt:Date.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
  }
  async tick(now=Date.now()){
   if(!Number.isFinite(now))throw TypeError('Invalid timestamp');
