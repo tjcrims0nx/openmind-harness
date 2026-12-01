@@ -21,10 +21,20 @@ async function recoverGate(gate,onAbandonedGate){
  try{entries=await readdir(gate);}
  catch(error){if(error.code==='ENOENT')return;throw error;}
  if(entries.length===0){await removeEmptyGate(gate);return;}
- const owner=entries.length===1&&ownerPattern.exec(entries[0]);
- if(!owner||isProcessAlive(Number(owner[1])))return;
+ // A gate owned by a live daemon holds exactly one marker naming that
+ // daemon. Any other entry is stray: it cannot belong to a live owner,
+ // because a live owner's gate always carries its valid marker. So a
+ // gate with no live valid owner is abandoned — whether its owner died
+ // or it holds only stray entries — and recovery removes every entry.
+ // A gate with a live valid owner is never touched, and a gate with
+ // several valid markers is an inconsistent state that is left alone.
+ const owners=entries.map(name=>({name,match:ownerPattern.exec(name)})).filter(e=>e.match);
+ if(owners.length===1&&isProcessAlive(Number(owners[0].match[1])))return;
+ if(owners.length>1)return;
  if(onAbandonedGate)await onAbandonedGate();
- await rm(join(gate,entries[0]),{force:true});
+ for(const name of entries){
+  await rm(join(gate,name),{force:true,recursive:true});
+ }
  await removeEmptyGate(gate);
 }
 
@@ -76,10 +86,21 @@ export async function acquireDaemonLock(lockPath,{retries=200,delayMs=25,onAband
   }
 
   // Publish the complete record only if the destination is still vacant.
-  // A failed hard link has no overwrite fallback.
+  // A failed hard link has no overwrite fallback. When the filesystem
+  // cannot create hard links, fail with a clear diagnostic (no absolute
+  // paths) instead of the raw link error; the original error code is
+  // preserved so callers can still branch on it.
   if(onBeforePublish)await onBeforePublish();
   try{await publishLink(join(gate,owner),lockPath);}
-  catch(error){if(error.code==='EEXIST')throw locked();throw error;}
+  catch(error){
+   if(error.code==='EEXIST')throw locked();
+   if(['EPERM','EOPNOTSUPP','ENOSYS','EXDEV','EMLINK'].includes(error.code)){
+    const clean=new Error('OMH daemon lock requires hard links, which this filesystem does not support ('+error.code+')');
+    clean.code=error.code;
+    throw clean;
+   }
+   throw error;
+  }
  }finally{
   if(acquired){
    await rm(join(gate,owner),{force:true});
