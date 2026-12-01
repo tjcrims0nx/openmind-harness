@@ -222,6 +222,80 @@ test('an empty abandoned gate can recover and unknown daemon owners still block'
  assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
 }));
 
+test('an abandoned gate with a stray entry still recovers the dead owner',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const gate=lock+'.acquire.d';
+ await mkdir(gate);
+ await writeFile(join(gate,'owner-'+await deadPid()+'-00000000-0000-4000-8000-000000000000'),'');
+ // A stray file in the gate directory (left by a filesystem tool, an
+ // operator, or a previous version) must not wedge the daemon: the dead
+ // owner is still recoverable.
+ await writeFile(join(gate,'stray.txt'),'stray');
+ await acquireDaemonLock(lock);
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+ assert.deepEqual(await readdir(d),['daemon.lock']);
+}));
+
+test('a gate with no valid owner marker recovers',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const gate=lock+'.acquire.d';
+ await mkdir(gate);
+ await writeFile(join(gate,'stray.txt'),'stray');
+ await acquireDaemonLock(lock);
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+ assert.deepEqual(await readdir(d),['daemon.lock']);
+}));
+
+test('a live gate owner still blocks even with a stray entry',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ const gate=lock+'.acquire.d';
+ await mkdir(gate);
+ const live='owner-'+process.pid+'-00000000-0000-4000-8000-000000000000';
+ await writeFile(join(gate,live),JSON.stringify({pid:process.pid}));
+ await writeFile(join(gate,'stray.txt'),'stray');
+ await assert.rejects(acquireDaemonLock(lock,{retries:2,delayMs:1}),/recovery in progress/);
+ // Neither the live owner's marker nor the stray entry may be removed
+ // by a contender while the owner is alive.
+ assert.deepEqual((await readdir(gate)).sort(),[live,'stray.txt'].sort());
+}));
+
+test('a hard-link failure reports unsupported hard links without absolute paths',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ // Simulate the raw error Node raises when link() is not supported:
+ // it carries the absolute source and destination paths.
+ const rawMessage="EPERM: operation not permitted, link '"+join(d,'src')+"' -> '"+lock+"'";
+ let caught=null;
+ try{
+  await acquireDaemonLock(lock,{publishLink:async()=>{
+   throw Object.assign(new Error(rawMessage),{code:'EPERM'});
+  }});
+ }catch(error){caught=error;}
+ assert.ok(caught,'acquireDaemonLock must reject when the hard link fails');
+ assert.equal(caught.code,'EPERM');
+ assert.ok(!String(caught.message).includes(d),'error exposed absolute path: '+caught.message);
+ assert.match(caught.message,/hard link/i,'error must name hard links: '+caught.message);
+}));
+
+test('an old-version daemon lock with a live owner blocks startup',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ // The lock format written by earlier daemon versions (98e9365 and
+ // before): a JSON record with the owner's pid. A live owner from an
+ // old version must block a new-version startup, so two workers can
+ // never run against the same state directory.
+ await writeFile(lock,JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+ await assert.rejects(acquireDaemonLock(lock,{retries:2,delayMs:1}),/already locked/);
+ assert.equal(JSON.parse(await readFile(lock,'utf8')).pid,process.pid);
+}));
+
+test('a legacy recovery file with a live owner blocks startup',()=>dir(async d=>{
+ const lock=join(d,'daemon.lock');
+ // The recovery file left by the 0dc80fd-era daemon (a JSON record with
+ // the holder's pid). A live holder must block a new-version startup.
+ await writeFile(lock+'.acquire',JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
+ await assert.rejects(acquireDaemonLock(lock,{retries:2,delayMs:1}),/already locked/);
+ assert.equal(JSON.parse(await readFile(lock+'.acquire','utf8')).pid,process.pid);
+}));
+
 const daemonPath=fileURLToPath(new URL('../scripts/omh-daemon.mjs',import.meta.url));
 const deadPid=async()=>{
  const probe=spawn(process.execPath,['-e','']);
