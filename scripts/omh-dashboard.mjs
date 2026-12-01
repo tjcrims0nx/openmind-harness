@@ -15,6 +15,7 @@ import {redact} from '../modules/trace.mjs';
 import {WorkspaceManager} from '../modules/workspaces.mjs';
 import {sandboxAvailable} from '../modules/sandbox.mjs';
 import {readHeartbeat} from '../modules/runtime-health.mjs';
+import {listQuarantinedFiles} from '../modules/state-recovery.mjs';
 import {connectorStatuses,verifyConnector} from '../modules/provider-auth.mjs';
 import {handleChat} from '../lib/omh-chat.mjs';
 import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled} from '../modules/omjb-lifecycle.mjs';
@@ -73,15 +74,38 @@ const HEADERS = {
 
 export async function readState(state,{evidenceMcp}={}) {
   const queue = new TaskQueue(join(state, 'tasks.json'));
+  const scheduler = new Scheduler(join(state, 'schedules.json'), queue);
+  const memory = new MemoryStore(join(state, 'memory.json'));
+  const journal = new TraceJournal(join(state, 'audit.jsonl'));
+  const skillsStore = new SkillProposalStore(join(state, 'skill-proposals.json'));
+  const pluginsStore = new PluginRegistry(join(state, 'plugins.json'));
   const [tasks, schedules, notes, traces, workspaces, skills, plugins] = await Promise.all([
     queue.load().then(store => store.list()),
-    new Scheduler(join(state, 'schedules.json'), queue).load().then(store => store.list()),
-    new MemoryStore(join(state, 'memory.json')).load().then(store => store.list()),
-    new TraceJournal(join(state, 'audit.jsonl')).read({limit: LIMIT}),
+    scheduler.load().then(store => store.list()),
+    memory.load().then(store => store.list()),
+    journal.read({limit: LIMIT}),
     new WorkspaceManager(join(state, 'team-workspaces')).list(),
-    new SkillProposalStore(join(state, 'skill-proposals.json')).load().then(store => store.list()),
-    new PluginRegistry(join(state, 'plugins.json')).load().then(store => store.list()),
+    skillsStore.load().then(store => store.list()),
+    pluginsStore.load().then(store => store.list()),
   ]);
+  // Recovery is reported, not hidden: a quarantined store starts empty,
+  // so an empty queue after a quarantine must not look healthy. The
+  // quarantined files persist on disk, so the warning persists until the
+  // operator clears or restores them. Audit degradation is reported too.
+  const quarantinedOnDisk = await listQuarantinedFiles(state).catch(()=>[]);
+  const quarantined = [...new Set([
+    ...quarantinedOnDisk,
+    ...(queue.recovered ? ['tasks.json'] : []),
+    ...(scheduler.recovered ? ['schedules.json'] : []),
+    ...(memory.recovered ? ['memory.json'] : []),
+    ...(skillsStore.recovered ? ['skill-proposals.json'] : []),
+    ...(pluginsStore.recovered ? ['plugins.json'] : []),
+  ])].sort();
+  const audit = journal.auditIntegrity();
+  const recoveryWarnings = [];
+  if (quarantined.length) recoveryWarnings.push('State recovered: '+quarantined.join(', ')+' quarantined as corrupt; that store started empty. Inspect the quarantined file before clearing it.');
+  if (audit.degraded) recoveryWarnings.push('Audit integrity degraded: '+audit.skipped+' corrupt audit line(s) skipped; the lines are preserved in the journal file.');
+  const recovery = {quarantined, auditDegraded: audit.degraded, auditSkipped: audit.skipped, warning: recoveryWarnings.join(' ') || null};
   const counts = {queued: 0, running: 0, completed: 0, failed: 0, cancelled: 0};
   const agents = OMH_AGENTS.map(name => ({name, queued: 0, running: 0}));
   const byId = new Map(tasks.map(task => [task.id, task]));
@@ -100,6 +124,7 @@ export async function readState(state,{evidenceMcp}={}) {
   });
   return {
     version: 1,
+    recovery,
     worker:await readHeartbeat(join(state,'daemon-health.json')),
     evidenceMcp:evidenceMcp?evidenceMcp.status():disabledEvidenceStatus(),
     platform: {os:process.platform,arch:process.arch,node:process.versions.node,sandboxBackendInstalled:sandboxAvailable()},

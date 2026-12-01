@@ -24,6 +24,7 @@ type RuntimeState={
   skills?:RecordLike[];
   workspaces?:string[];
   worker?:RecordLike|null;
+  recovery?:{quarantined?:string[];auditDegraded?:boolean;auditSkipped?:number;warning?:string|null}|null;
   platform?:RecordLike;
   evidenceMcp?:EvidenceMcp|null;
   adminActionsAvailable?:boolean;
@@ -121,7 +122,8 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
    <span>These views require an OMH runtime. The model chat API is configured separately.</span>
   </div>:null}
-  {state&&<>{view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
+  {state&&<>{state.recovery?.warning&&<div className="runtime-offline" role="alert"><strong>State recovered</strong><p>{state.recovery.warning}</p></div>}
+   {view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
    {['queued','running','completed','failed','cancelled'].map(status=><div key={status} className="runtime-metric"><span>{status}</span><strong>{state.counts?.[status]??0}</strong></div>)}
    </section>}
    {view==='Plugins'&&evidence&&<section className="runtime-list evidence-card" aria-label="OpenMind Jailbreak Lab evidence plugin">

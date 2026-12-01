@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile,mkdir,readdir} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join,basename} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {readHeartbeat,writeHeartbeat,clearHeartbeat} from './runtime-health.mjs';
+import {MemoryStore} from './memory.mjs';
+import {AgentBus} from './agent-bus.mjs';
+import {SkillProposalStore} from './skill-proposals.mjs';
+import {PluginRegistry} from './plugin-registry.mjs';
+import {TraceJournal} from './trace-journal.mjs';
 
 const dir=async(fn)=>{const d=await mkdtemp(join(tmpdir(),'omh-health-'));try{return await fn(d);}finally{await rm(d,{recursive:true,force:true});}};
 test('worker health rejects absent, stale, malformed and future heartbeat values',()=>dir(async d=>{
@@ -479,4 +484,213 @@ test('the launcher ignores malformed IPC messages', ()=>dir(async d=>{
   await exit;
   await killDaemon();
  }
+}));
+
+// --- Corrupted-state recovery and stale-lock handling (Issue #18) ---
+
+// A pid that is guaranteed dead: spawn a process that exits immediately,
+// wait for it to exit, and confirm the pid no longer exists.
+const deadPid=async()=>{
+ const probe=spawn(process.execPath,['-e','']);
+ const code=await new Promise(resolve=>probe.once('close',resolve));
+ assert.equal(code,0);
+ assert.throws(()=>process.kill(probe.pid,0),{code:'ESRCH'});
+ return probe.pid;
+};
+
+test('daemon recovers a stale lock whose owner is dead, and still refuses a live lock', ()=>dir(async d=>{
+ const state=join(d,'state');
+ const lockFile=join(state,'daemon.lock');
+ const heartbeatFile=join(state,'daemon-health.json');
+ await mkdir(state,{recursive:true});
+ // Write a stale lock for a dead worker (crashed an hour ago).
+ const pid=await deadPid();
+ await writeFile(lockFile,JSON.stringify({pid,startedAt:new Date(Date.now()-3600000).toISOString()}));
+ // The daemon must recover the stale lock and start.
+ const useIpc=process.platform==='win32';
+ const first=spawn(process.execPath,[daemonPath],{
+  cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+  stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
+  detached:true,windowsHide:true
+ });
+ let stderr='';
+ first.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>first.once('close',resolve));
+ try{
+  let online=false;
+  for(let i=0;i<80;i++){
+   if(first.exitCode!==null)throw Error('Daemon exited prematurely: '+stderr);
+   online=(await readHeartbeat(heartbeatFile)).online;
+   if(online)break;
+   await delay(100);
+  }
+  assert.equal(online,true,stderr);
+  // The lock now belongs to the live daemon, not the dead worker.
+  const lock=JSON.parse(await readFile(lockFile,'utf8'));
+  assert.equal(lock.pid,first.pid);
+  // A second daemon must still be refused while the first is alive.
+  const second=spawn(process.execPath,[daemonPath],{
+   cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+   stdio:['ignore','ignore','pipe']
+  });
+  let secondStderr='';
+  second.stderr.on('data',chunk=>{secondStderr+=chunk;});
+  const secondCode=await Promise.race([
+   new Promise(resolve=>second.once('close',resolve)),
+   delay(10000).then(()=>{throw Error('Second daemon did not exit');}),
+  ]);
+  assert.notEqual(secondCode,0);
+  assert.match(secondStderr,/already locked/);
+  // The first daemon is unaffected and shuts down cleanly.
+  if(useIpc)first.send({type:'omh-shutdown'});
+  else first.kill('SIGINT');
+  const deadline=new AbortController();
+  const code=await Promise.race([
+   exit,
+   delay(5000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Daemon shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0,stderr);
+  await assert.rejects(readFile(lockFile),{code:'ENOENT'});
+ }finally{
+  if(first.exitCode===null)first.kill('SIGKILL');
+  await exit;
+ }
+}));
+
+test('daemon quarantines a corrupt task queue and starts without touching credentials or workspace data', ()=>dir(async d=>{
+ const state=join(d,'state');
+ const heartbeatFile=join(state,'daemon-health.json');
+ const lockFile=join(state,'daemon.lock');
+ await mkdir(state,{recursive:true});
+ // Corrupt task queue (invalid JSON).
+ const corrupt='{"tasks": [broken';
+ await writeFile(join(state,'tasks.json'),corrupt);
+ // Sentinel files: a credential file and a workspace file. Recovery must
+ // leave them byte-identical.
+ const credentialFile=join(state,'provider-credentials.json');
+ const credentialBytes='{"openai":"sk-test-credential-that-must-not-change"}\n';
+ await writeFile(credentialFile,credentialBytes);
+ const workspaceFile=join(d,'notes.txt');
+ const workspaceBytes='workspace data that must not change\n';
+ await writeFile(workspaceFile,workspaceBytes);
+ const useIpc=process.platform==='win32';
+ const child=spawn(process.execPath,[daemonPath],{
+  cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+  stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
+  detached:true,windowsHide:true
+ });
+ let stderr='';
+ child.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>child.once('close',resolve));
+ try{
+  let online=false;
+  for(let i=0;i<80;i++){
+   if(child.exitCode!==null)throw Error('Daemon exited prematurely: '+stderr);
+   online=(await readHeartbeat(heartbeatFile)).online;
+   if(online)break;
+   await delay(100);
+  }
+  assert.equal(online,true,stderr);
+  // The corrupt file was renamed aside (quarantined), not deleted: its
+  // original bytes are preserved under a .corrupt- name.
+  const names=await readdir(state);
+  const quarantined=names.filter(n=>n.startsWith('tasks.json.corrupt-'));
+  assert.equal(quarantined.length,1);
+  assert.equal(await readFile(join(state,quarantined[0]),'utf8'),corrupt);
+  // The original path is gone (the queue starts empty) and no other file
+  // was touched: credentials and workspace data are byte-identical.
+  await assert.rejects(readFile(join(state,'tasks.json')),{code:'ENOENT'});
+  assert.equal(await readFile(credentialFile,'utf8'),credentialBytes);
+  assert.equal(await readFile(workspaceFile,'utf8'),workspaceBytes);
+  // Clean shutdown.
+  if(useIpc)child.send({type:'omh-shutdown'});
+  else child.kill('SIGINT');
+  const deadline=new AbortController();
+  const code=await Promise.race([
+   exit,
+   delay(5000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Daemon shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0,stderr);
+  await assert.rejects(readFile(lockFile),{code:'ENOENT'});
+ }finally{
+  if(child.exitCode===null)child.kill('SIGKILL');
+  await exit;
+ }
+}));
+
+test('daemon quarantines a corrupt schedule store and starts', ()=>dir(async d=>{
+ const state=join(d,'state');
+ const heartbeatFile=join(state,'daemon-health.json');
+ const lockFile=join(state,'daemon.lock');
+ await mkdir(state,{recursive:true});
+ const corrupt='not json at all';
+ await writeFile(join(state,'schedules.json'),corrupt);
+ const useIpc=process.platform==='win32';
+ const child=spawn(process.execPath,[daemonPath],{
+  cwd:d,env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'60000'},
+  stdio:useIpc?['ignore','ignore','pipe','ipc']:['ignore','ignore','pipe'],
+  detached:true,windowsHide:true
+ });
+ let stderr='';
+ child.stderr.on('data',chunk=>{stderr+=chunk;});
+ const exit=new Promise(resolve=>child.once('close',resolve));
+ try{
+  let online=false;
+  for(let i=0;i<80;i++){
+   if(child.exitCode!==null)throw Error('Daemon exited prematurely: '+stderr);
+   online=(await readHeartbeat(heartbeatFile)).online;
+   if(online)break;
+   await delay(100);
+  }
+  assert.equal(online,true,stderr);
+  const names=await readdir(state);
+  const quarantined=names.filter(n=>n.startsWith('schedules.json.corrupt-'));
+  assert.equal(quarantined.length,1);
+  assert.equal(await readFile(join(state,quarantined[0]),'utf8'),corrupt);
+  await assert.rejects(readFile(join(state,'schedules.json')),{code:'ENOENT'});
+  if(useIpc)child.send({type:'omh-shutdown'});
+  else child.kill('SIGINT');
+  const deadline=new AbortController();
+  const code=await Promise.race([
+   exit,
+   delay(5000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Daemon shutdown timed out');}),
+  ]).finally(()=>deadline.abort());
+  assert.equal(code,0,stderr);
+  await assert.rejects(readFile(lockFile),{code:'ENOENT'});
+ }finally{
+  if(child.exitCode===null)child.kill('SIGKILL');
+  await exit;
+ }
+}));
+
+test('corrupt state stores quarantine the bad file and load empty', ()=>dir(async d=>{
+ const cases=[
+  {file:join(d,'memory.json'),load:async()=>new MemoryStore(join(d,'memory.json')).load(),list:s=>s.list()},
+  {file:join(d,'agent-bus.json'),load:async()=>new AgentBus(join(d,'agent-bus.json')).load(),list:s=>s.inbox('agent')},
+  {file:join(d,'skill-proposals.json'),load:async()=>new SkillProposalStore(join(d,'skill-proposals.json')).load(),list:s=>s.list()},
+  {file:join(d,'plugins.json'),load:async()=>new PluginRegistry(join(d,'plugins.json')).load(),list:s=>s.list()},
+ ];
+ for(const c of cases){
+  const corrupt='{"broken": ';
+  await writeFile(c.file,corrupt);
+  const store=await c.load();
+  assert.deepEqual(c.list(store),[]);
+  const names=await readdir(d);
+  const quarantined=names.filter(n=>n.startsWith(basename(c.file)+'.corrupt-'));
+  assert.equal(quarantined.length,1,c.file);
+  assert.equal(await readFile(join(d,quarantined[0]),'utf8'),corrupt);
+  await assert.rejects(readFile(c.file),{code:'ENOENT'});
+ }
+}));
+
+test('trace journal skips a corrupt audit line instead of failing the read', ()=>dir(async d=>{
+ const file=join(d,'audit.jsonl');
+ const good1=JSON.stringify({at:'2026-01-01T00:00:00.000Z',type:'task.queued',fields:{id:'a'}});
+ const good2=JSON.stringify({at:'2026-01-01T00:01:00.000Z',type:'task.finished',fields:{id:'b'}});
+ await writeFile(file,good1+'\n{broken line\n'+good2+'\n');
+ const journal=new TraceJournal(file);
+ const entries=await journal.read({limit:100});
+ assert.equal(entries.length,2);
+ assert.equal(entries[0].fields.id,'a');
+ assert.equal(entries[1].fields.id,'b');
 }));

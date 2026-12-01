@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Single-worker OMH daemon. Run under systemd/launchd/supervisor to keep alive. */
-import {open,mkdir,rm} from 'node:fs/promises';
+import {mkdir,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TaskQueue} from '../modules/task-queue.mjs';
@@ -8,6 +8,7 @@ import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {Scheduler} from '../modules/scheduler.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {writeHeartbeat,clearHeartbeat} from '../modules/runtime-health.mjs';
+import {acquireDaemonLock} from '../modules/daemon-lock.mjs';
 const workspace=resolve(process.env.OMH_WORKSPACE||process.cwd());
 const state=resolve(process.env.OMH_STATE_DIR||join(workspace,'.omh'));
 const tickMs=Number(process.env.OMH_TICK_MS||5000);
@@ -15,10 +16,7 @@ if(!Number.isInteger(tickMs)||tickMs<1000||tickMs>60000)throw Error('OMH_TICK_MS
 await mkdir(state,{recursive:true});
 const lock=join(state,'daemon.lock');
 const heartbeatFile=join(state,'daemon-health.json');
-const handle=await open(lock,'wx',0o600).catch(error=>{
- if(error.code!=='EEXIST')throw error;
- throw new Error('OMH daemon already locked; verify no live worker before removing daemon.lock',{cause:error});
-});
+await acquireDaemonLock(lock);
 const shutdown=new AbortController();
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>shutdown.abort());
 // The shutdown message must match exactly: a plain object whose only own
@@ -46,7 +44,6 @@ const heartbeat=()=>{
  return heartbeatWrite;
 };
 try{
- await handle.writeFile(JSON.stringify({pid:process.pid,startedAt:new Date().toISOString()}));
  await heartbeat();
  heartbeatTimer=setInterval(heartbeat,2000);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
@@ -72,7 +69,6 @@ try{
   await heartbeatWrite;
   await clearHeartbeat(heartbeatFile);
  }finally{
-  await handle.close();
   await rm(lock,{force:true});
  }
  // Release the IPC channel (if any): an open channel keeps the event loop
