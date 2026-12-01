@@ -157,7 +157,8 @@ def run(root):
     (root / "notes.txt").write_text("Smoke-test workspace.")
     server = subprocess.Popen(["node", scripts / "omh-dashboard.mjs"], env=env, stdout=subprocess.PIPE, text=True)
     try:
-        url = server.stdout.readline().strip().split()[-1]
+        # These assertions exercise the classic UI even when the installer ships OpenUI.
+        url = server.stdout.readline().strip().split()[-1] + "/classic"
         with sync_playwright() as playwright:
             engine = os.environ.get("OMH_SMOKE_BROWSER", "chromium")
             if engine == "webkit":

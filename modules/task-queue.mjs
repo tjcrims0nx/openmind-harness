@@ -3,7 +3,7 @@ import {readFile,writeFile,rename,mkdir,open,rm,stat} from 'node:fs/promises';
 import {dirname,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
+import {quarantineCorruptFile,isCorruptStateError,operationalReadError,isProcessAlive} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
 const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
@@ -57,20 +57,12 @@ export class TaskQueue {
    const lastSeen=Date.parse(task.lastSeenAt||task.startedAt);
    const staleMs=Number.isFinite(lastSeen)?now-lastSeen:Infinity;
    if(staleMs<=STALE_MS)return task;
-   // A lease quiet for over an hour means the worker is not making progress:
-   // it is dead (its pid may have been reused), stuck, or gone. Reclaim
-   // regardless of the worker pid — this is the long-stop that bounds the
-   // legacy-task and pid-reuse delays to 60 minutes.
-   if(staleMs>ABANDONED_MS)return this.#reclaim(task,now);
-   // In the 15–60 minute window, reclaim only when there is a worker pid
-   // and that worker is dead. A live worker is never reclaimed (a blocked
-   // event loop cannot cause a second worker to claim its task), and a
-   // legacy task without a worker pid waits until the abandoned threshold.
    if(Number.isInteger(task.workerPid)&&task.workerPid>0){
-    if(this.#workerAlive(task.workerPid))return task;
-    return this.#reclaim(task,now);
+    return isProcessAlive(task.workerPid)?task:this.#reclaim(task,now);
    }
-   return task;
+   // Older records lack a worker PID. Preserve the longer grace period
+   // before recovering them without a liveness signal.
+   return staleMs>ABANDONED_MS?this.#reclaim(task,now):task;
   });
  }
  #reclaim(task,now){
@@ -78,17 +70,6 @@ export class TaskQueue {
    task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
   if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
   return {...task,status:'queued',recovered:true};
- }
- // Signal 0 checks whether a process exists without delivering a signal.
- // ESRCH means the worker is gone; EPERM (or any other error) means it is
- // alive or its state is uncertain, so treat it as alive — never reclaim
- // on uncertainty.
- #workerAlive(pid){
-  try{process.kill(pid,0);return true;}
-  catch(error){
-   if(error&&error.code==='ESRCH')return false;
-   return true;
-  }
  }
  async load(){return this.#locked(async()=>this);}
  async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
