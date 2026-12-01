@@ -456,3 +456,97 @@ test('exactly one daemon starts after '+scenario,{timeout:40000},()=>dir(async d
  }
 }));
 }
+
+test('replacement daemon recovers a read interrupted after its claim',{timeout:25000},()=>dir(async d=>{
+ const state=join(d,'state');
+ const queueFile=join(state,'tasks.json');
+ const workspaceFile=join(d,'workspace.txt');
+ await writeFile(workspaceFile,'workspace fixture\n');
+ const queue=new TaskQueue(queueFile,{'workspace.read':()=>{}});
+ const task=await queue.enqueue('workspace.read',{path:'workspace.txt'});
+ const observations=join(d,'read-attempts.txt');
+ // Pause the first subprocess at the workspace read, after its real queue
+ // claim is durable. Instrument only this fixture read, in test subprocesses.
+ const preload='data:text/javascript,'+encodeURIComponent(`
+  import fs from 'node:fs';
+  import {basename} from 'node:path';
+  import {syncBuiltinESMExports} from 'node:module';
+  const {readFile,appendFile}=fs.promises;
+  fs.promises.readFile=async function(file,...args){
+   if(typeof file==='string'&&basename(file)==='workspace.txt'){
+    await appendFile(process.env.OMH_TEST_READS,process.pid+'\\n');
+    if(process.env.OMH_TEST_PAUSE_READ==='1'){
+     process.send('read entered');
+     await new Promise(()=>{setInterval(()=>{},1000);});
+    }
+   }
+   return readFile(file,...args);
+  };
+  syncBuiltinESMExports();
+ `);
+ const children=[];
+ const start=pause=>{
+  const child=spawn(process.execPath,['--import',preload,daemonPath],{
+   cwd:d,windowsHide:true,stdio:['ignore','ignore','inherit','ipc'],
+   env:{...process.env,OMH_WORKSPACE:d,OMH_STATE_DIR:state,OMH_TICK_MS:'1000',
+    OMH_TRACE:'1',OMH_TEST_PAUSE_READ:pause?'1':'0',OMH_TEST_READS:observations},
+  });
+  const closed=once(child,'close');
+  children.push({child,closed});
+  return {child,closed};
+ };
+ const rawTasks=async()=>JSON.parse(await readFile(queueFile,'utf8'));
+ const deadline=new AbortController();
+ try{
+  const first=start(true);
+  const [message]=await Promise.race([
+   once(first.child,'message'),
+   first.closed.then(()=>{throw Error('Original daemon exited before reading');}),
+   delay(8000,undefined,{signal:deadline.signal}).then(()=>{throw Error('Read checkpoint timed out');}),
+  ]);
+  deadline.abort();
+  assert.equal(message,'read entered');
+  const snapshot=await rawTasks();
+  assert.equal(snapshot.tasks[0].status,'running');
+  assert.equal(snapshot.tasks[0].workerPid,first.child.pid);
+  assert.equal(snapshot.tasks[0].attempts,1);
+  assert.equal(first.child.kill('SIGKILL'),true);
+  assert.notEqual((await first.closed)[0],0);
+
+  // Age the crashed worker's lease in the fixture so the test can exercise
+  // normal expiry without waiting 15 minutes or changing the daemon clock.
+  snapshot.tasks[0].lastSeenAt=new Date(Date.now()-16*60_000).toISOString();
+  await writeFile(queueFile,JSON.stringify(snapshot));
+  const replacement=start(false);
+  const trace=new TraceJournal(join(state,'audit.jsonl'));
+  let completed;
+  for(let i=0;i<160;i++){
+   completed=(await trace.read()).find(entry=>entry.type==='task.finished'&&entry.fields.id===task.id);
+   if(completed||replacement.child.exitCode!==null)break;
+   await delay(50);
+  }
+  assert.equal(completed?.fields.status,'completed');
+  replacement.child.send({type:'omh-shutdown'});
+  const shutdownDeadline=new AbortController();
+  const [code]=await Promise.race([
+   replacement.closed,
+   delay(5000,undefined,{signal:shutdownDeadline.signal}).then(()=>{throw Error('Replacement shutdown timed out');}),
+  ]).finally(()=>shutdownDeadline.abort());
+  assert.equal(code,0);
+  const {tasks}=await rawTasks();
+  assert.equal(tasks.length,1);
+  assert.equal(tasks[0].id,task.id);
+  assert.equal(tasks[0].status,'completed');
+  assert.equal(tasks[0].result,'workspace fixture\n');
+  assert.equal(tasks[0].attempts,2);
+  assert.equal(await readFile(observations,'utf8'),first.child.pid+'\n'+replacement.child.pid+'\n');
+  assert.equal((await trace.read()).filter(entry=>entry.type==='task.finished'&&entry.fields.id===task.id).length,1);
+  await assert.rejects(readFile(join(state,'daemon.lock')),{code:'ENOENT'});
+ }finally{
+  deadline.abort();
+  for(const {child} of children){
+   if(child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  }
+  await Promise.all(children.map(({closed})=>closed));
+ }
+}));
