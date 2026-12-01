@@ -75,7 +75,8 @@ jobs:
       matrix:
         browser: [chromium, webkit]
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    # WebKit also downloads Ubuntu packages, which can be slow on hosted mirrors.
+    timeout-minutes: ${{ matrix.browser == 'webkit' && 15 || 6 }}
     permissions:
       contents: read
     steps:
@@ -94,6 +95,7 @@ jobs:
         if: matrix.browser == 'webkit'
         run: python -m playwright install --with-deps webkit
       - name: Exercise the installed dashboard
+        timeout-minutes: 3
         env:
           OMH_SMOKE_BROWSER: ${{ matrix.browser }}
         run: |
