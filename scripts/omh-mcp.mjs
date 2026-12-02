@@ -5,6 +5,7 @@ import {resolve,join} from 'node:path';
 import {TaskQueue} from '../modules/task-queue.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
+import {redact} from '../modules/trace.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {SkillProposalStore} from '../modules/skill-proposals.mjs';
 import {AgentBus} from '../modules/agent-bus.mjs';
@@ -44,14 +45,23 @@ export async function callTool(name,args={}){
  switch(name){
   case 'omh_status':return {queued:queue.list().filter(x=>x.status==='queued').length,taskCount:queue.list().length};
   case 'omh_doctor':return diagnose();
-  case 'omh_memory_search':return (await new MemoryStore(join(state,'memory.json')).load()).search(args.query,{scope:args.scope||'project'});
+  case 'omh_memory_search': {
+   const memory=await new MemoryStore(join(state,'memory.json')).load();
+   return redact(memory.search(args.query,{scope:args.scope||'project'}));
+  }
   case 'omh_task_list':return queue.list().map(({id,kind,status,createdAt,finishedAt})=>({id,kind,status,createdAt,finishedAt}));
   case 'omh_queue_read':return queue.enqueue('workspace.read',{path:args.path});
   case 'omh_trace_recent':return (await new TraceJournal(join(state,'audit.jsonl')).read({limit:args.limit||20}));
   case 'omh_skill_propose':return (await new SkillProposalStore(join(state,'skill-proposals.json')).load()).propose(args);
   case 'omh_skill_proposals':return (await new SkillProposalStore(join(state,'skill-proposals.json')).load()).list();
-  case 'omh_agent_send':return (await new AgentBus(join(state,'agent-bus.json')).load()).send(args);
-  case 'omh_agent_inbox':return (await new AgentBus(join(state,'agent-bus.json')).load()).inbox(args.agent);
+  case 'omh_agent_send': {
+   const bus=await new AgentBus(join(state,'agent-bus.json')).load();
+   return redact(await bus.send(args));
+  }
+  case 'omh_agent_inbox': {
+   const bus=await new AgentBus(join(state,'agent-bus.json')).load();
+   return redact(bus.inbox(args.agent));
+  }
   default:throw new Error('Unknown or forbidden MCP tool');
  }
 }
