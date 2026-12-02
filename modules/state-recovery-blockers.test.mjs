@@ -532,11 +532,24 @@ test(title,{timeout:25000},()=>dir(async d=>{
   await writeFile(queueFile,JSON.stringify(snapshot));
   const replacement=start(false);
   const trace=new TraceJournal(join(state,'audit.jsonl'));
+  // The write case never runs the task a second time (the approval was
+  // spent when the first daemon claimed it), so no task.finished entry
+  // is recorded: wait for the interrupted outcome in the queue file.
+  // The read case is re-run by the replacement, so it records task.finished.
   let completed;
-  for(let i=0;i<160;i++){
-   completed=(await trace.read()).find(entry=>entry.type==='task.finished'&&entry.fields.id===task.id);
-   if(completed||replacement.child.exitCode!==null)break;
-   await delay(50);
+  if(writing){
+   for(let i=0;i<160;i++){
+    const t=(await rawTasks()).tasks.find(x=>x.id===task.id);
+    if(t&&t.status===status){completed={fields:{status:t.status}};break;}
+    if(replacement.child.exitCode!==null)break;
+    await delay(50);
+   }
+  }else{
+   for(let i=0;i<160;i++){
+    completed=(await trace.read()).find(entry=>entry.type==='task.finished'&&entry.fields.id===task.id);
+    if(completed||replacement.child.exitCode!==null)break;
+    await delay(50);
+   }
   }
   assert.equal(completed?.fields.status,status);
   replacement.child.send({type:'omh-shutdown'});
@@ -551,18 +564,25 @@ test(title,{timeout:25000},()=>dir(async d=>{
   assert.equal(tasks[0].id,task.id);
   assert.equal(tasks[0].status,status);
   if(writing){
-   assert.match(tasks[0].error,/EEXIST/);
+   // The approval was spent when the first daemon claimed the task, and
+   // its outcome is unknown (the worker crashed before recording it).
+   // Recovery records the interrupted outcome and never re-invokes the
+   // write handler, so the original file survives and no approval is replayed.
+   assert.match(tasks[0].error,/outcome unknown/i);
    assert.equal(tasks[0].result,undefined);
    assert.equal(await readFile(workspaceFile,'utf8'),content);
    const after=await stat(workspaceFile);
    assert.equal(after.mtimeMs,before.mtimeMs);
    assert.equal(after.ino,before.ino);
+   assert.equal(tasks[0].attempts,1);
+   assert.equal(await readFile(observations,'utf8'),first.child.pid+'\n');
+   assert.equal((await trace.read()).filter(entry=>entry.type==='task.finished'&&entry.fields.id===task.id).length,0);
   }else{
    assert.equal(tasks[0].result,content);
+   assert.equal(tasks[0].attempts,2);
+   assert.equal(await readFile(observations,'utf8'),first.child.pid+'\n'+replacement.child.pid+'\n');
+   assert.equal((await trace.read()).filter(entry=>entry.type==='task.finished'&&entry.fields.id===task.id).length,1);
   }
-  assert.equal(tasks[0].attempts,2);
-  assert.equal(await readFile(observations,'utf8'),first.child.pid+'\n'+replacement.child.pid+'\n');
-  assert.equal((await trace.read()).filter(entry=>entry.type==='task.finished'&&entry.fields.id===task.id).length,1);
   await assert.rejects(readFile(join(state,'daemon.lock')),{code:'ENOENT'});
  }finally{
   deadline.abort();

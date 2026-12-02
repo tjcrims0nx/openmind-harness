@@ -87,23 +87,20 @@ export class TaskQueue {
   });
  }
  #reclaim(task,now){
-  const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
-   task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
-  if(error){
-   // A recorded outcome: the approval is spent.
-   const out={...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
-   delete out.claimedApproval;
+  // An approved attempt whose worker crashed before recording an outcome
+  // can never be re-run under the same approval: the approval was spent
+  // when the claim became durable, and the operation may already have
+  // taken effect. Record the interrupted outcome and require fresh
+  // approval before another execution.
+  if(task.approvalSpent){
+   const out={...task,status:'failed',recovered:true,error:'Worker crashed before the outcome was recorded; outcome unknown — fresh approval required before another execution',finishedAt:new Date(now).toISOString()};
+   delete out.approvalSpent;
    return out;
   }
-  // No outcome was recorded (the worker crashed mid-attempt), so the
-  // approval is still owed: restore it from escrow so the replacement
-  // attempt can run. It is re-consumed when the replacement claims it.
-  const out={...task,status:'queued',recovered:true};
-  if(out.claimedApproval!==undefined){
-   if(out.input&&typeof out.input==='object')out.input.approved=out.claimedApproval;
-   delete out.claimedApproval;
-  }
-  return out;
+  const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
+   task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
+  if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
+  return {...task,status:'queued',recovered:true};
  }
  async load(){return this.#locked(async()=>this);}
  async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:QUEUE_VERSION,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
@@ -224,15 +221,16 @@ export class TaskQueue {
    if(!t)return null;
    // Consume the approval when claiming the task, in the same locked
    // write that marks it running: the approval is passed to this attempt
-   // only. It is held in escrow as claimedApproval until the attempt's
-   // outcome is recorded; if the worker crashes before recording an
-   // outcome, recovery restores it so the replacement attempt can run.
-   // Once an outcome is recorded, the approval is spent and a retry
-   // requires fresh approval. Approval is per-execution, granted by a
-   // human at execution time -- it is never a durable property of the task.
+   // only and is spent once the claim is durable. If the worker crashes
+   // before recording an outcome, recovery records the interrupted
+   // outcome and requires fresh approval before another execution --
+   // the operation may already have taken effect, so it is never
+   // re-run under the spent approval. Approval is per-execution,
+   // granted by a human at execution time -- it is never a durable
+   // property of the task.
    const approved=t.input&&typeof t.input==='object'?t.input.approved:undefined;
    if(t.input&&typeof t.input==='object')delete t.input.approved;
-   if(approved!==undefined)t.claimedApproval=approved;
+   if(approved!==undefined)t.approvalSpent=true;
    t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
    await this.#persist();
@@ -283,9 +281,9 @@ export class TaskQueue {
    }
    else if(error!==undefined){t.error=error;t.status='failed';}
    else{t.result=result;t.status='completed';delete t.error;}
-   // The attempt's outcome is recorded, so the approval is spent:
-   // clear the escrow. A later retry finds no approval.
-   delete t.claimedApproval;
+   // The attempt's outcome is recorded, so the spent-approval flag is
+   // no longer needed. A later retry finds no approval.
+   delete t.approvalSpent;
    t.finishedAt=new Date().toISOString();
    await this.#persist();return structuredClone(t);
   });
