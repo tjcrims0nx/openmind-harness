@@ -142,20 +142,19 @@ test('a real daemon restart executes each scheduled task exactly once', async t 
     child.stderr.on('data', chunk => { stderr += chunk; });
     return {child, stderr: () => stderr};
   }
-  async function waitForCompleted() {
+  async function waitForTasks(ids, label) {
     for (let i = 0; i < 50; i++) {
       const tasks = await new TaskQueue(join(state, 'tasks.json')).load().then(q => q.list());
-      const read = tasks.find(task => task.id === readTask.id);
-      const write = tasks.find(task => task.id === writeTask.id);
-      if (read && read.status === 'completed' && write && write.status === 'completed') return tasks;
+      const found = ids.map(id => tasks.find(task => task.id === id));
+      if (found.every(task => task && task.status === 'completed')) return tasks;
       await delay(200);
     }
-    throw new Error('daemon did not complete both tasks');
+    throw new Error('daemon did not complete ' + label);
   }
   const first = startDaemon();
   const exit1 = new Promise(resolve => first.child.once('close', resolve));
   try {
-    const tasks = await waitForCompleted();
+    const tasks = await waitForTasks([readTask.id, writeTask.id], 'both tasks');
     assert.equal(tasks.length, 2, 'daemon must not duplicate tasks');
     assert.equal(await readFile(join(root, 'result.txt'), 'utf8'), 'done');
     assert.equal(first.stderr(), '', 'daemon reported an error: ' + first.stderr());
@@ -163,14 +162,26 @@ test('a real daemon restart executes each scheduled task exactly once', async t 
     if (first.child.exitCode === null) first.child.kill('SIGTERM');
     await exit1;
   }
-  // Restart the daemon on the same state and assert nothing re-executes.
+  // Enqueue a fresh read after the first daemon exits, so the replacement
+  // daemon has new work to prove it is running. The two original tasks
+  // must still have exactly one attempt each: the replacement daemon must
+  // complete the fresh read without re-executing them. That is what makes
+  // this restart test conclusive instead of merely showing a quiet idle.
+  const freshRead = await queue.enqueue('workspace.read', {path: 'source.txt'});
   const second = startDaemon();
   const exit2 = new Promise(resolve => second.child.once('close', resolve));
   try {
-    await delay(3000);
-    const tasks = await new TaskQueue(join(state, 'tasks.json')).load().then(q => q.list());
-    assert.equal(tasks.length, 2, 'restart must not enqueue duplicates');
-    assert.ok(tasks.every(task => task.status === 'completed'));
+    const tasks = await waitForTasks([freshRead.id], 'the fresh read');
+    const read = tasks.find(task => task.id === readTask.id);
+    const write = tasks.find(task => task.id === writeTask.id);
+    const fresh = tasks.find(task => task.id === freshRead.id);
+    assert.equal(tasks.length, 3, 'restart must not enqueue duplicates');
+    assert.equal(fresh.status, 'completed', 'the replacement daemon must complete the fresh read');
+    assert.equal(fresh.attempts, 1, 'the fresh read must run exactly once');
+    assert.equal(read.status, 'completed');
+    assert.equal(read.attempts, 1, 'the original read must not be re-executed by the replacement daemon');
+    assert.equal(write.status, 'completed');
+    assert.equal(write.attempts, 1, 'the original write must not be re-executed by the replacement daemon');
     assert.equal(await readFile(join(root, 'result.txt'), 'utf8'), 'done');
     const schedules = await new Scheduler(join(state, 'schedules.json'), queue).load().then(s => s.list());
     assert.equal(schedules.length, 1);
