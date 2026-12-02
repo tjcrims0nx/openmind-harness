@@ -50,6 +50,7 @@ try {
   case 'schedule:tick':result=await scheduler.tick();break;
   case 'schedule:list':result=scheduler.list();break;
   case 'trace:list':result=await trace.read(data);break;
+  case 'trace:verify':result=await trace.verify();break;
   case 'workspace:create':result={path:await workspaces.create(data.id)};break;
   case 'workspace:list':result=await workspaces.list();break;
   case 'workspace:snapshot':result={path:await workspaces.snapshot(data.id,data.snapshotId)};break;
@@ -66,7 +67,7 @@ try {
   case 'plugin:disable':result=await plugins.disable(data.name);break;
   case 'plugin:list':result=plugins.list();break;
   case 'plugin:capabilities':result=plugins.allowedCapabilities();break;
-  default:throw new Error('Usage: node scripts/omh-runtime.mjs status | doctor | task:add | task:run | task:list | task:cancel | task:retry | workflow:run | workflow:submit | memory:add | memory:list | memory:search | memory:remove | skill:publish | schedule:add | schedule:tick | schedule:list | trace:list | workspace:create | workspace:list | workspace:snapshot | workspace:restore | agent:send | agent:inbox | agent:ack | tool:check | skill:propose | skill:proposals | skill:review | plugin:register | plugin:enable | plugin:disable | plugin:list | plugin:capabilities [JSON]');
+  default:throw new Error('Usage: node scripts/omh-runtime.mjs status | doctor | task:add | task:run | task:list | task:cancel | task:retry | workflow:run | workflow:submit | memory:add | memory:list | memory:search | memory:remove | skill:publish | schedule:add | schedule:tick | schedule:list | trace:list | trace:verify | workspace:create | workspace:list | workspace:snapshot | workspace:restore | agent:send | agent:inbox | agent:ack | tool:check | skill:propose | skill:proposals | skill:review | plugin:register | plugin:enable | plugin:disable | plugin:list | plugin:capabilities [JSON]');
  }
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
 } catch(error){process.stderr.write('OMH: '+error.message+'\n');process.exitCode=1;}
