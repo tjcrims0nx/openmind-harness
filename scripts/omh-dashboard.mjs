@@ -150,7 +150,7 @@ export async function readState(state,{evidenceMcp}={}) {
   };
 }
 
-export async function createDashboardServer(state,{adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,evidenceMcp}={}) {
+export async function createDashboardServer(state,{adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
   if(adminToken!==undefined&&(typeof adminToken!=='string'||Buffer.byteLength(adminToken)<32))throw new Error('OMH dashboard administrator token must contain at least 32 bytes');
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
@@ -200,7 +200,7 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
        json(data){response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));return this;}
       };
       return handleChat({method:request.method,headers:request.headers,body},adapter,{
-       env:chatEnv,fetcher:chatFetcher,accessCheck:()=>({ok:true,status:200})
+       env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
       });
     }
     if(request.method==='GET'&&request.url==='/api/connectors')return send(200,JSON.stringify({providers:connectorStatuses()}),'application/json; charset=utf-8');
@@ -341,9 +341,9 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
   return server;
 }
 
-export async function startDashboardServer(state,{port=4177,adminToken,workspace,chatEnv,chatFetcher,evidenceMcp}={}) {
+export async function startDashboardServer(state,{port=4177,adminToken,workspace,chatEnv,chatFetcher,chatEndpoints,evidenceMcp}={}) {
   const evidence=evidenceMcp??new EvidenceMcpClient({});
-  const server=await createDashboardServer(state,{adminToken,workspace,chatEnv,chatFetcher,evidenceMcp:evidence});
+  const server=await createDashboardServer(state,{adminToken,workspace,chatEnv,chatFetcher,chatEndpoints,evidenceMcp:evidence});
   // Bind the port BEFORE starting the evidence MCP: if another OMH owns
   // the port, this call rejects and never spawns a duplicate server.
   // An occupied port is reported as a clear, actionable error (not the raw
