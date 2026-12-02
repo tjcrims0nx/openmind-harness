@@ -11,7 +11,7 @@ import {MemoryStore} from '../modules/memory.mjs';
 import {Scheduler} from '../modules/scheduler.mjs';
 import {TaskQueue} from '../modules/task-queue.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
-import {redact} from '../modules/trace.mjs';
+import {redact, errorDiagnostic} from '../modules/trace.mjs';
 import {WorkspaceManager} from '../modules/workspaces.mjs';
 import {sandboxAvailable} from '../modules/sandbox.mjs';
 import {readHeartbeat} from '../modules/runtime-health.mjs';
@@ -251,13 +251,13 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
         }
         if(request.url==='/api/plugins/omjb/enable'){
           try{await setEvidenceEnabled(true,evidence.configPath);}
-          catch(error){return send(409,redact(error.message));}
+          catch(error){return send(409,errorDiagnostic(error));}
           const status=await evidence.start();
           return send(200,JSON.stringify(status),'application/json; charset=utf-8');
         }
         if(request.url==='/api/plugins/omjb/disable'){
           try{await setEvidenceEnabled(false,evidence.configPath);}
-          catch(error){return send(409,redact(error.message));}
+          catch(error){return send(409,errorDiagnostic(error));}
           const status=await evidence.stop();
           return send(200,JSON.stringify(status),'application/json; charset=utf-8');
         }
@@ -363,7 +363,7 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
   }
   // The evidence MCP starts with OMH when the operator enabled it, and
   // stops with OMH. A failed start must never prevent the dashboard itself.
-  await evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',redact(error.message)));
+  await evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',errorDiagnostic(error)));
   const shutdown=async()=>{
     await evidence.stop().catch(()=>{});
     server.close(()=>process.exit(0));
@@ -385,7 +385,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   }catch(error){
     // Report a startup failure cleanly: a raw stack trace hides the
     // actionable cause (notably an occupied port) from the operator.
-    process.stderr.write('OMH dashboard: '+redact(error.message)+'\n');
+    process.stderr.write('OMH dashboard: '+errorDiagnostic(error)+'\n');
     process.exitCode=1;
   }
 }

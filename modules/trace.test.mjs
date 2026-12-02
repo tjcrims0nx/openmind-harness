@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {redact, TraceBuffer} from './trace.mjs';
+import {redact, errorDiagnostic, TraceBuffer} from './trace.mjs';
 test('disabled by default',()=>assert.equal(new TraceBuffer().record('turn.started',{}),null));
 test('secret key and nested data redaction',()=>assert.deepEqual(redact({apiKey:'xyz',nested:{authorization:'Bearer xyz',note:'ok'}}),{apiKey:'[REDACTED]',nested:{authorization:'[REDACTED]',note:'ok'}}));
 test('inline bearer and token redaction',()=>assert.equal(redact('Bearer abcdef123 sk-123456789'), '[REDACTED] [REDACTED]'));
@@ -56,4 +56,25 @@ test('email-style directory names are stripped to the basename',()=>{
  assert.ok(!out.includes('name@example.com'));
  assert.ok(!out.includes('private'));
  assert.ok(!out.includes('/Users'));
+});
+
+test('errorDiagnostic names only the basename for a filesystem error',()=>{
+ const error = new Error("ENOENT: no such file or directory, open '/home/José/private/config.json'");
+ error.code = 'ENOENT'; error.syscall = 'open'; error.path = '/home/José/private/config.json';
+ assert.equal(errorDiagnostic(error), 'ENOENT: open config.json');
+ assert.ok(!errorDiagnostic(error).includes('José'));
+ assert.ok(!errorDiagnostic(error).includes('private'));
+});
+test('errorDiagnostic handles a decomposed path and an email-style path',()=>{
+ const nfd = new Error('read failed'); nfd.code='EACCES'; nfd.syscall='read'; nfd.path='/home/José/private/config.json'.normalize('NFD');
+ assert.equal(errorDiagnostic(nfd), 'EACCES: read config.json');
+ assert.ok(!errorDiagnostic(nfd).includes('\u0301'));
+ const email = new Error('read failed'); email.code='EACCES'; email.syscall='read'; email.path='/Users/name@example.com/private/config.json';
+ assert.equal(errorDiagnostic(email), 'EACCES: read config.json');
+ assert.ok(!errorDiagnostic(email).includes('name@example.com'));
+});
+test('errorDiagnostic falls back to redaction for errors without a path',()=>{
+ const error = new Error('cannot start: open /tmp/secret/config.json failed');
+ assert.ok(!errorDiagnostic(error).includes('/tmp/secret'));
+ assert.ok(errorDiagnostic(error).includes('config.json'));
 });
