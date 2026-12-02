@@ -130,9 +130,24 @@ test('a hanging provider aborts on the injected timeout', async t => {
   // drains before the signal fires and the test is cancelled. The
   // fallback keeps the loop alive long enough for the signal to fire
   // first; it only fires if the signal never does.
+  //
+  // Both callbacks reject with the same error on purpose, so the
+  // outcome alone cannot tell them apart. Each call records which one
+  // settled it, and the test asserts the abort listener fired for both
+  // provider paths: if the signal is never threaded through, the
+  // fallback settles both and this test fails instead of passing on
+  // the 502 alone.
+  const settlements = [];
   const hanging = (url, options) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('The operation timed out')), 500);
-    const onAbort = () => { clearTimeout(timer); reject(new Error('The operation timed out')); };
+    let settled = false;
+    const settle = (via) => {
+      if (settled) return;
+      settled = true;
+      settlements.push(via);
+      reject(new Error('The operation timed out'));
+    };
+    const timer = setTimeout(() => settle('fallback'), 500);
+    const onAbort = () => { clearTimeout(timer); settle('abort'); };
     if (options.signal?.aborted) return onAbort();
     options.signal?.addEventListener('abort', onAbort, {once: true});
   });
@@ -140,9 +155,13 @@ test('a hanging provider aborts on the injected timeout', async t => {
   await handleChat(chatReq('openai'), res, {env, fetcher: hanging, timeoutMs: 50});
   assert.equal(res.statusCode, 502);
   assert.equal(res.payload.error, 'Provider unavailable; check server configuration');
+  assert.equal(settlements.length, 1, 'handleChat must settle the hanging request exactly once');
+  assert.equal(settlements[0], 'abort', 'handleChat must abort the hanging request via the signal, not the fallback timer');
   const unreachable = await verifyConnector('openai', {env, fetchImpl: hanging, timeoutMs: 50});
   assert.equal(unreachable.status, 'unreachable');
   assert.equal(unreachable.verified, false);
+  assert.equal(settlements.length, 2, 'verifyConnector must settle the hanging request exactly once');
+  assert.equal(settlements[1], 'abort', 'verifyConnector must abort the hanging request via the signal, not the fallback timer');
 });
 
 test('an upstream failure that echoes the key never leaks it in the response or the log', async t => {
