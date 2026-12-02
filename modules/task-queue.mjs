@@ -5,6 +5,10 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError,isProcessAlive} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
+// Queue file format version. Files written by this version carry 2;
+// a file with version 1 (or no version) was written before approval
+// stripping, so its tasks may carry baked-in approval flags.
+const QUEUE_VERSION=2;
 const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
 const CANCELLATION_POLL_MS=250;
@@ -26,10 +30,27 @@ export class TaskQueue {
   try{
    data=JSON.parse(raw);
    if(!Array.isArray(data.tasks))throw Error('Invalid queue');
-   return data.tasks.map(t=>{
+   const tasks=data.tasks.map(t=>{
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
     return t;
    });
+   // A queue file written before approval stripping (version 1, or no
+   // version) may carry baked-in approval flags in task inputs: a task
+   // already in the queue is never touched by schedule loading, and a
+   // first or sole workflow step has no dependsOn to gate it. Strip the
+   // flag when loading such a legacy file, so a previously stored
+   // approval can never execute a privileged handler after an upgrade.
+   // Files written by this version carry version 2: their tasks were
+   // vetted at the enqueue and submit boundaries, so a fresh approval
+   // granted at execution time survives the load. Approval is
+   // per-execution, granted by a human at execution time -- it is never
+   // a durable property of a legacy task.
+   if(data.version!==QUEUE_VERSION){
+    for(const t of tasks){
+     if(t.input&&typeof t.input==='object')delete t.input.approved;
+    }
+   }
+   return tasks;
   }catch(e){
    if(!isCorruptStateError(e))throw e;
    const dest=await quarantineCorruptFile(this.file,raw);
@@ -66,13 +87,23 @@ export class TaskQueue {
   });
  }
  #reclaim(task,now){
+  // An approved attempt whose worker crashed before recording an outcome
+  // can never be re-run under the same approval: the approval was spent
+  // when the claim became durable, and the operation may already have
+  // taken effect. Record the interrupted outcome and require fresh
+  // approval before another execution.
+  if(task.approvalSpent){
+   const out={...task,status:'failed',recovered:true,error:'Worker crashed before the outcome was recorded; outcome unknown — fresh approval required before another execution',finishedAt:new Date(now).toISOString()};
+   delete out.approvalSpent;
+   return out;
+  }
   const error=task.cancelRequestedAt?'Worker stopped before confirming cancellation':
    task.attempts>=DEFAULT_MAX_ATTEMPTS?'Crash recovery attempt limit reached':null;
   if(error)return {...task,status:'failed',recovered:true,error,finishedAt:new Date(now).toISOString()};
   return {...task,status:'queued',recovered:true};
  }
  async load(){return this.#locked(async()=>this);}
- async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
+ async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:QUEUE_VERSION,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
  async save(){await this.#persist();}
  async #locked(fn){
   await mkdir(dirname(this.file),{recursive:true});
@@ -188,9 +219,24 @@ export class TaskQueue {
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
+   // Consume the approval when claiming the task, in the same locked
+   // write that marks it running: the approval is passed to this attempt
+   // only and is spent once the claim is durable. If the worker crashes
+   // before recording an outcome, recovery records the interrupted
+   // outcome and requires fresh approval before another execution --
+   // the operation may already have taken effect, so it is never
+   // re-run under the spent approval. Approval is per-execution,
+   // granted by a human at execution time -- it is never a durable
+   // property of the task.
+   const approved=t.input&&typeof t.input==='object'?t.input.approved:undefined;
+   if(t.input&&typeof t.input==='object')delete t.input.approved;
+   if(approved===true)t.approvalSpent=true;
    t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
-   await this.#persist();return structuredClone(t);
+   await this.#persist();
+   const claimed=structuredClone(t);
+   if(approved!==undefined&&claimed.input&&typeof claimed.input==='object')claimed.input.approved=approved;
+   return claimed;
   });
   if(!task)return null;
   const cancellation=new AbortController();
@@ -217,9 +263,27 @@ export class TaskQueue {
    if(!t)throw Error('Task disappeared');
    // A stale lease may have been recovered/reclaimed by another worker.
    if(t.status!=='running'||t.attempts!==task.attempts)return structuredClone(t);
-   if(cancelled){t.status='cancelled';}
+   // The outcome is the handler's actual outcome, not the cancellation
+   // request. A handler that finished normally completed its operation,
+   // so its result is retained; a handler that errored failed; only a
+   // handler that confirmed the abort is cancelled. Recording a task as
+   // cancelled while its operation actually completed would hide a
+   // completed side effect, just as recording it as completed while a
+   // cancellation was requested would hide the request. The request
+   // itself is preserved as cancelRequestedAt on the record in all
+   // three cases. A recorded cancellation is not proof the operation
+   // actually stopped, and discarding a result does not reverse side
+   // effects.
+   if(cancelled){
+    t.status='cancelled';delete t.result;
+    if(error!==undefined)t.error=error;
+    else delete t.error;
+   }
    else if(error!==undefined){t.error=error;t.status='failed';}
    else{t.result=result;t.status='completed';delete t.error;}
+   // The attempt's outcome is recorded, so the spent-approval flag is
+   // no longer needed. A later retry finds no approval.
+   delete t.approvalSpent;
    t.finishedAt=new Date().toISOString();
    await this.#persist();return structuredClone(t);
   });

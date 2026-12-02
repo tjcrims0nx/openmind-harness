@@ -19,6 +19,14 @@ export class Scheduler{
    this.jobs=[];
    return this;
   }
+  // Legacy persisted schedules may carry a baked-in approval flag in
+  // their inputs (stored before approval stripping existed). Strip it
+  // on load so a previously stored approval can never be replayed on
+  // a later tick. Approval is per-execution, granted by a human at
+  // execution time -- it is never a durable property of a schedule.
+  for(const job of data.jobs){
+   if(job&&job.input&&typeof job.input==='object')delete job.input.approved;
+  }
   this.jobs=data.jobs;
   return this;
  }
@@ -35,7 +43,12 @@ export class Scheduler{
  }
  async add({kind,input={},everyMs,enabled=true}={}){
   if(!Object.hasOwn(this.queue.handlers,kind)||!Number.isInteger(everyMs)||everyMs<60000||everyMs>31536000000)throw TypeError('Invalid schedule');
-  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(input),everyMs,enabled,nextAt:Date.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
+  // Approval is per-execution, granted by a human at execution time. It is
+  // never stored in a schedule: a baked-in approval would let an
+  // approval-gated operation execute on every tick with no human in the loop.
+  const storedInput={...input};
+  delete storedInput.approved;
+  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(storedInput),everyMs,enabled,nextAt:Date.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
  }
  async tick(now=Date.now()){
   if(!Number.isFinite(now))throw TypeError('Invalid timestamp');

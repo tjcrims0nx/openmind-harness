@@ -2,7 +2,10 @@
 export function validateWorkflow(def,registeredKinds){
   if(!def||typeof def.name!=='string'||!Array.isArray(def.steps)||def.steps.length<1||def.steps.length>50)throw new TypeError('Invalid workflow');
   if(def.steps.some(s=>!s||typeof s.kind!=='string'||!registeredKinds.includes(s.kind)||typeof s.input!=='object'||s.input===null))throw new TypeError('Unknown workflow step');
-  return {name:def.name,steps:def.steps.map(s=>({kind:s.kind,input:structuredClone(s.input)}))};
+  // Approval is per-execution, granted by a human at execution time. It is
+  // never stored in a workflow: a baked-in approval would let an
+  // approval-gated operation execute without a human approving that run.
+  return {name:def.name,steps:def.steps.map(s=>{const input=structuredClone(s.input);delete input.approved;return {kind:s.kind,input};})};
 }
 export class WorkflowRunner {
   constructor(queue){this.queue=queue;}
