@@ -209,9 +209,20 @@ export class TaskQueue {
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
+   // Consume the approval when claiming the task, in the same locked
+   // write that marks it running: the approval is passed to this attempt
+   // only. If the attempt fails and is retried, the retry's input has no
+   // approval, so the privileged handler requires fresh approval before
+   // any side effect. Approval is per-execution, granted by a human at
+   // execution time -- it is never a durable property of the task.
+   const approved=t.input&&typeof t.input==='object'?t.input.approved:undefined;
+   if(t.input&&typeof t.input==='object')delete t.input.approved;
    t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
-   await this.#persist();return structuredClone(t);
+   await this.#persist();
+   const claimed=structuredClone(t);
+   if(approved!==undefined&&claimed.input&&typeof claimed.input==='object')claimed.input.approved=approved;
+   return claimed;
   });
   if(!task)return null;
   const cancellation=new AbortController();

@@ -174,3 +174,40 @@ test('a legacy persisted queue task cannot replay a stored approval flag',()=>fi
  assert.match(finished.error,/approval/i);
  assert.equal(store.list().length,0,'gated operation did not execute');
 }));
+
+// A directly enqueued task persists its approval in the version 2 queue,
+// but the approval is consumed when the task is claimed: it is passed to
+// that attempt only. If the attempt fails, a retry after reopening the
+// queue must require fresh approval before any side effect.
+test('a retry after a failed attempt requires fresh approval',()=>fixture(async d=>{
+ const {MemoryStore}=await import('./memory.mjs');
+ const store=new MemoryStore(join(d,'memory.json'));
+ const seen=[];
+ let calls=0;
+ const handler=async input=>{
+  calls++;
+  seen.push(input.approved);
+  // The real gate: rejects without approval, so no side effect.
+  await store.add({scope:'global',title:'gated-'+calls,content:'attempt '+calls,approved:input.approved});
+  if(calls===1)throw new Error('simulated failure after the write');
+  return {stored:true};
+ };
+ const file=join(d,'tasks.json');
+ const queue=await new TaskQueue(file,{work:handler}).load();
+ const task=await queue.enqueue('work',{approved:true});
+ const first=await queue.runById(task.id);
+ assert.equal(first.status,'failed');
+ assert.match(first.error,/simulated failure/);
+ assert.deepEqual(seen,[true],'first attempt received its approval');
+ assert.equal(store.list().length,1,'first attempt performed its side effect');
+ // Reopen the queue (a fresh instance, as after a restart) and retry:
+ // the consumed approval must not be replayed.
+ const reopened=await new TaskQueue(file,{work:handler}).load();
+ const retried=await reopened.retry(task.id);
+ assert.equal(retried.status,'queued');
+ const second=await reopened.runById(task.id);
+ assert.equal(second.status,'failed');
+ assert.match(second.error,/approval/i);
+ assert.deepEqual(seen,[true,undefined],'retry received no approval');
+ assert.equal(store.list().length,1,'retry performed no side effect');
+}));
