@@ -471,7 +471,7 @@ test(title,{timeout:25000},()=>dir(async d=>{
  if(!writing)await writeFile(workspaceFile,content);
  const kind='workspace.'+operation;
  const queue=new TaskQueue(queueFile,{[kind]:()=>{}});
- const task=await queue.enqueue(kind,{path:'workspace.txt',...(writing?{content,approved:true}:{})});
+ const task=await queue.enqueue(kind,{path:'workspace.txt',...(writing?{content,approved:true}:{approved:false})});
  const observations=join(d,'io-attempts.txt');
  // Pause a read before I/O, or a write after the exclusive create succeeds.
  // The checkpoint runs only for this fixture in the test subprocesses.

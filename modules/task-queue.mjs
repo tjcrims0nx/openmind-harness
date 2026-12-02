@@ -230,7 +230,7 @@ export class TaskQueue {
    // property of the task.
    const approved=t.input&&typeof t.input==='object'?t.input.approved:undefined;
    if(t.input&&typeof t.input==='object')delete t.input.approved;
-   if(approved!==undefined)t.approvalSpent=true;
+   if(approved===true)t.approvalSpent=true;
    t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
    t.cancellable=this.handlers[t.kind]?.cancellable===true;
    await this.#persist();
