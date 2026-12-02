@@ -260,3 +260,47 @@ test('stop removes the pid file and starts no further restarts',async t=>{
  await new Promise(r=>setTimeout(r,500));
  assert.equal(c.status().state,state,'no restart after stop');
 });
+
+test('evidence handshake validates the identity and every advertised tool page', async t => {
+ const identity = 'openmind-jailbreak-lab-evidence';
+ const cases = [
+  {label:'expected tools across pages', pages:[EVIDENCE_TOOLS.slice(0,2), EVIDENCE_TOOLS.slice(2)], connected:true},
+  {label:'unexpected sixth tool on second page', pages:[EVIDENCE_TOOLS, ['unexpected']], connected:false},
+  {label:'wrong identity', identity:'other', pages:[EVIDENCE_TOOLS], connected:false},
+  {label:'empty page with continuation', pages:[[], EVIDENCE_TOOLS], connected:false},
+ ];
+ for (const scenario of cases) await t.test(scenario.label, async t => {
+  const {root, configPath, client, cleanup} = await fixture();
+  t.after(cleanup);
+  const dir = join(root,'plugins','omjb-mcp');
+  await mkdir(dir,{recursive:true});
+  const script = join(dir,'server.mjs');
+  const log = join(root,'methods.jsonl');
+  await writeFile(script,`
+import {createInterface} from 'node:readline';
+import {appendFileSync} from 'node:fs';
+const pages = ${JSON.stringify(scenario.pages)};
+for await (const line of createInterface({input:process.stdin})) {
+ const {id,method,params} = JSON.parse(line);
+ appendFileSync(${JSON.stringify(log)},method+'\\n');
+ let result;
+ if (method === 'initialize') result = {serverInfo:{name:${JSON.stringify(scenario.identity ?? identity)}}};
+ if (method === 'tools/list') {
+  const page = Number(params?.cursor ?? 0);
+  result = {tools:pages[page].map(name=>({name}))};
+  if (page+1 < pages.length) result.nextCursor = String(page+1);
+ }
+ console.log(JSON.stringify({jsonrpc:'2.0',id,result}));
+}
+`);
+  const config = JSON.parse(await readFile(configPath,'utf8'));
+  config.mcp['omjb-evidence'].command = [process.execPath,script];
+  await writeFile(configPath,JSON.stringify(config));
+  const status = await client({maxRestarts:0}).start();
+  assert.equal(status.connected,scenario.connected);
+  assert.equal(status.state,scenario.connected?'connected':'failed');
+  const methods = (await readFile(log,'utf8')).trim().split('\n');
+  assert.equal(methods.includes('tools/call'),false);
+  if (scenario.identity) assert.deepEqual(methods,['initialize']);
+ });
+});
