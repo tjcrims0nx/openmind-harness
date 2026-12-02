@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {redact, errorDiagnostic, TraceBuffer} from './trace.mjs';
 test('disabled by default',()=>assert.equal(new TraceBuffer().record('turn.started',{}),null));
 test('secret key and nested data redaction',()=>assert.deepEqual(redact({apiKey:'xyz',nested:{authorization:'Bearer xyz',note:'ok'}}),{apiKey:'[REDACTED]',nested:{authorization:'[REDACTED]',note:'ok'}}));
@@ -77,4 +78,18 @@ test('errorDiagnostic falls back to redaction for errors without a path',()=>{
  const error = new Error('cannot start: open /tmp/secret/config.json failed');
  assert.ok(!errorDiagnostic(error).includes('/tmp/secret'));
  assert.ok(errorDiagnostic(error).includes('config.json'));
+});
+
+test('errorDiagnostic redacts a token-like basename from a real filesystem error',()=>{
+  // A real missing-file failure whose name looks like a credential: the
+  // structured formatter must keep the code and syscall but mask the
+  // token in the basename.
+  let tokenError;
+  try { readFileSync('sk-synthetic12345'); } catch (error) { tokenError = error; }
+  assert.ok(tokenError, 'expected readFileSync to fail');
+  assert.equal(tokenError.code, 'ENOENT');
+  assert.equal(tokenError.syscall, 'open');
+  assert.equal(tokenError.path, 'sk-synthetic12345');
+  assert.equal(errorDiagnostic(tokenError), 'ENOENT: open [REDACTED]');
+  assert.ok(!errorDiagnostic(tokenError).includes('sk-synthetic12345'));
 });
