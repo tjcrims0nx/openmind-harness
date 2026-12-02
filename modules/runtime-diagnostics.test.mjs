@@ -59,7 +59,8 @@ test('live gateway binds loopback on its default port', async t => {
     }
     assert.equal(listening, true, 'live gateway did not report loopback listen: ' + stdout + stderr);
     assert.doesNotMatch(stdout, /0\.0\.0\.0/);
-    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    // /health requires the gateway token, like every other endpoint.
+    const health = await fetch(`http://127.0.0.1:${port}/health`, {headers: {Authorization: 'Bearer live-token-0123456789abcdefghijklmnop'}});
     assert.equal(health.status, 200);
   } finally {
     if (child.exitCode === null) child.kill('SIGTERM');
