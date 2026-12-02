@@ -4,7 +4,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS} from './omjb-lifecycle.mjs';
+import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
 const serverPath=resolve(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url).pathname);
 
@@ -182,8 +182,11 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  t.after(cleanup);
  const pidFile=join(root,'opencode','omh-evidence-mcp.pid');
  // A server left behind by a previous OMH run (its parent is gone, but the
- // server survived): spawn it directly and record it as stale.
- const stale=spawn(process.execPath,[serverPath],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
+ // server survived): spawn it directly and record it as stale. A genuine
+ // stale server carries the owner marker on its command line, because
+ // #spawn adds it; without the marker the live process is unverifiable
+ // and must be left running.
+ const stale=spawn(process.execPath,[serverPath,`${EVIDENCE_OWNER_ARG}=${evidenceOwnerId(configPath)}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
  t.after(()=>{try{stale.kill('SIGKILL');}catch{}});
  // A stale pid file from this same profile carries its owner id.
  await writeFile(pidFile,`${stale.pid}\n${evidenceOwnerId(configPath)}\n`);
