@@ -40,3 +40,20 @@ test('windows UNC paths are stripped to the basename',()=>{
  assert.ok(!out.includes('team'));
  assert.ok(!out.includes('private'));
 });
+
+test('decomposed non-ASCII directory names are stripped to the basename',()=>{
+ const input = 'open /home/José/private/config.json failed'.normalize('NFD');
+ const out = redact(input);
+ assert.equal(out, 'open config.json failed');
+ assert.ok(!out.includes('Jose'));
+ assert.ok(!out.includes('private'));
+ assert.ok(!out.includes('/home'));
+ assert.ok(!out.includes('́'));
+});
+test('email-style directory names are stripped to the basename',()=>{
+ const out = redact('open /Users/name@example.com/private/config.json failed');
+ assert.equal(out, 'open config.json failed');
+ assert.ok(!out.includes('name@example.com'));
+ assert.ok(!out.includes('private'));
+ assert.ok(!out.includes('/Users'));
+});
