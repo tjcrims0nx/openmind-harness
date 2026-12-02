@@ -42,7 +42,7 @@ test('live gateway binds loopback on its default port', async t => {
   const state = join(root, '.omh');
   const port = await freePort();
   const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/omh-live.mjs', import.meta.url))], {
-    env: {...process.env, OMH_WORKSPACE: root, OMH_STATE_DIR: state, OMH_LIVE_PORT: String(port), OMH_LIVE_TOKEN: 'live-token-0123456789abcdefghij'},
+    env: {...process.env, OMH_WORKSPACE: root, OMH_STATE_DIR: state, OMH_LIVE_PORT: String(port), OMH_LIVE_TOKEN: 'live-token-0123456789abcdefghijklmnop'},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';

@@ -9,6 +9,7 @@ import {Scheduler} from '../modules/scheduler.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {writeHeartbeat,clearHeartbeat} from '../modules/runtime-health.mjs';
 import {acquireDaemonLock} from '../modules/daemon-lock.mjs';
+import {redact} from '../modules/trace.mjs';
 const workspace=resolve(process.env.OMH_WORKSPACE||process.cwd());
 const state=resolve(process.env.OMH_STATE_DIR||join(workspace,'.omh'));
 const tickMs=Number(process.env.OMH_TICK_MS||5000);
@@ -54,7 +55,7 @@ try{
    if(shutdown.signal.aborted)break;
    const task=await queue.runNext();
    if(task){await trace.record('task.finished',{id:task.id,kind:task.kind,status:task.status,error:task.error});for(const event of task.result?.events||[])await trace.record('agent.event',event);}
-  }catch(e){process.stderr.write('OMH daemon: '+e.message+'\n');}
+  }catch(e){process.stderr.write('OMH daemon: '+redact(e.message)+'\n');}
   try{
    await delay(tickMs,undefined,{signal:shutdown.signal});
   }catch(error){
