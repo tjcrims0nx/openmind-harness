@@ -5,9 +5,16 @@ const TOKEN = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9_]{12,}|Bearer\s+\S
 // layout. Strip them to the basename, matching the state-recovery
 // convention. A slash preceded by a word character, a colon, or another
 // slash (as in https://… or a /v1/… URL path) is not the start of a
-// filesystem path, so URLs are preserved.
-const ABS_PATH = /(?<![\w:/])(\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]*)/g;
-const WIN_PATH = /[A-Za-z]:[\\/](?:[^\\/:*?"<>|\r\n]+[\\/])*[^\\/:*?"<>|\r\n]*/g;
+// filesystem path, so URLs are preserved. A drive letter preceded by a
+// letter or digit (as in the "s:" of https:) is not a Windows path.
+// A space is part of a segment only when another filename character
+// follows it, so a trailing word after the path is not swallowed:
+// directory segments (followed by a separator) may contain spaces, and
+// the final segment may contain a space only when it ends in a file
+// extension, so "/tmp/my dir/secret file.txt" keeps its filename while
+// "file.txt failed" leaves "failed" alone.
+const ABS_PATH = /(?<![\w:/])(\/(?:[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*\/)*(?:[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*\.[A-Za-z0-9]+|[A-Za-z0-9._-]+))/g;
+const WIN_PATH = /(?<![A-Za-z0-9])([A-Za-z]:[\\/](?:[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*[\\/])*(?:[A-Za-z0-9._-]+(?: [A-Za-z0-9._-]+)*\.[A-Za-z0-9]+|[A-Za-z0-9._-]+))/g;
 function pathBasename(path) {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts.length ? parts[parts.length - 1] : path;

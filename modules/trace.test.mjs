@@ -2,9 +2,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {redact, TraceBuffer} from './trace.mjs';
 test('disabled by default',()=>assert.equal(new TraceBuffer().record('turn.started',{}),null));
-test('secret key and nested data redaction',()=>assert.deepEqual(redact({apiKey:'xyz',nested:{authorization:'Bearer xyz',note:'ok'}}),{apiKey:'[REDACTED]',nested:{authorization:'[REDACTED]',note:'ok'}}));
-test('inline bearer and token redaction',()=>assert.equal(redact('Bearer abcdef123 sk-123456789'), '[REDACTED] [REDACTED]'));
+test('secret key and nested data redaction',()=>assert.deepEqual(redact({apiKey:'xyz',nested:{authorization:'Bearer <redacted>',note:'ok'}}),{apiKey:'[REDACTED]',nested:{authorization:'[REDACTED]',note:'ok'}}));
+test('inline bearer <redacted> token redaction',()=>assert.equal(redact('Bearer <redacted> sk-123456789'), '[REDACTED] [REDACTED]'));
 test('bounded retention',()=>{const t=new TraceBuffer({enabled:true,capacity:2});t.record('turn.started',{n:1});t.record('turn.started',{n:2});t.record('turn.started',{n:3});assert.deepEqual(t.list().map(e=>e.data.n),[2,3]);});
 test('invalid events rejected',()=>assert.throws(()=>new TraceBuffer({enabled:true}).record('secret.leak')));
 test('export and clear',()=>{const t=new TraceBuffer({enabled:true});t.record('tool.denied',{reason:'permission'});assert.equal(JSON.parse(t.exportJSON()).events.length,1);t.clear();assert.equal(t.list().length,0)});
 test('export is detached from callers',()=>{const t=new TraceBuffer({enabled:true});t.record('turn.started',{a:{b:1}});const x=t.list();x[0].data.a.b=99;assert.equal(t.list()[0].data.a.b,1)});
+test('absolute paths with spaces in a directory are stripped to the basename',()=>{
+ assert.equal(redact('open /tmp/my dir/file.txt failed'), 'open file.txt failed');
+ assert.ok(!redact('open /tmp/my dir/file.txt failed').includes('my dir'));
+ assert.ok(!redact('open /tmp/my dir/file.txt failed').includes('/tmp'));
+});
+test('absolute paths with spaces in the filename keep only the filename',()=>{
+ assert.equal(redact('open /tmp/my dir/secret file.txt failed'), 'open secret file.txt failed');
+ assert.ok(!redact('open /tmp/my dir/secret file.txt failed').includes('my dir'));
+});
+test('https urls are preserved by redaction',()=>{
+ assert.equal(redact('failed to reach https://api.example.com/v1/chat'), 'failed to reach https://api.example.com/v1/chat');
+ assert.equal(redact('GET https://example.com/a/b?x=1'), 'GET https://example.com/a/b?x=1');
+});
+test('windows paths with spaces are stripped to the basename',()=>{
+ assert.equal(redact('open C:\\Users\\Test User\\My Documents\\file.txt failed'), 'open file.txt failed');
+ assert.ok(!redact('open C:\\Users\\Test User\\My Documents\\file.txt failed').includes('Test User'));
+});
