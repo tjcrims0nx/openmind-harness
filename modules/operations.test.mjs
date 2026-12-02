@@ -29,3 +29,14 @@ test('scheduler recovers an occurrence already delivered to the queue', async t 
  assert.notEqual(next.id, delivered.id);
  assert.equal((await queue.runNext()).id, next.id);
 });
+
+test('a tool on both permission lists requires explicit approval', () => {
+ const policy = new ToolPolicy({allow:['write'], ask:['write']});
+ for (const approved of [undefined, false, 'true', 1]) {
+  assert.deepEqual(policy.check('write', {approved}), {allowed:false, reason:'approval-required'});
+  assert.throws(() => policy.require('write', {approved}), /approval-required/);
+ }
+ assert.deepEqual(policy.check('write', {approved:true}), {allowed:true, reason:'approved'});
+ assert.equal(policy.require('write', {approved:true}), true);
+ assert.throws(() => policy.require('unknown', {approved:true}), /unregistered-tool/);
+});
