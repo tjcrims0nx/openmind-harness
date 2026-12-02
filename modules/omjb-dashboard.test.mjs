@@ -111,6 +111,6 @@ test('a second dashboard on a taken port spawns no duplicate evidence server',as
  await assert.rejects(startDashboardServer(state,{port,evidenceMcp:secondClient}),/EADDRINUSE/);
  assert.equal(secondClient.status().state,'disabled');
  assert.equal(secondClient.status().pid,null);
- assert.equal(Number(await readFile(pidFile,'utf8')),first.evidence.status().pid,'only the first dashboard owns an evidence server');
+ assert.equal(Number((await readFile(pidFile,'utf8')).split('\n')[0]),first.evidence.status().pid,'only the first dashboard owns an evidence server');
  await first.evidence.stop();
 });

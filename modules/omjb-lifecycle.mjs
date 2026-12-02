@@ -14,13 +14,20 @@ import {spawn,execFile} from 'node:child_process';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join,resolve,dirname} from 'node:path';
 import {homedir} from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 
 export const EVIDENCE_TOOLS=['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'];
 export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
 
 export function evidenceConfigPath(){
  return join(process.env.XDG_CONFIG_HOME||join(homedir(),'.config'),'opencode','opencode.json');
+}
+
+// The profile identity recorded with a launched server. Both profiles
+// launch the same program, so the command line cannot tell their servers
+// apart; the owner id ties a server to the config that started it.
+export function evidenceOwnerId(configPath){
+ return createHash('sha256').update(resolve(configPath)).digest('hex').slice(0,32);
 }
 
 function isManaged(entry){
@@ -55,6 +62,7 @@ export function disabledEvidenceStatus(){
 export class EvidenceMcpClient{
  constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console}={}){
   this.configPath=configPath;
+  this.ownerId=evidenceOwnerId(configPath);
   this.pidFile=pidFile??join(dirname(configPath),'omh-evidence-mcp.pid');
   this.maxRestarts=maxRestarts;
   this.baseDelayMs=baseDelayMs;
@@ -148,9 +156,21 @@ export class EvidenceMcpClient{
   // A previous OMH run may have left a server behind (for example after a
   // SIGKILL, which no handler can catch). Never start a second copy: stop
   // the survivor first, but only when it is positively our own server.
-  let pid;
-  try{pid=Number(await readFile(this.pidFile,'utf8'));}catch{return;}
+  let raw;
+  try{raw=await readFile(this.pidFile,'utf8');}catch{return;}
+  const [pidText,ownerId]=raw.trim().split('\n');
+  const pid=Number(pidText);
   if(!Number.isInteger(pid)||pid<=0||pid===process.pid){await rm(this.pidFile,{force:true}).catch(()=>{});return;}
+  // The pid file is the only record tying a server to this profile. Both
+  // profiles launch the same program, so the command line cannot tell them
+  // apart: the owner id recorded at spawn is the proof. If it is missing
+  // or belongs to another profile, ownership cannot be verified — leave
+  // the process running and start our own server instead.
+  if(ownerId!==this.ownerId){
+   this.logger?.error?.('OMJB evidence MCP: stale pid file does not belong to this profile; leaving the process alone');
+   await rm(this.pidFile,{force:true}).catch(()=>{});
+   return;
+  }
   let alive=false;
   try{process.kill(pid,0);alive=true;}catch{alive=false;}
   if(!alive){await rm(this.pidFile,{force:true}).catch(()=>{});return;}
@@ -194,7 +214,9 @@ export class EvidenceMcpClient{
   const [node,entry]=this.entry.command;
   this.child=spawn(node,[entry],{stdio:['pipe','pipe','pipe'],env:{...process.env,...(this.entry.environment||{})},windowsHide:true});
   this.pid=this.child.pid??null;
-  if(this.pid!==null)await writeFile(this.pidFile,String(this.pid),{mode:0o600}).catch(()=>{});
+  // Record the profile that owns this server alongside its pid, so a
+  // later start can prove ownership before sending a termination signal.
+  if(this.pid!==null)await writeFile(this.pidFile,`${this.pid}\n${this.ownerId}\n`,{mode:0o600}).catch(()=>{});
   this.buffer='';
   this.child.stdout.on('data',chunk=>this.#onData(chunk));
   this.child.stderr.on('data',chunk=>this.logger?.error?.('OMJB evidence MCP:',String(chunk).trim()));
