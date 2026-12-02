@@ -271,6 +271,35 @@ test('starting a second profile leaves a server recorded under the first profile
  await clientB.stop();
 });
 
+test('a stale record with a valid owner id does not stop another profile server at that pid',async t=>{
+ // The PID-reuse race: B writes a valid record, its server exits, and the
+ // OS later reuses that pid for A's server. B's record still carries B's
+ // correct owner id and A's server matches the expected command line, so
+ // the pid file alone cannot prove the live process is B's. Only a marker
+ // on the live process itself can. Exercise the stale state directly by
+ // giving B a record with A's live pid and B's valid owner id.
+ const a=await fixture();
+ t.after(a.cleanup);
+ const clientA=a.client();
+ const statusA=await clientA.start();
+ assert.equal(statusA.state,'connected');
+ const pidA=statusA.pid;
+ assert.ok(isAlive(pidA));
+ const b=await fixture();
+ t.after(b.cleanup);
+ const pidFileB=join(b.root,'opencode','omh-evidence-mcp.pid');
+ await writeFile(pidFileB,`${pidA}\n${evidenceOwnerId(b.configPath)}\n`);
+ const clientB=b.client();
+ const statusB=await clientB.start();
+ assert.equal(statusB.state,'connected');
+ assert.notEqual(statusB.pid,pidA);
+ assert.equal(clientA.status().state,'connected');
+ assert.equal(clientA.status().pid,pidA);
+ assert.ok(isAlive(pidA),'profile A server must survive profile B starting');
+ assert.ok(isAlive(statusB.pid));
+ await clientB.stop();
+});
+
 test('settings and evidence survive a crash and restart unchanged',async t=>{
  const {client,cleanup,root,configPath,db}=await fixture();
  t.after(cleanup);
