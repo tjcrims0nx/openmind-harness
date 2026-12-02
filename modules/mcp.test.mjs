@@ -4,7 +4,7 @@ test('MCP refuses privileged tool calls',async()=>{const r=await handleRPC({json
 test('MCP does not respond to notifications',async()=>{assert.equal(await handleRPC({jsonrpc:'2.0',method:'notifications/initialized'}),null);});
 
 test('MCP rejects unexpected, missing, and malformed arguments before accessing state',async()=>{
- for(const args of [{path:'README.md',approved:true},{},{path:42}]){
+ for(const args of [{path:'README.md',approved:true},{path:'README.md',constructor:'fixture'},{},{path:42}]){
   const r=await handleRPC({jsonrpc:'2.0',id:20,method:'tools/call',params:{name:'omh_queue_read',arguments:args}});
   assert.equal(r.result?.isError,true);
  }

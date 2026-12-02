@@ -68,6 +68,13 @@ function createWindow(){
    try{
     const folder=resolve(process.env.OMH_DESKTOP_SCREENSHOT_DIR);
     mkdirSync(folder,{recursive:true});
+    await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+     const deadline=Date.now()+5000;
+     const timer=setInterval(()=>{
+      if(document.querySelector('#root .composer')){clearInterval(timer);resolve(true);}
+      else if(Date.now()>=deadline){clearInterval(timer);reject(new Error('OpenUI chat composer did not render'));}
+     },50);
+    })`);
     for(const [name,width,height] of [['desktop',1440,900],['mobile',420,880]]){
      windowRef.setSize(width,height);
      await new Promise(resolve=>setTimeout(resolve,1000));
@@ -90,9 +97,9 @@ function createWindow(){
  windowRef.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
- void windowRef.loadURL('data:text/html;charset=UTF-8,'+encodeURIComponent(
+ void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
- ));
+ )));
  windowRef.on('closed',()=>{windowRef=null;});
 }
 function menu(){
