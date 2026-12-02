@@ -39,16 +39,20 @@ export function redact(value, depth = 0) {
 // Format an error for a diagnostic. When the error carries a filesystem
 // `path`, build the message from structured fields — the error code, the
 // syscall, and only the basename of the path — so no directory layout
-// ever reaches the free-text redactor. Otherwise redact the message.
-// The structured path does not depend on redact(): a path the regex
-// cannot match (a decomposed name, an email-style directory) still
-// reduces to its basename here, because the basename comes from the
-// error object itself, not from pattern-matching its message.
+// ever reaches the free-text redactor. The formatted diagnostic is then
+// passed through redact() so a token-like basename (a credential used as
+// a filename) is masked as [REDACTED] while the code and syscall stay
+// actionable. Otherwise redact the message.
+// The structured path does not depend on redact() for the basename: a
+// path the regex cannot match (a decomposed name, an email-style
+// directory) still reduces to its basename here, because the basename
+// comes from the error object itself, not from pattern-matching its
+// message.
 export function errorDiagnostic(error) {
   if (error && typeof error.path === 'string' && error.path) {
     const code = error.code || error.name || 'Error';
     const action = error.syscall ? error.syscall + ' ' : '';
-    return `${code}: ${action}${pathBasename(error.path)}`;
+    return redact(`${code}: ${action}${pathBasename(error.path)}`);
   }
   return redact(error?.message ?? String(error));
 }
