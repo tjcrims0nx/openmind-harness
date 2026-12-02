@@ -5,6 +5,10 @@ import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError,isProcessAlive} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
+// Queue file format version. Files written by this version carry 2;
+// a file with version 1 (or no version) was written before approval
+// stripping, so its tasks may carry baked-in approval flags.
+const QUEUE_VERSION=2;
 const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
 const CANCELLATION_POLL_MS=250;
@@ -30,16 +34,21 @@ export class TaskQueue {
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
     return t;
    });
-   // Legacy persisted queue tasks may carry a baked-in approval flag in
-   // their inputs (stored before approval stripping existed). A task
+   // A queue file written before approval stripping (version 1, or no
+   // version) may carry baked-in approval flags in task inputs: a task
    // already in the queue is never touched by schedule loading, and a
    // first or sole workflow step has no dependsOn to gate it. Strip the
-   // flag on load so a previously stored approval can never execute a
-   // privileged handler after an upgrade. Approval is per-execution,
-   // granted by a human at execution time -- it is never a durable
-   // property of a task.
-   for(const t of tasks){
-    if(t.input&&typeof t.input==='object')delete t.input.approved;
+   // flag when loading such a legacy file, so a previously stored
+   // approval can never execute a privileged handler after an upgrade.
+   // Files written by this version carry version 2: their tasks were
+   // vetted at the enqueue and submit boundaries, so a fresh approval
+   // granted at execution time survives the load. Approval is
+   // per-execution, granted by a human at execution time -- it is never
+   // a durable property of a legacy task.
+   if(data.version!==QUEUE_VERSION){
+    for(const t of tasks){
+     if(t.input&&typeof t.input==='object')delete t.input.approved;
+    }
    }
    return tasks;
   }catch(e){
@@ -84,7 +93,7 @@ export class TaskQueue {
   return {...task,status:'queued',recovered:true};
  }
  async load(){return this.#locked(async()=>this);}
- async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:1,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
+ async #persist(){await mkdir(dirname(this.file),{recursive:true});const tmp=this.file+'.'+randomUUID()+'.tmp';await writeFile(tmp,JSON.stringify({version:QUEUE_VERSION,tasks:this.tasks},null,2),{mode:0o600});await rename(tmp,this.file);}
  async save(){await this.#persist();}
  async #locked(fn){
   await mkdir(dirname(this.file),{recursive:true});

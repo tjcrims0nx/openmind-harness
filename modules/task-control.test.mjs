@@ -54,7 +54,7 @@ test('a second queue can request cancellation and the worker confirms it',()=>fi
  assert.ok(finished.finishedAt);
  assert.equal((await client.load()).list()[0].status,'cancelled');
 }));
-test('a handler that completed during a cancellation request is recorded as cancelled',()=>fixture(async file=>{
+test('a handler that completed during a cancellation request is recorded as completed with its result retained',()=>fixture(async file=>{
  let entered,resume;
  const started=new Promise(resolve=>{entered=resolve;});
  const waiting=new Promise(resolve=>{resume=resolve;});
@@ -70,8 +70,9 @@ test('a handler that completed during a cancellation request is recorded as canc
  await new TaskQueue(file).cancel(task.id);
  resume();
  const finished=await running;
- assert.equal(finished.status,'cancelled');
- assert.equal(finished.result,undefined);
+ assert.equal(finished.status,'completed');
+ assert.equal(finished.result,'written');
+ assert.ok(typeof finished.cancelRequestedAt==='string');
 }));
 test('failed task can retry at most requested count',()=>fixture(async file=>{
  let attempts=0;
