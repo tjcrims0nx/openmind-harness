@@ -219,6 +219,32 @@ test('stale PID cleanup preserves a process that only references the server scri
  assert.equal(Number(await readFile(pidFile,'utf8')),status.pid);
 });
 
+test('starting a second profile leaves the first profile connected at its original pid',async t=>{
+ // Both profiles launch the same server program, so a stale pid file in
+ // B that points at A's healthy server must not let B stop it: the
+ // command line alone cannot tell A's server from B's.
+ const a=await fixture();
+ t.after(a.cleanup);
+ const clientA=a.client();
+ const statusA=await clientA.start();
+ assert.equal(statusA.state,'connected');
+ const pidA=statusA.pid;
+ assert.ok(isAlive(pidA));
+ const b=await fixture();
+ t.after(b.cleanup);
+ const pidFileB=join(b.root,'opencode','omh-evidence-mcp.pid');
+ await writeFile(pidFileB,String(pidA));
+ const clientB=b.client();
+ const statusB=await clientB.start();
+ assert.equal(statusB.state,'connected');
+ assert.notEqual(statusB.pid,pidA);
+ assert.equal(clientA.status().state,'connected');
+ assert.equal(clientA.status().pid,pidA);
+ assert.ok(isAlive(pidA),'profile A server must survive profile B starting');
+ assert.ok(isAlive(statusB.pid));
+ await clientB.stop();
+});
+
 test('settings and evidence survive a crash and restart unchanged',async t=>{
  const {client,cleanup,root,configPath,db}=await fixture();
  t.after(cleanup);
