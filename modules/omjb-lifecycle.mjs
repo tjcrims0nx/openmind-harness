@@ -165,22 +165,29 @@ export class EvidenceMcpClient{
    try{process.kill(pid,0);}catch{break;}
    await new Promise(r=>setTimeout(r,50));
   }
-  try{process.kill(pid,0);process.kill(pid,'SIGKILL');}catch{}
+  // The original process may have exited during the grace period.
+  if(await this.#isOurServer(pid)){
+   try{process.kill(pid,'SIGKILL');}catch{}
+  }
   await new Promise(r=>setTimeout(r,100));
   await rm(this.pidFile,{force:true}).catch(()=>{});
  }
  async #isOurServer(pid){
-  const entry=this.entry?.command?.[1];
-  if(!entry)return false;
-  try{
-   const cmdline=await readFile(`/proc/${pid}/cmdline`,'utf8');
-   return cmdline.includes(entry);
-  }catch{}
+  const [executable,script]=this.entry.command;
+  if(process.platform==='linux'){
+   try{
+    const cmdline=await readFile(`/proc/${pid}/cmdline`,'utf8');
+    return cmdline===[executable,script,''].join('\0');
+   }catch{return false;}
+  }
+  // ps flattens argv. With whitespace in either expected argument its
+  // output cannot distinguish the registered command from extra arguments.
+  if(/\s/.test(executable)||/\s/.test(script))return false;
   try{
    const stdout=await new Promise((resolve,reject)=>{
-    execFile('ps',['-o','args=','-p',String(pid)],{timeout:3000},(error,stdout)=>error?reject(error):resolve(stdout));
+    execFile('ps',['-ww','-o','args=','-p',String(pid)],{timeout:3000},(error,stdout)=>error?reject(error):resolve(stdout));
    });
-   return stdout.includes(entry);
+   return stdout.replace(/\r?\n$/,'')===executable+' '+script;
   }catch{return false;}
  }
  async #spawn(){

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -183,7 +183,6 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  const pidFile=join(root,'opencode','omh-evidence-mcp.pid');
  // A server left behind by a previous OMH run (its parent is gone, but the
  // server survived): spawn it directly and record it as stale.
- const {spawn}=await import('node:child_process');
  const stale=spawn(process.execPath,[serverPath],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
  t.after(()=>{try{stale.kill('SIGKILL');}catch{}});
  await writeFile(pidFile,String(stale.pid));
@@ -201,6 +200,23 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  const again=client();
  assert.equal((await again.start()).state,'connected');
  await again.stop();
+});
+
+test('stale PID cleanup preserves a process that only references the server script',async t=>{
+ const {root,configPath,client,cleanup}=await fixture();
+ t.after(cleanup);
+ const helper=join(root,'reader.mjs');
+ await writeFile(helper,'setInterval(()=>{},60000);');
+ const reader=spawn(process.execPath,[helper,serverPath],{stdio:'ignore'});
+ const exited=new Promise(resolve=>reader.once('exit',resolve));
+ t.after(async()=>{reader.kill();await exited;});
+ const pidFile=join(configPath,'..','omh-evidence-mcp.pid');
+ await writeFile(pidFile,String(reader.pid));
+ const status=await client().start();
+ assert.equal(status.state,'connected');
+ assert.notEqual(status.pid,reader.pid);
+ assert.equal(isAlive(reader.pid),true);
+ assert.equal(Number(await readFile(pidFile,'utf8')),status.pid);
 });
 
 test('settings and evidence survive a crash and restart unchanged',async t=>{
