@@ -5,7 +5,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {randomUUID} from 'node:crypto';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
 export class Scheduler{
- constructor(file,queue){this.file=file;this.queue=queue;this.jobs=[];this.recovered=false;this.quarantined=null;}
+ // `now` is the clock the scheduler reads for due times. It defaults to
+ // the wall clock; tests pass a controlled clock so when a task becomes
+ // due, a repeated tick, and a restart can be asserted deterministically.
+ // The lock-staleness check still reads the wall clock: it measures how
+ // long a lock file has sat on disk, not when a schedule is due.
+ constructor(file,queue,{now=Date.now}={}){this.file=file;this.queue=queue;this.now=now;this.jobs=[];this.recovered=false;this.quarantined=null;}
  async #loadLocked(){
   let raw;
   try{raw=await readFile(this.file,'utf8');}
@@ -48,9 +53,9 @@ export class Scheduler{
   // approval-gated operation execute on every tick with no human in the loop.
   const storedInput={...input};
   delete storedInput.approved;
-  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(storedInput),everyMs,enabled,nextAt:Date.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
+  return this.#locked(async()=>{const j={id:randomUUID(),kind,input:structuredClone(storedInput),everyMs,enabled,nextAt:this.now()+everyMs};this.jobs.push(j);await this.save();return structuredClone(j);});
  }
- async tick(now=Date.now()){
+ async tick(now=this.now()){
   if(!Number.isFinite(now))throw TypeError('Invalid timestamp');
   return this.#locked(async()=>{
    const ready=[];
@@ -73,7 +78,7 @@ export class Scheduler{
    if(!job)throw Error('Schedule unknown');
    if(job.enabled)throw Error('Schedule already enabled');
    job.enabled=true;
-   job.nextAt=Date.now()+job.everyMs;
+   job.nextAt=this.now()+job.everyMs;
    await this.save();
    return structuredClone(job);
   });
