@@ -25,3 +25,18 @@ test('windows paths with spaces are stripped to the basename',()=>{
  assert.equal(redact('open C:\\Users\\Test User\\My Documents\\file.txt failed'), 'open file.txt failed');
  assert.ok(!redact('open C:\\Users\\Test User\\My Documents\\file.txt failed').includes('Test User'));
 });
+
+test('non-ASCII directory names are stripped to the basename',()=>{
+ const out = redact('open /home/José/private/config.json failed');
+ assert.equal(out, 'open config.json failed');
+ assert.ok(!out.includes('José'));
+ assert.ok(!out.includes('private'));
+ assert.ok(!out.includes('/home'));
+});
+test('windows UNC paths are stripped to the basename',()=>{
+ const out = redact('open \\\\fileserver\\team\\private\\config.json failed');
+ assert.equal(out, 'open config.json failed');
+ assert.ok(!out.includes('fileserver'));
+ assert.ok(!out.includes('team'));
+ assert.ok(!out.includes('private'));
+});
