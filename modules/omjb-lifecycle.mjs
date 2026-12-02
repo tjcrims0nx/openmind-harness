@@ -236,11 +236,28 @@ export class EvidenceMcpClient{
  async #initialize(){
   const init=await this.#request('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'openmind-harness',version:'0.1.0'}});
   if(init?.serverInfo?.name!=='openmind-jailbreak-lab-evidence')throw new Error('Unexpected evidence MCP server identity');
-  const list=await this.#request('tools/list');
-  const names=(list?.tools??[]).map(t=>t.name);
-  if(names.length!==EVIDENCE_TOOLS.length||!EVIDENCE_TOOLS.every(name=>names.includes(name)))
-   throw new Error('Evidence MCP offers tools outside the read-only set');
-  this.tools=names;
+  const names=new Set();
+  const cursors=new Set();
+  let cursor;
+  do{
+   const page=await this.#request('tools/list',cursor===undefined?undefined:{cursor});
+   if(!Array.isArray(page?.tools))throw new Error('Invalid evidence MCP tool list');
+   for(const tool of page.tools){
+    if(!EVIDENCE_TOOLS.includes(tool?.name)||names.has(tool.name))
+     throw new Error('Evidence MCP offers tools outside the read-only set');
+    names.add(tool.name);
+   }
+   cursor=page.nextCursor;
+   // Each continuation must make progress. Unique allowlisted names bound
+   // the number of nonempty pages even if a server keeps issuing new cursors.
+   if(cursor!==undefined){
+    if(typeof cursor!=='string'||!cursor||!page.tools.length||cursors.has(cursor))
+     throw new Error('Invalid evidence MCP tool list continuation');
+    cursors.add(cursor);
+   }
+  }while(cursor!==undefined);
+  if(names.size!==EVIDENCE_TOOLS.length)throw new Error('Incomplete evidence MCP read-only tool set');
+  this.tools=[...names];
  }
  #startHeartbeat(){
   if(this.pingTimer)clearInterval(this.pingTimer);
