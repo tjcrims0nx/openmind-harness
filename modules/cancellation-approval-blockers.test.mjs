@@ -13,10 +13,11 @@ async function fixture(fn) {
  finally {await rm(d,{recursive:true,force:true});}
 }
 
-// A cancellation requested while a task runs must take effect even when
-// the handler ignores the abort signal and finishes anyway. The outcome
-// is cancellation, not completion, and no result is recorded.
-test('a cancelled task whose handler finishes anyway is recorded as cancelled',()=>fixture(async d=>{
+// A cancellation requested while a task runs does not rewrite the
+// handler's actual outcome. A handler that finishes normally completed
+// its operation: the result is retained as completed, and the
+// cancellation request is preserved as cancelRequestedAt on the record.
+test('a handler that finishes normally after cancellation is recorded as completed with its result retained',()=>fixture(async d=>{
  let entered,resume;
  const started=new Promise(resolve=>{entered=resolve;});
  const waiting=new Promise(resolve=>{resume=resolve;});
@@ -32,18 +33,15 @@ test('a cancelled task whose handler finishes anyway is recorded as cancelled',(
  await new TaskQueue(join(d,'tasks.json')).cancel(task.id);
  resume();
  const finished=await running;
- assert.equal(finished.status,'cancelled');
- assert.equal(finished.result,undefined);
- assert.equal(finished.error,undefined);
+ assert.equal(finished.status,'completed');
+ assert.equal(finished.result,'written');
+ assert.ok(typeof finished.cancelRequestedAt==='string','cancellation request timestamp is preserved');
 }));
 
-// Cancellation takes precedence over a handler error too: when the
-// operator asked to stop, the outcome is cancellation, not failure.
-// But the handler's error is preserved as evidence: an error on a
-// cancelled task means the stop was not confirmed (for example an
-// unconfirmed abort), and reporting a clean cancellation while
-// discarding that evidence would hide a failed stop.
-test('a cancelled task whose handler then errors is recorded as cancelled with the error preserved',()=>fixture(async d=>{
+// A handler that errors after a cancellation was requested failed: the
+// error is recorded, and the cancellation request is preserved as
+// cancelRequestedAt on the record.
+test('a handler that errors after cancellation is recorded as failed with the error preserved',()=>fixture(async d=>{
  let entered,resume;
  const started=new Promise(resolve=>{entered=resolve;});
  const waiting=new Promise(resolve=>{resume=resolve;});
@@ -59,10 +57,10 @@ test('a cancelled task whose handler then errors is recorded as cancelled with t
  await new TaskQueue(join(d,'tasks.json')).cancel(task.id);
  resume();
  const finished=await running;
- assert.equal(finished.status,'cancelled');
+ assert.equal(finished.status,'failed');
  assert.equal(finished.result,undefined);
- assert.ok(finished.error,'handler error is preserved as evidence of an unconfirmed stop');
  assert.match(finished.error,/handler failed/);
+ assert.ok(typeof finished.cancelRequestedAt==='string','cancellation request timestamp is preserved');
 }));
 
 // Approval is per-execution and granted by a human at execution time.
@@ -130,4 +128,49 @@ test('a workflow step does not replay a stored approval flag',()=>fixture(async 
  assert.equal(task.id,taskIds[0]);
  assert.equal(task.input.marker,'workflow');
  assert.equal('approved' in task.input,false);
+}));
+
+// Only a handler that confirms the abort is recorded as cancelled: it
+// waits for the abort signal and throws the signal's reason. The
+// cancellation request timestamp is preserved on the record.
+test('a handler that confirms the abort after cancellation is recorded as cancelled',()=>fixture(async d=>{
+ let entered;
+ const started=new Promise(resolve=>{entered=resolve;});
+ const handler=Object.assign(async (input,{signal})=>{
+  entered();
+  if(signal.aborted)throw signal.reason;
+  await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+  throw signal.reason;
+ },{cancellable:true});
+ const worker=new TaskQueue(join(d,'tasks.json'),{work:handler});
+ const task=await worker.enqueue('work');
+ const running=worker.runNext();
+ await started;
+ await new TaskQueue(join(d,'tasks.json')).cancel(task.id);
+ const finished=await running;
+ assert.equal(finished.status,'cancelled');
+ assert.equal(finished.result,undefined);
+ assert.ok(typeof finished.cancelRequestedAt==='string','cancellation request timestamp is preserved');
+}));
+
+// A task already in the persisted queue before the upgrade can carry a
+// baked-in approval flag: schedule loading never touches it, and a
+// first or sole workflow step has no dependsOn to gate it. Loading the
+// queue must strip the flag, so the privileged handler requires fresh
+// trusted approval before any side effect.
+test('a legacy persisted queue task cannot replay a stored approval flag',()=>fixture(async d=>{
+ const {writeFile,mkdir}=await import('node:fs/promises');
+ await mkdir(d,{recursive:true});
+ const legacy={version:1,tasks:[{id:'legacy-task-1',kind:'work',input:{approved:true,marker:'legacy'},status:'queued',createdAt:new Date().toISOString(),attempts:0}]};
+ await writeFile(join(d,'tasks.json'),JSON.stringify(legacy));
+ const {MemoryStore}=await import('./memory.mjs');
+ const store=new MemoryStore(join(d,'memory.json'));
+ const handler=async input=>{await store.add({scope:'global',title:'gated',content:'must not store',approved:input.approved});return {stored:true};};
+ const queue=await new TaskQueue(join(d,'tasks.json'),{work:handler}).load();
+ // The flag is gone from the loaded task before any run.
+ assert.equal('approved' in queue.list()[0].input,false);
+ const finished=await queue.runById('legacy-task-1');
+ assert.equal(finished.status,'failed');
+ assert.match(finished.error,/approval/i);
+ assert.equal(store.list().length,0,'gated operation did not execute');
 }));

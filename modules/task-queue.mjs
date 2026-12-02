@@ -26,10 +26,22 @@ export class TaskQueue {
   try{
    data=JSON.parse(raw);
    if(!Array.isArray(data.tasks))throw Error('Invalid queue');
-   return data.tasks.map(t=>{
+   const tasks=data.tasks.map(t=>{
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
     return t;
    });
+   // Legacy persisted queue tasks may carry a baked-in approval flag in
+   // their inputs (stored before approval stripping existed). A task
+   // already in the queue is never touched by schedule loading, and a
+   // first or sole workflow step has no dependsOn to gate it. Strip the
+   // flag on load so a previously stored approval can never execute a
+   // privileged handler after an upgrade. Approval is per-execution,
+   // granted by a human at execution time -- it is never a durable
+   // property of a task.
+   for(const t of tasks){
+    if(t.input&&typeof t.input==='object')delete t.input.approved;
+   }
+   return tasks;
   }catch(e){
    if(!isCorruptStateError(e))throw e;
    const dest=await quarantineCorruptFile(this.file,raw);
@@ -217,17 +229,18 @@ export class TaskQueue {
    if(!t)throw Error('Task disappeared');
    // A stale lease may have been recovered/reclaimed by another worker.
    if(t.status!=='running'||t.attempts!==task.attempts)return structuredClone(t);
-   // A cancellation requested while the handler ran takes effect even when
-   // the handler ignored the abort signal and finished (or errored): the
-   // outcome is cancellation, not completion or failure, and no result is
-   // recorded. A cancelled task must actually stop.
-   // But a recorded cancellation is not proof the operation actually
-   // stopped, and discarding a result does not reverse side effects:
-   // when the handler errored, preserve its error as evidence. An
-   // error on a cancelled task means the stop was not confirmed (for
-   // example an unconfirmed abort); reporting a clean cancellation
-   // while discarding that evidence would hide a failed stop.
-   if(cancelled||t.cancelRequestedAt){
+   // The outcome is the handler's actual outcome, not the cancellation
+   // request. A handler that finished normally completed its operation,
+   // so its result is retained; a handler that errored failed; only a
+   // handler that confirmed the abort is cancelled. Recording a task as
+   // cancelled while its operation actually completed would hide a
+   // completed side effect, just as recording it as completed while a
+   // cancellation was requested would hide the request. The request
+   // itself is preserved as cancelRequestedAt on the record in all
+   // three cases. A recorded cancellation is not proof the operation
+   // actually stopped, and discarding a result does not reverse side
+   // effects.
+   if(cancelled){
     t.status='cancelled';delete t.result;
     if(error!==undefined)t.error=error;
     else delete t.error;
