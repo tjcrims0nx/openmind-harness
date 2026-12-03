@@ -141,3 +141,10 @@ jobs:
           test "$OMH_TEST_APP" = "$app/Contents/MacOS/OpenMind Harness"
           rm -r "$app"
           test ! -e "$app"
+
+      - name: Save the restarted window
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-chat-restart-${{ matrix.os }}
+          path: ${{ runner.temp }}/omh-desktop-restart.png
+          if-no-files-found: error
