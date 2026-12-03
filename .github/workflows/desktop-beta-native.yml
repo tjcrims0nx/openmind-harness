@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   published-dmg:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 15
     steps:
       - name: Install the published arm64 application and exercise two launches
