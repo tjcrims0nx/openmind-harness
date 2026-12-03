@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /** Installs OMH runtime + read-mostly MCP bridge into the local OpenCode config. */
-import {cp,mkdir,readFile,writeFile,rename} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
-import {join,dirname,resolve} from 'node:path';
+import {access,cp,mkdir,readFile,writeFile,rename,stat} from 'node:fs/promises';
+import {constants,existsSync} from 'node:fs';
+import {join,dirname,isAbsolute,resolve} from 'node:path';
 import {homedir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
@@ -65,6 +65,19 @@ if(check){
   throw new Error('OMH MCP registration missing or stale; run node scripts/install-omh-runtime.mjs');
  }
  await readFile(command[1],'utf8');
+ const evidence=config.mcp?.['omjb-evidence'];
+ if(evidence!==undefined&&evidence?.enabled!==false){
+  if(evidence?.enabled!==true||evidence.type!=='local'||
+     JSON.stringify(evidence.command)!==JSON.stringify(evidenceCommand))
+   throw Error('OMJB evidence registration is stale or unmanaged; review the configured command');
+  const db=evidence.environment?.OMJB_DB_PATH;
+  if(typeof db!=='string'||!isAbsolute(db))throw Error('OMJB evidence database path must be absolute');
+  for(const [label,path] of [['entrypoint',evidenceCommand[1]],['database',db]]){
+   const info=await stat(path).catch(()=>null);
+   if(!info?.isFile())throw Error('OMJB evidence '+label+' is missing or is not a regular file');
+   await access(path,constants.R_OK).catch(()=>{throw Error('OMJB evidence '+label+' is unreadable');});
+  }
+ }
  process.stdout.write('OMH MCP registration verified: '+command[1]+'\n');
 }else if(dryRun){process.stdout.write(JSON.stringify({destination:dest,mcp:merged.mcp['omh-runtime'],omjbEvidence:merged.mcp['omjb-evidence']?{enabled:merged.mcp['omjb-evidence'].enabled===true}:undefined},null,2)+'\n');}
 else{
