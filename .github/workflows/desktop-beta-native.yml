@@ -1,0 +1,95 @@
+name: Published macOS and Windows desktop beta
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-beta-native.yml'
+permissions:
+  contents: read
+
+jobs:
+  published-dmg:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Install the published arm64 application and exercise two launches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = arm64
+          package=OMH-Desktop-0.1.0-mac-arm64.dmg
+          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$package"
+          echo "aa2a78b5b1cc25c0e7ed84a6d57aac61fd82ca76a43bf9ac2979886203437b36  $package" | shasum -a 256 -c -
+          mount=$(mktemp -d)
+          hdiutil attach "$package" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$HOME/Applications/OpenMind Harness.app"
+          test ! -e "$app"
+          mkdir -p "$HOME/Applications"
+          ditto "$mount/OpenMind Harness.app" "$app"
+          hdiutil detach "$mount"
+          trap - EXIT
+          codesign -dv "$app" 2>&1 || true
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          for launch in first restart; do
+            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/evidence/$launch"
+            "$app/Contents/MacOS/$binary"
+            for size in desktop mobile; do
+              test "$(file -b --mime-type "$OMH_DESKTOP_SCREENSHOT_DIR/omh-chat-$size.png")" = image/png
+            done
+          done
+          rm -r "$app"
+          test ! -e "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published-macos-beta-screenshots
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: error
+
+  published-exe:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Verify the download, installation, restart and uninstallation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $package = 'OMH-Desktop-0.1.0-win-x64.exe'
+          gh release download v0.1.0-beta.1 --repo $env:GITHUB_REPOSITORY --pattern $package
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          if ((Get-FileHash $package).Hash -ne '1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7') { throw 'Unexpected package digest' }
+          (Get-AuthenticodeSignature $package).Status
+          $target = Join-Path $env:LOCALAPPDATA 'Programs/openmind-harness-desktop'
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          function Invoke-Package($path, $arguments) {
+            $options = @{ FilePath = $path; PassThru = $true }
+            if ($arguments) { $options.ArgumentList = $arguments }
+            $process = Start-Process @options
+            if (!$process.WaitForExit(120000)) { throw "Process timed out: $path" }
+            if ($process.ExitCode -ne 0) { throw "Process failed: $path ($($process.ExitCode))" }
+          }
+          $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'evidence/setup'
+          Invoke-Package (Resolve-Path $package) "/S /D=$target"
+          if (!(Test-Path $app)) { throw 'Downloaded EXE did not install the expected application' }
+          foreach ($launch in 'first', 'restart') {
+            $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "evidence/$launch"
+            Invoke-Package $app
+            foreach ($size in 'desktop', 'mobile') {
+              $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
+              if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot: $png" }
+            }
+          }
+          Invoke-Package (Join-Path $target 'Uninstall OpenMind Harness.exe') '/S'
+          for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          if (Test-Path $app) { throw 'Installed executable survived uninstall' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-windows-beta-screenshots
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
