@@ -1,6 +1,11 @@
 name: Gemini secret connectivity
 on:
   workflow_dispatch:
+    inputs:
+      published_desktop_chat:
+        type: boolean
+        default: false
+        description: Exercise Gemini in the published Linux Electron beta
   push:
     branches: [main]
     paths:
@@ -52,3 +57,32 @@ jobs:
       - name: Verify native delegation, cancellation and scoped memory
         if: matrix.mode == 'fixture'
         run: node scripts/smoke-native-agents.mjs
+
+
+  published-desktop-chat:
+    if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_chat
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Install pinned published beta and browser driver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=OMH-Desktop-0.1.0-linux-amd64.deb
+          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$package"
+          echo "ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13  $package" | sha256sum --check
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth "./$package"
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+      - name: Send a message through the installed desktop window
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+        run: xvfb-run -a node scripts/smoke-published-chat.cjs
