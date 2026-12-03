@@ -33,12 +33,14 @@
 
 ### 📥 Downloads
 
-**Desktop — v0.1.0-beta.1 (unsigned beta)**
+**Desktop — v0.1.0-beta.2 (unsigned beta)**
 
-| Platform | Package | Download |
-| --- | --- | --- |
-| 🪟 Windows x64 | `.exe` | [Windows portable app](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
-| 🐧 Linux x86_64 / amd64 | `.AppImage` / `.deb` | [Linux packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
+| Platform | Downloads |
+| --- | --- |
+| Windows x64 | [Installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64.exe) · [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64-portable.exe) |
+| Linux x86_64 / amd64 | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-amd64.deb) |
+
+Compare your download with its entry in [SHA256SUMS.txt](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/SHA256SUMS.txt).
 
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
@@ -52,7 +54,7 @@ Native SwiftUI dashboard with custom providers (custom-openai, custom-anthropic)
 
 [All desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
-The Windows beta EXE runs directly. The published Linux DEB includes the classic dashboard. See the [desktop install and checksum instructions](desktop/README.md#desktop-packages). Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
+The Windows and Linux desktop packages include the streaming OpenUI dashboard. See the [desktop install and removal instructions](desktop/README.md#desktop-packages).
 
 ### ⚡ Overview
 
@@ -69,7 +71,7 @@ The Windows beta EXE runs directly. The published Linux DEB includes the classic
 
 ### 🚀 Quick start
 
-**Desktop beta:** [v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
+**Desktop beta:** [v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
 
 **Choose your platform** ([full installation guide](INSTALL.md)).
 
