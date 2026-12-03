@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,EVIDENCE_TOOLS} from './omjb-lifecycle.mjs';
+import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
 const serverPath=resolve(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url).pathname);
 
@@ -182,11 +182,14 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  t.after(cleanup);
  const pidFile=join(root,'opencode','omh-evidence-mcp.pid');
  // A server left behind by a previous OMH run (its parent is gone, but the
- // server survived): spawn it directly and record it as stale.
- const {spawn}=await import('node:child_process');
- const stale=spawn(process.execPath,[serverPath],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
+ // server survived): spawn it directly and record it as stale. A genuine
+ // stale server carries the owner marker on its command line, because
+ // #spawn adds it; without the marker the live process is unverifiable
+ // and must be left running.
+ const stale=spawn(process.execPath,[serverPath,`${EVIDENCE_OWNER_ARG}=${evidenceOwnerId(configPath)}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
  t.after(()=>{try{stale.kill('SIGKILL');}catch{}});
- await writeFile(pidFile,String(stale.pid));
+ // A stale pid file from this same profile carries its owner id.
+ await writeFile(pidFile,`${stale.pid}\n${evidenceOwnerId(configPath)}\n`);
  assert.ok(isAlive(stale.pid));
  const c=client();
  const status=await c.start();
@@ -194,13 +197,110 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  assert.notEqual(status.pid,stale.pid);
  assert.equal(isAlive(stale.pid),false,'stale server must be stopped, not left running');
  assert.ok(isAlive(status.pid));
- assert.equal(Number(await readFile(pidFile,'utf8')),status.pid);
+ assert.equal(Number((await readFile(pidFile,'utf8')).split('\n')[0]),status.pid);
  await c.stop();
  // A pid file pointing at a dead process must not block the next launch.
  await writeFile(pidFile,'999999');
  const again=client();
  assert.equal((await again.start()).state,'connected');
  await again.stop();
+});
+
+test('stale PID cleanup preserves a process that only references the server script',async t=>{
+ const {root,configPath,client,cleanup}=await fixture();
+ t.after(cleanup);
+ const helper=join(root,'reader.mjs');
+ await writeFile(helper,'setInterval(()=>{},60000);');
+ const reader=spawn(process.execPath,[helper,serverPath],{stdio:'ignore'});
+ const exited=new Promise(resolve=>reader.once('exit',resolve));
+ t.after(async()=>{reader.kill();await exited;});
+ const pidFile=join(configPath,'..','omh-evidence-mcp.pid');
+ await writeFile(pidFile,String(reader.pid));
+ const status=await client().start();
+ assert.equal(status.state,'connected');
+ assert.notEqual(status.pid,reader.pid);
+ assert.equal(isAlive(reader.pid),true);
+ assert.equal(Number((await readFile(pidFile,'utf8')).split('\n')[0]),status.pid);
+});
+
+test('starting a second profile leaves the first profile connected at its original pid',async t=>{
+ // Both profiles launch the same server program, so a stale pid file in
+ // B that points at A's healthy server must not let B stop it: the
+ // command line alone cannot tell A's server from B's.
+ const a=await fixture();
+ t.after(a.cleanup);
+ const clientA=a.client();
+ const statusA=await clientA.start();
+ assert.equal(statusA.state,'connected');
+ const pidA=statusA.pid;
+ assert.ok(isAlive(pidA));
+ const b=await fixture();
+ t.after(b.cleanup);
+ const pidFileB=join(b.root,'opencode','omh-evidence-mcp.pid');
+ await writeFile(pidFileB,String(pidA));
+ const clientB=b.client();
+ const statusB=await clientB.start();
+ assert.equal(statusB.state,'connected');
+ assert.notEqual(statusB.pid,pidA);
+ assert.equal(clientA.status().state,'connected');
+ assert.equal(clientA.status().pid,pidA);
+ assert.ok(isAlive(pidA),'profile A server must survive profile B starting');
+ assert.ok(isAlive(statusB.pid));
+ await clientB.stop();
+});
+
+test('starting a second profile leaves a server recorded under the first profile alone',async t=>{
+ // The same blocker with a pid file copied from the other profile: B
+ // reads A's owner id, which does not match its own, and must not signal.
+ const a=await fixture();
+ t.after(a.cleanup);
+ const clientA=a.client();
+ const statusA=await clientA.start();
+ assert.equal(statusA.state,'connected');
+ const pidA=statusA.pid;
+ assert.ok(isAlive(pidA));
+ const b=await fixture();
+ t.after(b.cleanup);
+ const pidFileB=join(b.root,'opencode','omh-evidence-mcp.pid');
+ await writeFile(pidFileB,`${pidA}\n${evidenceOwnerId(a.configPath)}\n`);
+ const clientB=b.client();
+ const statusB=await clientB.start();
+ assert.equal(statusB.state,'connected');
+ assert.notEqual(statusB.pid,pidA);
+ assert.equal(clientA.status().state,'connected');
+ assert.equal(clientA.status().pid,pidA);
+ assert.ok(isAlive(pidA),'profile A server must survive profile B starting');
+ assert.ok(isAlive(statusB.pid));
+ await clientB.stop();
+});
+
+test('a stale record with a valid owner id does not stop another profile server at that pid',async t=>{
+ // The PID-reuse race: B writes a valid record, its server exits, and the
+ // OS later reuses that pid for A's server. B's record still carries B's
+ // correct owner id and A's server matches the expected command line, so
+ // the pid file alone cannot prove the live process is B's. Only a marker
+ // on the live process itself can. Exercise the stale state directly by
+ // giving B a record with A's live pid and B's valid owner id.
+ const a=await fixture();
+ t.after(a.cleanup);
+ const clientA=a.client();
+ const statusA=await clientA.start();
+ assert.equal(statusA.state,'connected');
+ const pidA=statusA.pid;
+ assert.ok(isAlive(pidA));
+ const b=await fixture();
+ t.after(b.cleanup);
+ const pidFileB=join(b.root,'opencode','omh-evidence-mcp.pid');
+ await writeFile(pidFileB,`${pidA}\n${evidenceOwnerId(b.configPath)}\n`);
+ const clientB=b.client();
+ const statusB=await clientB.start();
+ assert.equal(statusB.state,'connected');
+ assert.notEqual(statusB.pid,pidA);
+ assert.equal(clientA.status().state,'connected');
+ assert.equal(clientA.status().pid,pidA);
+ assert.ok(isAlive(pidA),'profile A server must survive profile B starting');
+ assert.ok(isAlive(statusB.pid));
+ await clientB.stop();
 });
 
 test('settings and evidence survive a crash and restart unchanged',async t=>{
@@ -253,7 +353,7 @@ test('stop removes the pid file and starts no further restarts',async t=>{
  const pidFile=join(root,'opencode','omh-evidence-mcp.pid');
  const c=client();
  await c.start();
- assert.equal(await readFile(pidFile,'utf8'),String(c.status().pid));
+ assert.equal((await readFile(pidFile,'utf8')).split('\n')[0],String(c.status().pid));
  await c.stop();
  await assert.rejects(readFile(pidFile,'utf8'),/ENOENT/);
  const state=c.status().state;

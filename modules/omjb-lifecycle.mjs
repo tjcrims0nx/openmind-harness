@@ -14,7 +14,7 @@ import {spawn,execFile} from 'node:child_process';
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join,resolve,dirname} from 'node:path';
 import {homedir} from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 
 export const EVIDENCE_TOOLS=['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'];
 export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
@@ -22,6 +22,23 @@ export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
 export function evidenceConfigPath(){
  return join(process.env.XDG_CONFIG_HOME||join(homedir(),'.config'),'opencode','opencode.json');
 }
+
+// The profile identity recorded with a launched server. Both profiles
+// launch the same program, so the command line cannot tell their servers
+// apart; the owner id ties a server to the config that started it.
+export function evidenceOwnerId(configPath){
+ return createHash('sha256').update(resolve(configPath)).digest('hex').slice(0,32);
+}
+
+// The command-line marker a spawned server carries so its owner can be
+// verified on the live process, not just in the pid file. A stale record
+// can name a pid the OS later reused for another profile's server, and
+// the pid file's owner id stays valid for the dead record; only a marker
+// on the live process itself proves the process at that pid is ours.
+// An environment variable would need a second, fragile read path
+// (ps -E) on platforms without /proc, while the marker is visible
+// through the command-line paths the identity check already reads.
+export const EVIDENCE_OWNER_ARG='--omh-evidence-owner';
 
 function isManaged(entry){
  return entry&&entry.type==='local'&&Array.isArray(entry.command)&&entry.command.length===2&&
@@ -55,6 +72,7 @@ export function disabledEvidenceStatus(){
 export class EvidenceMcpClient{
  constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console}={}){
   this.configPath=configPath;
+  this.ownerId=evidenceOwnerId(configPath);
   this.pidFile=pidFile??join(dirname(configPath),'omh-evidence-mcp.pid');
   this.maxRestarts=maxRestarts;
   this.baseDelayMs=baseDelayMs;
@@ -148,13 +166,29 @@ export class EvidenceMcpClient{
   // A previous OMH run may have left a server behind (for example after a
   // SIGKILL, which no handler can catch). Never start a second copy: stop
   // the survivor first, but only when it is positively our own server.
-  let pid;
-  try{pid=Number(await readFile(this.pidFile,'utf8'));}catch{return;}
+  let raw;
+  try{raw=await readFile(this.pidFile,'utf8');}catch{return;}
+  const [pidText,ownerId]=raw.trim().split('\n');
+  const pid=Number(pidText);
   if(!Number.isInteger(pid)||pid<=0||pid===process.pid){await rm(this.pidFile,{force:true}).catch(()=>{});return;}
+  // The pid file is the only record tying a server to this profile. Both
+  // profiles launch the same program, so the command line cannot tell them
+  // apart: the owner id recorded at spawn is the first proof. If it is
+  // missing or belongs to another profile, ownership cannot be verified —
+  // leave the process running and start our own server instead.
+  if(ownerId!==this.ownerId){
+   this.logger?.error?.('OMJB evidence MCP: stale pid file does not belong to this profile; leaving the process alone');
+   await rm(this.pidFile,{force:true}).catch(()=>{});
+   return;
+  }
   let alive=false;
   try{process.kill(pid,0);alive=true;}catch{alive=false;}
   if(!alive){await rm(this.pidFile,{force:true}).catch(()=>{});return;}
-  if(!await this.#isOurServer(pid)){
+  // A matching owner id in the file is not enough on its own: the record
+  // may be stale and the OS may have reused the pid for another profile's
+  // server, which also matches the expected command line. The live process
+  // must carry this profile's marker before any signal goes out.
+  if(!await this.#isOurServer(pid,this.ownerId)){
    this.logger?.error?.('OMJB evidence MCP: stale pid file points at an unidentified process; leaving it alone');
    await rm(this.pidFile,{force:true}).catch(()=>{});
    return;
@@ -165,29 +199,48 @@ export class EvidenceMcpClient{
    try{process.kill(pid,0);}catch{break;}
    await new Promise(r=>setTimeout(r,50));
   }
-  try{process.kill(pid,0);process.kill(pid,'SIGKILL');}catch{}
+  // The original process may have exited during the grace period.
+  if(await this.#isOurServer(pid,this.ownerId)){
+   try{process.kill(pid,'SIGKILL');}catch{}
+  }
   await new Promise(r=>setTimeout(r,100));
   await rm(this.pidFile,{force:true}).catch(()=>{});
  }
- async #isOurServer(pid){
-  const entry=this.entry?.command?.[1];
-  if(!entry)return false;
-  try{
-   const cmdline=await readFile(`/proc/${pid}/cmdline`,'utf8');
-   return cmdline.includes(entry);
-  }catch{}
+ async #isOurServer(pid,ownerId){
+  // Ownership is verified on the live process, not just in the pid file:
+  // the spawned server carries this profile's owner id as a command-line
+  // marker, so a reused pid belonging to another profile's server fails
+  // the check even when the pid file's owner id matches. A missing or
+  // unreadable marker fails closed: the process is left running.
+  const [executable,script]=this.entry.command;
+  const marker=`${EVIDENCE_OWNER_ARG}=${ownerId}`;
+  if(process.platform==='linux'){
+   try{
+    const cmdline=await readFile(`/proc/${pid}/cmdline`,'utf8');
+    const args=cmdline.split('\0').filter(Boolean);
+    return args[0]===executable&&args[1]===script&&args.includes(marker);
+   }catch{return false;}
+  }
+  // ps flattens argv. With whitespace in either expected argument its
+  // output cannot distinguish the registered command from extra arguments.
+  if(/\s/.test(executable)||/\s/.test(script))return false;
   try{
    const stdout=await new Promise((resolve,reject)=>{
-    execFile('ps',['-o','args=','-p',String(pid)],{timeout:3000},(error,stdout)=>error?reject(error):resolve(stdout));
+    execFile('ps',['-ww','-o','args=','-p',String(pid)],{timeout:3000},(error,stdout)=>error?reject(error):resolve(stdout));
    });
-   return stdout.includes(entry);
+   const args=stdout.replace(/\r?\n$/,'').split(/\s+/).filter(Boolean);
+   return args[0]===executable&&args[1]===script&&args.includes(marker);
   }catch{return false;}
  }
  async #spawn(){
   const [node,entry]=this.entry.command;
-  this.child=spawn(node,[entry],{stdio:['pipe','pipe','pipe'],env:{...process.env,...(this.entry.environment||{})},windowsHide:true});
+  // Carry this profile's owner id on the live process itself, so a later
+  // start can verify ownership from the process before signalling it.
+  this.child=spawn(node,[entry,`${EVIDENCE_OWNER_ARG}=${this.ownerId}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,...(this.entry.environment||{})},windowsHide:true});
   this.pid=this.child.pid??null;
-  if(this.pid!==null)await writeFile(this.pidFile,String(this.pid),{mode:0o600}).catch(()=>{});
+  // Record the profile that owns this server alongside its pid, so a
+  // later start can prove ownership before sending a termination signal.
+  if(this.pid!==null)await writeFile(this.pidFile,`${this.pid}\n${this.ownerId}\n`,{mode:0o600}).catch(()=>{});
   this.buffer='';
   this.child.stdout.on('data',chunk=>this.#onData(chunk));
   this.child.stderr.on('data',chunk=>this.logger?.error?.('OMJB evidence MCP:',String(chunk).trim()));
