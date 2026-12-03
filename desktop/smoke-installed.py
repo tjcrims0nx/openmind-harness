@@ -1,6 +1,7 @@
 """Exercise the installed Electron app against a loopback streaming provider."""
 import json
 import os
+import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from subprocess import Popen
@@ -32,15 +33,14 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def debug_url(profile, process):
+def debug_url(port, process):
     deadline = monotonic() + 45
     while monotonic() < deadline and process.poll() is None:
         try:
-            port = int((profile / "DevToolsActivePort").read_text().splitlines()[0])
             url = f"http://127.0.0.1:{port}"
             with urlopen(url + "/json/version", timeout=1):
                 return url
-        except (OSError, IndexError, ValueError):
+        except OSError:
             sleep(0.2)
     raise RuntimeError(f"Installed app did not start (exit {process.poll()})")
 
@@ -55,12 +55,14 @@ def main(executable, evidence):
             for launch in ("first", "restart"):
                 provider.prompt = "Installed app smoke " + launch
                 provider.release = Event()
-                (profile / "DevToolsActivePort").unlink(missing_ok=True)
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 0))
+                    port = probe.getsockname()[1]
                 env = dict(os.environ, OMH_OLLAMA_MODEL="fixture:local", OMH_DESKTOP_DEVTOOLS="1")
-                with Popen([executable, f"--user-data-dir={profile}", "--remote-debugging-port=0",
+                with Popen([executable, f"--user-data-dir={profile}", f"--remote-debugging-port={port}",
                             "--remote-debugging-address=127.0.0.1", "--disable-gpu"], env=env) as process:
                     try:
-                        browser = pw.chromium.connect_over_cdp(debug_url(profile, process))
+                        browser = pw.chromium.connect_over_cdp(debug_url(port, process))
                         context = browser.contexts[0]
                         page = context.pages[0] if context.pages else context.wait_for_event("page")
                         page.locator("#chat-provider").select_option("ollama", timeout=45000)
