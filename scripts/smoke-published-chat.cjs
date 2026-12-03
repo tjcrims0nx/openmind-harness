@@ -1,17 +1,15 @@
-// For the pinned v0.1.0-beta.1 Linux DEB, which ships the classic dashboard.
+// For the pinned v0.1.0-beta.1 desktop packages, which ships the classic dashboard.
 const { _electron } = require('playwright-core');
 const assert = require('node:assert/strict');
 
 async function exercise() {
   assert.ok(process.env.GEMINI_API_KEY, 'Repository Gemini credential is required');
   const application = await _electron.launch({
-    executablePath: '/usr/bin/openmind-harness-desktop',
+    executablePath: process.env.OMH_TEST_APP,
     args: ['--disable-gpu'],
     env: {
-      HOME: process.env.HOME,
-      PATH: process.env.PATH,
-      DISPLAY: process.env.DISPLAY,
-      XAUTHORITY: process.env.XAUTHORITY,
+      ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+        /^(HOME|PATH|DISPLAY|XAUTHORITY|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH)$/i.test(name))),
       GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     },
   });

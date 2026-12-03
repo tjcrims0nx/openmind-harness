@@ -5,7 +5,7 @@ on:
       published_desktop_chat:
         type: boolean
         default: false
-        description: Exercise Gemini in the published Linux Electron beta
+        description: Exercise Gemini in the published desktop betas
   push:
     branches: [main]
     paths:
@@ -61,7 +61,11 @@ jobs:
 
   published-desktop-chat:
     if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_chat
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
@@ -70,7 +74,11 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - name: Install pinned published beta and browser driver
+      - name: Install pinned browser driver
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+      - name: Install published Linux DEB
+        if: runner.os == 'Linux'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -80,9 +88,41 @@ jobs:
           echo "ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13  $package" | sha256sum --check
           sudo apt-get update
           sudo apt-get install -y xvfb xauth "./$package"
-          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          echo "OMH_TEST_APP=/usr/bin/openmind-harness-desktop" >> "$GITHUB_ENV"
+      - name: Extract the published macOS app bundle
+        if: runner.os == 'macOS'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=OMH-Desktop-0.1.0-mac-arm64.zip
+          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$package"
+          echo "fc14cf2d3c759f93d14f2e2dcffb3a248c0c4022ef1ddf403f08469bd3f67d95  $package" | shasum -a 256 -c -
+          ditto -x -k "$package" "$RUNNER_TEMP/published"
+          echo "OMH_TEST_APP=$RUNNER_TEMP/published/OpenMind Harness.app/Contents/MacOS/OpenMind Harness" >> "$GITHUB_ENV"
+      - name: Extract the app image from the published Windows portable launcher
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $package = 'OMH-Desktop-0.1.0-win-x64.exe'
+          gh release download v0.1.0-beta.1 --repo $env:GITHUB_REPOSITORY --pattern $package
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $package).Hash -ne '1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7') { throw 'Invalid download' }
+          7z x "-o$env:RUNNER_TEMP/portable" $package
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher extraction failed' }
+          $image = @(Get-ChildItem "$env:RUNNER_TEMP/portable" -Filter 'app-64.7z' -Recurse)
+          if ($image.Count -ne 1) { throw 'Expected embedded x64 app image' }
+          7z x "-o$env:RUNNER_TEMP/published" $image[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'App image extraction failed' }
+          "OMH_TEST_APP=$env:RUNNER_TEMP/published/OpenMind Harness.exe" >> $env:GITHUB_ENV
       - name: Send a message through the installed desktop window
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NODE_PATH: ${{ runner.temp }}/driver/node_modules
-        run: xvfb-run -a node scripts/smoke-published-chat.cjs
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node scripts/smoke-published-chat.cjs
+          else
+            node scripts/smoke-published-chat.cjs
+          fi
