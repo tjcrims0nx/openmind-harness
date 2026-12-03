@@ -14,14 +14,14 @@
     "@openuidev/react-ui": "0.18.12",
     "@openuidev/react-headless": "0.18.12",
     "@openuidev/react-lang": "1.1.1",
-    "react": "19.2.3",
-    "react-dom": "19.2.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zustand": "^4.5.7",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@types/react": "^19.2.0",
-    "@types/react-dom": "^19.2.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
     "typescript": "^5.9.3",
     "vite": "^6.4.2"
