@@ -72,7 +72,10 @@
     },
     "artifactName": "OMH-Desktop-${version}-${os}-${arch}.${ext}",
     "publish": null,
-    "icon": "icon.png"
+    "icon": "icon.png",
+    "portable": {
+      "artifactName": "OMH-Desktop-${version}-win-${arch}-portable.${ext}"
+    }
   },
   "homepage": "https://github.com/tjcrims0nx/openmind-harness",
   "author": {

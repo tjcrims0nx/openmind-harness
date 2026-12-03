@@ -22,12 +22,15 @@ test('renderer uses isolated sandbox and restricts navigations',()=>{
  assert.match(main,/webSecurity:true/);
  assert.match(main,/setWindowOpenHandler/);
  assert.match(main,/will-navigate/);
+ assert.match(main,/windowRef.loadURL\(dashboardURL \?\?/,'a reopened window loads the running dashboard');
  assert.match(main,/setPermissionRequestHandler/);
  assert.doesNotMatch(main,/--no-sandbox/);
 });
 test('build output includes branded installers on Windows macOS Linux',()=>{
  for(const command of ['dist:win','dist:mac','dist:linux'])assert.ok(config.scripts[command]);
  assert.deepEqual(config.build.win.target,['nsis','portable']);
+ assert.notEqual(config.build.portable?.artifactName,undefined,'portable must have its own filename');
+ assert.notEqual(config.build.portable.artifactName,config.build.artifactName);
  assert.deepEqual(config.build.mac.target,['dmg','zip']);
  assert.deepEqual(config.build.linux.target,['AppImage','deb']);
  assert.match(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/app-icon\.webp/);
