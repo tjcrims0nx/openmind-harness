@@ -37,3 +37,11 @@ The script copies `../dashboard/app-icon.webp`, the official OMH emblem, into th
 ## Release verification
 
 Build with `npm run build` and run desktop/mobile browser smoke tests and module CI before publishing changes. Verify authenticated runtime routes, explicit provider selection, read-only evidence plugin lifecycle, and clean shutdown. The beta baseline is `c7f254e`; see the [release](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1).
+
+### Streaming components and local inference
+
+The dashboard streams Markdown and OpenUI Lang. The renderer uses the MIT-licensed OpenUI component library, including charts, tables, cards, tabs and forms. Component interactions can fill the composer. Submitting a new message remains an explicit user action.
+
+For chat without a hosted API key, run Ollama on the dashboard machine, pull a local model (for example `ollama pull qwen3:4b`), and set `OMH_OLLAMA_MODEL=qwen3:4b` in the dashboard process environment. Select **Ollama (local)** and try “Show a table comparing three sorting algorithms.” The runtime connects to Ollama on loopback port 11434. Model downloads, memory requirements and model licenses vary. Hosted providers retain their own pricing.
+
+Release portable packages include the built frontend. For a source build, run `npm install && npm run build` in `frontend-next` first, then `node scripts/package-portable.mjs linux --with-openui` from the repository root. The classic dashboard remains available at `/classic`.

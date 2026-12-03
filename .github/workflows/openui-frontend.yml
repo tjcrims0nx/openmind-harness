@@ -74,6 +74,8 @@ jobs:
         env:
           OMH_OPENUI_SCREENSHOT_DIR: ${{ runner.temp }}/omh-openui
         run: python scripts/smoke-openui.py
+      - name: Verify a component renders before provider completion
+        run: python scripts/smoke-stream.py
       - name: Upload real browser screenshots
         uses: actions/upload-artifact@v4
         with:

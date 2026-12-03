@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'frontend-next/**'
       - 'modules/**'
       - 'lib/**'
       - 'dashboard/**'
@@ -64,10 +65,15 @@ jobs:
         run: |
           node --check scripts/package-portable.mjs
           node --check scripts/smoke-portable.mjs
+      - name: Build OpenUI for portable distribution
+        working-directory: frontend-next
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
       - name: Run portable runtime smoke in fresh temporary workspace
         run: node scripts/smoke-portable.mjs ${{ matrix.target }}
       - name: Package platform launchers and runtime
-        run: node scripts/package-portable.mjs ${{ matrix.target }}
+        run: node scripts/package-portable.mjs ${{ matrix.target }} --with-openui
       - uses: actions/upload-artifact@v6
         with:
           name: omh-runtime-${{ matrix.label }}
