@@ -5,6 +5,11 @@ import {randomUUID} from 'node:crypto';
 import {withStateLock} from './state-lock.mjs';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
 const valid=x=>typeof x==='string'&&/^[a-z][a-z0-9.-]{1,63}$/.test(x);
+function validManifest({name,version,description,capabilities}){
+ return valid(name)&&typeof version==='string'&&/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)&&
+  typeof description==='string'&&description.length<=1000&&Array.isArray(capabilities)&&
+  capabilities.length<=100&&Array.from(capabilities).every(valid);
+}
 export class PluginRegistry {
  constructor(file){if(!file)throw TypeError('Plugin registry path required');this.file=file;this.plugins=[];this.recovered=false;this.quarantined=null;}
  async #loadLocked(){
@@ -12,7 +17,16 @@ export class PluginRegistry {
   try{raw=await readFile(this.file,'utf8');}
   catch(e){if(e.code==='ENOENT'){this.plugins=[];return this;}throw operationalReadError(this.file,e);}
   let d;
-  try{d=JSON.parse(raw);if(!Array.isArray(d.plugins))throw Error('Invalid plugin manifest store');}
+  try{
+   d=JSON.parse(raw);
+   if(!Array.isArray(d?.plugins))throw Error('Invalid plugin manifest store');
+   const names=new Set();
+   for(const plugin of d.plugins){
+    if(typeof plugin?.enabled!=='boolean'||!validManifest(plugin)||names.has(plugin.name))
+     throw Error('Invalid plugin manifest store');
+    names.add(plugin.name);
+   }
+  }
   catch(e){
    if(!isCorruptStateError(e))throw e;
    const dest=await quarantineCorruptFile(this.file,raw);
@@ -28,7 +42,7 @@ export class PluginRegistry {
  async #transaction(change){return withStateLock(this.file,async()=>{await this.#loadLocked();const result=await change();await this.save();return result;});}
  async register({name,version,description='',capabilities=[],approved=false}={}){
   if(approved!==true)throw Error('Plugin installation requires approval');
-  if(!valid(name)||typeof version!=='string'||!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)||typeof description!=='string'||description.length>1000||!Array.isArray(capabilities)||capabilities.length>100||!capabilities.every(valid))throw TypeError('Invalid plugin manifest');
+  if(!validManifest({name,version,description,capabilities}))throw TypeError('Invalid plugin manifest');
   return this.#transaction(async()=>{
    if(this.plugins.some(p=>p.name===name))throw Error('Plugin already registered');
    const plugin={name,version,description,capabilities:[...new Set(capabilities)],enabled:false,registeredAt:new Date().toISOString()};
