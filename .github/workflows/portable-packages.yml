@@ -1,5 +1,6 @@
 name: Portable harness packages
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     paths:

@@ -1,5 +1,9 @@
 name: Gemini secret connectivity
 on:
+  workflow_call:
+    secrets:
+      GEMINI_API_KEY:
+        required: true
   workflow_dispatch:
   push:
     branches: [main]

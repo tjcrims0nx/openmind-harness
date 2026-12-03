@@ -1,6 +1,7 @@
 name: Installer test
 
 on:
+  workflow_call:
   push:
     paths:
       - 'linux-setup.sh'

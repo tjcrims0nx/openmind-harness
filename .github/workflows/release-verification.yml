@@ -1,0 +1,29 @@
+name: Release candidate verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+# Local reusable workflows resolve to the caller's commit. A later branch
+# update cannot change the source or substitute an older successful run.
+jobs:
+  runtime:
+    uses: ./.github/workflows/omh-modules.yml
+  packages:
+    uses: ./.github/workflows/portable-packages.yml
+  desktop:
+    uses: ./.github/workflows/desktop-packages.yml
+  frontend:
+    uses: ./.github/workflows/openui-frontend.yml
+  installers:
+    uses: ./.github/workflows/installer-test.yml
+  provider:
+    uses: ./.github/workflows/gemini-connectivity.yml
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  verify:
+    needs: [runtime, packages, desktop, frontend, installers, provider]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record the verified commit
+        run: echo "Verified release candidate \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
