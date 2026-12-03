@@ -37,3 +37,19 @@ test('registration errors leave the installed manifests intact',async t=>{
  await assert.rejects(registry.register(manifest),/already registered/);
  assert.equal(await readFile(file,'utf8'),original);
 });
+
+test('underscore names and capabilities register; other invalid names still rejected',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'omh-underscore-'));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const file=join(dir,'plugins.json');
+ const registry=new PluginRegistry(file);
+ const plugin=await registry.register({name:'omh_mcp',version:'0.1.0',capabilities:['omh_status','omjb_list_runs'],approved:true});
+ assert.equal(plugin.name,'omh_mcp');
+ assert.deepEqual(plugin.capabilities,['omh_status','omjb_list_runs']);
+ for(const name of ['Bad.Name','1plugin','bad name','']){
+  await assert.rejects(registry.register({name,version:'1.0.0',capabilities:['files.read'],approved:true}),/Invalid plugin manifest/);
+ }
+ for(const capabilities of [['Bad_Cap'],['bad name'],['']]){
+  await assert.rejects(registry.register({name:'valid.name',version:'1.0.0',capabilities,approved:true}),/Invalid plugin manifest/);
+ }
+});

@@ -4,7 +4,7 @@ import {dirname,basename} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {withStateLock} from './state-lock.mjs';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError} from './state-recovery.mjs';
-const valid=x=>typeof x==='string'&&/^[a-z][a-z0-9.-]{1,63}$/.test(x);
+const valid=x=>typeof x==='string'&&/^[a-z][a-z0-9._-]{1,63}$/.test(x);
 function validManifest({name,version,description,capabilities}){
  return valid(name)&&typeof version==='string'&&/^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$/.test(version)&&
   typeof description==='string'&&description.length<=1000&&Array.isArray(capabilities)&&
