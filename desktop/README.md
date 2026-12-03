@@ -54,3 +54,15 @@ The Chat selector shows only configured providers as available; it requires expl
 - App installers are **unsigned** until official platform signing certificates and release verification are configured.
 
 The current desktop package is a standalone shell with local provider chat and runtime visibility—not the complete OpenCode executable or all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
+
+### Signing and package identity
+
+The public desktop beta is distributed without publisher verification. The SHA-256 digests identify the exact release files. A matching digest alone does not authenticate the publisher. Current CI sets `CSC_IDENTITY_AUTO_DISCOVERY=false` and uploads unsigned artifacts.
+
+| Target | Published package identity | Verification for a signed release |
+| --- | --- | --- |
+| Windows x64 | Portable EXE for OpenMind Harness, version 0.1.0 | Inspect `Get-AuthenticodeSignature -LiteralPath <file>` for both installer and portable EXE. Require a valid signature from the intended publisher and a trusted timestamp. |
+| macOS arm64 | OpenMind Harness application bundle in DMG and ZIP | Verify the installed bundle with `codesign --verify --deep --strict --verbose=2`, inspect its Developer ID and Team ID, then check Gatekeeper assessment with `spctl --assess --type execute --verbose=4`. Validate the notarization ticket on the distributed DMG with `xcrun stapler validate`. |
+| Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
+
+Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. macOS distribution requires a Developer ID Application identity and private key, plus Apple notarization credentials scoped to the release team. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.
