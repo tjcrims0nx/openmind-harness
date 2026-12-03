@@ -95,7 +95,7 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  .chat-layout{padding:16px;gap:11px}
  .app-header{padding:0 16px}
 }
-@media(max-width:600px){
+@media(max-width:600px), (orientation:landscape) and (max-height:480px){
  .omh-shell{display:flex;flex-direction:column;height:100dvh;overflow:hidden}
  .sidebar{visibility:hidden;position:fixed;inset:0 auto 0 0;width:min(275px,85vw);z-index:21;transform:translateX(-110%);transition:transform .15s;box-shadow:10px 0 45px #0007}
  .sidebar.expanded{visibility:visible;transform:translateX(0)}
@@ -271,4 +271,27 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 @media(prefers-reduced-motion:no-preference){
  .stage::before{animation:omh-current-cyan 7s ease-in-out -4s infinite alternate}
  .stage::after{animation:omh-current-violet 10s ease-in-out -9s infinite alternate}
+}
+
+/* Landscape phone WebViews lose height to the native back bar and safe area. */
+@media (orientation:landscape) and (max-height:480px) and (min-width:600px){
+ .omh-shell{height:100%}
+ .app-header{height:44px}
+ .chat-layout{
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(230px,1fr);
+  grid-template-rows:auto minmax(0,1fr);gap:8px 18px;padding:8px 14px;
+ }
+ .chat-top{grid-column:1/-1;align-items:center}
+ .chat-top .eyebrow,.empty-state>p,.compose-row span{display:none}
+ .chat-top h1{font-size:22px}
+ .conversation{padding:0}
+ .empty-state{gap:5px;padding:4px;justify-content:safe center}
+ .hero-logo{width:32px;height:32px}
+ .empty-state h2{margin:0;font-size:17px}
+ .suggestions{gap:5px;margin:2px 0 0}
+ .chat-bottom{min-height:0;overflow:auto;gap:6px;justify-content:safe center}
+ .notice{background:#100b16eb;border-radius:6px;padding:4px 7px}
+ .composer{padding:6px 9px}
+ .composer textarea{resize:none;min-height:30px;height:34px}
+ .compose-row{justify-content:flex-end}
 }

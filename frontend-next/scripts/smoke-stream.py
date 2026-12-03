@@ -26,6 +26,16 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             page.on("request", lambda req: submissions.append(req.post_data_json)
                     if req.method == "POST" and req.url == url + "/api/chat" else None)
             page.goto(url)
+            page.set_viewport_size({"width": 750, "height": 260})
+            for control in page.locator(".suggestions button, #message, .composer button, #chat-provider").all():
+                assert control.evaluate("""el => {
+                    const r = el.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                    return r.top >= 0 && r.bottom <= innerHeight && el.contains(hit);
+                }"""), "Landscape chat control is clipped or covered"
+            page.get_by_role("button", name="Review some code").click()
+            expect(page.locator("#message")).to_have_value("Review some code")
+            page.set_viewport_size({"width": 1280, "height": 720})
             page.locator("#chat-provider").select_option("ollama")
             page.locator("#message").fill("Show a progress report")
             page.get_by_role("button", name="Send ↑").click()
