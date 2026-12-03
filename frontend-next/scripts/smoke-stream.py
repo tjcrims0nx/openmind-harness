@@ -57,6 +57,22 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             assert context["role"] == "assistant"
             assert context["content"].startswith("Report start.") and context["content"].endswith("Report end.")
             assert len(context["content"]) <= 8000
+            page.get_by_role("button", name="+ New").click()
+            composer.fill("Disconnect mid-reply")
+            page.get_by_role("button", name="Send ↑").click()
+            partial = page.get_by_text("A visible partial answer.", exact=True)
+            expect(partial).to_be_visible()
+            server.stdin.write("disconnect\n")
+            server.stdin.flush()
+            expect(page.get_by_role("button", name="+ New")).to_be_enabled()
+            expect(partial).to_be_visible()
+            expect(page.get_by_text("Incomplete reply", exact=True)).to_be_visible()
+            expect(composer).to_have_value("Disconnect mid-reply")
+            composer.fill("Summarize the ending")
+            page.get_by_role("button", name="Send ↑").click()
+            expect(page.get_by_text("Summary delivered.", exact=True)).to_be_visible()
+            assert submissions[-1]["messages"] == [{"role":"user","content":"Summarize the ending"}]
+            expect(partial).to_be_visible()
             browser.close()
         finally:
             server.terminate()

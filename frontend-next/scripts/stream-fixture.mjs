@@ -23,6 +23,12 @@ async function chatFetcher(url,options) {
  const stream=new ReadableStream({
   async start(controller){
    const delta=content=>controller.enqueue(encoder.encode('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n'));
+   if(prompt==='Disconnect mid-reply'){
+    delta('A visible partial answer.');
+    await once(process.stdin,'data',{signal:options.signal});
+    controller.close();
+    return;
+   }
    delta('root = Stack([title, details])\ntitle = TextContent("Visible before completion", "large-heavy")\n');
    await once(process.stdin,'data',{signal:options.signal});
    delta('details = Table([Col("Phase", ["Finished"])])\n');

@@ -6,6 +6,7 @@ import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
+type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type Provider={id:string;label:string;model:string;available:boolean};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
 
@@ -44,7 +45,7 @@ export function App(){
  const [providers,setProviders]=useState<Provider[]>([]);
  const [providerId,setProviderId]=useState('');
  const [draft,setDraft]=useState('');
- const [history,setHistory]=useState<ChatMessage[]>([]);
+ const [history,setHistory]=useState<TranscriptMessage[]>([]);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
@@ -119,21 +120,28 @@ export function App(){
   const content=draft.trim();
   if(!content||!selected||busy)return;
   const requestedProvider=selected.id;
-  const input:ChatMessage[]=[...history,{role:'user' as const,content}].slice(-16);
+  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}].slice(-16);
   setBusy(true);
   setDraft('');
   setHistory(input);
   setNotice('Contacting '+selected.label+'…');
   const controller=new AbortController();abort.current=controller;
+  let partialText='';
   try{
-   const result=await api('POST',chatRequest(requestedProvider,input),controller.signal,text=>{
+   const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
+    partialText=text;
     setHistory([...input,{role:'assistant' as const,content:text}].slice(-16));
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
    setHistory([...input,{role:'assistant' as const,content:result.text}].slice(-16));
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
-   setHistory(history); // failed request does not silently enter conversation context
+   if(partialText && !controller.signal.aborted){
+    setHistory([...history,{role:'user' as const,content,incomplete:true},
+     {role:'assistant' as const,content:partialText,incomplete:true}].slice(-16));
+   }else{
+    setHistory(history);
+   }
    setDraft(current=>current || content);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);abort.current=null;}
@@ -186,7 +194,8 @@ export function App(){
        <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
-       <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={busy&&i===history.length-1} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
+       <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
      {busy&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
     </section>
