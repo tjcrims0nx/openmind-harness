@@ -251,13 +251,13 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 }
 .stage::before{
  background:
-  radial-gradient(ellipse 85% 32% at 12% 64%,transparent 76%,#11bddd38 77%,#168cb61c 80%,transparent 90%),
-  radial-gradient(ellipse 80% 33% at 10% 65%,transparent 81%,#27bdd52c 82%,transparent 84%),
+  radial-gradient(ellipse 85% 32% at 12% 64%,transparent 76%,#36d9f964 77%,#168cb631 80%,transparent 90%),
+  radial-gradient(ellipse 80% 33% at 10% 65%,transparent 81%,#42d5f15e 82%,transparent 84%),
   radial-gradient(ellipse at 14% 70%,#13406088,transparent 55%);
 }
 .stage::after{
  background:
-  radial-gradient(ellipse 85% 38% at 92% 30%,transparent 74%,#8b63ee3d 75%,#6c48c624 79%,transparent 86%),
+  radial-gradient(ellipse 85% 38% at 92% 30%,transparent 74%,#a77bf976 75%,#794ed63c 79%,transparent 86%),
   radial-gradient(ellipse at 95% 25%,#4e296455,transparent 52%);
 }
 @keyframes omh-current-cyan{
@@ -269,6 +269,6 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  to{transform:translate(-4%,-4%) rotate(-4deg)}
 }
 @media(prefers-reduced-motion:no-preference){
- .stage::before{animation:omh-current-cyan 11s ease-in-out -4s infinite alternate}
- .stage::after{animation:omh-current-violet 15s ease-in-out -9s infinite alternate}
+ .stage::before{animation:omh-current-cyan 7s ease-in-out -4s infinite alternate}
+ .stage::after{animation:omh-current-violet 10s ease-in-out -9s infinite alternate}
 }

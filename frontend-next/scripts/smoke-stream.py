@@ -21,7 +21,7 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
         try:
             url = server.stdout.readline().strip()
             browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
-            page = browser.new_page()
+            page = browser.new_page(color_scheme="light", reduced_motion="no-preference")
             submissions = []
             page.on("request", lambda req: submissions.append(req.post_data_json)
                     if req.method == "POST" and req.url == url + "/api/chat" else None)
@@ -31,6 +31,18 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             page.get_by_role("button", name="Send ↑").click()
             expect(page.get_by_text("Visible before completion", exact=True)).to_be_visible()
             expect(page.get_by_role("button", name="+ New")).to_be_disabled()
+            # Dark replies must remain readable even on a light-mode device
+            # when the dashboard CSP blocks runtime-injected style elements.
+            title = page.get_by_text("Visible before completion", exact=True)
+            assert title.evaluate("""el => {
+                const ctx = document.createElement('canvas').getContext('2d');
+                ctx.fillStyle = getComputedStyle(el).color;
+                ctx.fillRect(0, 0, 1, 1);
+                return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).every(v => v > 180);
+            }""")
+            stage = page.locator(".stage")
+            before = stage.evaluate("el => getComputedStyle(el, '::before').transform")
+            page.wait_for_function("start => getComputedStyle(document.querySelector('.stage'), '::before').transform !== start", arg=before)
             server.stdin.write("finish\n")
             server.stdin.flush()
             expect(page.get_by_role("cell", name="Finished")).to_be_visible()
