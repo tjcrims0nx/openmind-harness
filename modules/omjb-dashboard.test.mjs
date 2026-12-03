@@ -1,13 +1,14 @@
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import test from 'node:test';
 import {createDashboardServer,startDashboardServer} from '../scripts/omh-dashboard.mjs';
 import {EvidenceMcpClient,EVIDENCE_TOOLS} from './omjb-lifecycle.mjs';
 
-const serverPath=resolve(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url).pathname);
+const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
 const ADMIN_TOKEN='test-admin-token-for-omjb-dashboard-0123456789';
 
 async function waitFor(fn,timeoutMs=5000){

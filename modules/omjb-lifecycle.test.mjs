@@ -1,12 +1,13 @@
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,resolve} from 'node:path';
+import {join} from 'node:path';
 import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
-const serverPath=resolve(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url).pathname);
+const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
 
 async function fixture({enabled=true,managed=true}={}){
  const root=await mkdtemp(join(tmpdir(),'omh-omjb-lifecycle-'));
