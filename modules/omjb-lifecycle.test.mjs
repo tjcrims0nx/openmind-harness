@@ -404,3 +404,88 @@ for await (const line of createInterface({input:process.stdin})) {
   if (scenario.identity) assert.deepEqual(methods,['initialize']);
  });
 });
+
+// A fake evidence server that answers initialize/tools/list and either
+// answers ping or never answers it, depending on the flag. Used to
+// exercise heartbeat-timeout recovery without waiting on the real 30s
+// heartbeat interval.
+function fakeServerScript({hangOnPing}){
+ const tools=EVIDENCE_TOOLS.map(name=>({name,description:'fake',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}}));
+ const ping=hangOnPing
+  ? " else if(msg.method==='ping'){/* never answers: the server hangs */}"
+  : " else if(msg.method==='ping')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{}})+'\\n');";
+ return [
+  "import {createInterface} from 'node:readline';",
+  'const lines=createInterface({input:process.stdin,crlfDelay:Infinity});',
+  'const tools='+JSON.stringify(tools)+';',
+  'for await(const line of lines){',
+  ' if(!line.trim())continue;',
+  ' let msg;try{msg=JSON.parse(line);}catch{continue;}',
+  " if(msg.method==='initialize')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{listChanged:false}},serverInfo:{name:'openmind-jailbreak-lab-evidence',version:'0.1.0'}}})+'\\n');",
+  " else if(msg.method==='tools/list')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{tools}})+'\\n');",
+  ping,
+  '}',
+ ].join('\n');
+}
+
+async function writeFakeServer(root,configPath,hangOnPing){
+ const dir=join(root,'plugins','omjb-mcp');
+ await mkdir(dir,{recursive:true});
+ const script=join(dir,'server.mjs');
+ await writeFile(script,fakeServerScript({hangOnPing}));
+ const config=JSON.parse(await readFile(configPath,'utf8'));
+ config.mcp['omjb-evidence'].command=[process.execPath,script];
+ await writeFile(configPath,JSON.stringify(config));
+ return script;
+}
+
+test('heartbeat timeout replaces an unresponsive server and the replacement answers pings',async t=>{
+ const {client,cleanup,root,configPath}=await fixture();
+ t.after(cleanup);
+ const script=await writeFakeServer(root,configPath,true);
+ // Small heartbeat values so the test does not wait on the real 30s
+ // interval: a ping every 50ms, a 100ms request timeout, and a generous
+ // restart delay so the test can swap the server before the restart fires.
+ const c=client({pingIntervalMs:50,rpcTimeoutMs:100,maxRestarts:3,baseDelayMs:500,maxDelayMs:500});
+ const first=await c.start();
+ assert.equal(first.state,'connected');
+ const firstPid=first.pid;
+ // One hang must cost exactly one restart: the client detects the
+ // unresponsive server and schedules a single bounded restart.
+ await waitFor(()=>c.status().restarts>=1,8000);
+ // Swap the server for one that answers ping before the restart fires.
+ await writeFile(script,fakeServerScript({hangOnPing:false}));
+ await waitFor(()=>c.status().state==='connected'&&c.status().pid!==firstPid,8000);
+ assert.equal(c.status().restarts,1);
+ assert.deepEqual(c.status().tools,EVIDENCE_TOOLS);
+ assert.ok(isAlive(c.status().pid));
+ await waitFor(()=>c.status().lastPingAt!==null,5000);
+ await c.stop();
+});
+
+test('repeated heartbeat timeouts stop at the configured retry limit',async t=>{
+ const {client,cleanup,root,configPath}=await fixture();
+ t.after(cleanup);
+ await writeFakeServer(root,configPath,true);
+ const c=client({pingIntervalMs:50,rpcTimeoutMs:100,maxRestarts:3,baseDelayMs:50,maxDelayMs:50});
+ const first=await c.start();
+ assert.equal(first.state,'connected');
+ const pids=new Set([first.pid]);
+ // Record every distinct server pid while the client retries: each
+ // bounded restart must spawn exactly one replacement server.
+ const deadline=Date.now()+15000;
+ while(Date.now()<deadline){
+  const pid=c.status().pid;
+  if(pid)pids.add(pid);
+  if(c.status().state==='failed')break;
+  await new Promise(r=>setTimeout(r,25));
+ }
+ assert.equal(c.status().state,'failed');
+ assert.equal(c.status().restarts,3,'restarts stop at the configured limit');
+ assert.equal(pids.size,4,'one replacement server per restart');
+ const restarts=c.status().restarts;
+ await new Promise(r=>setTimeout(r,500));
+ assert.equal(c.status().restarts,restarts,'no restarts after the limit');
+ assert.equal(c.status().state,'failed');
+ await c.stop();
+});
