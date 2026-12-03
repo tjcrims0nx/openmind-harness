@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
 import {mkdtemp,rm,readFile,mkdir,writeFile,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
@@ -20,8 +22,33 @@ async function run(command,args,{cwd=work,env={}}={}){
   child.once('close',code=>code===0?resolve(stdout):reject(Error(command+' exited '+code+': '+stderr)));
  });
 }
+async function checkPackagedDashboard(){
+ const child=spawn(process.execPath,[join(out,'scripts','omh-dashboard.mjs')],{
+  cwd:work,env:{...process.env,OMH_WORKSPACE:work,OMH_STATE_DIR:join(work,'.omh'),OMH_DASHBOARD_PORT:'0'},
+  stdio:['ignore','pipe','inherit'],windowsHide:true,timeout:15000,killSignal:'SIGKILL'
+ });
+ const closed=once(child,'close');
+ const lines=createInterface({input:child.stdout});
+ try{
+  for await(const line of lines){
+   const ready=/^OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)$/.exec(line);
+   if(!ready)continue;
+   const response=await fetch(ready[1]+'/api/chat',{signal:AbortSignal.timeout(5000)});
+   if(response.status!==200 || !Array.isArray((await response.json()).providers)){
+    throw Error('Packaged dashboard did not return its provider list');
+   }
+   return;
+  }
+  throw Error('Packaged dashboard exited before reporting its URL');
+ }finally{
+  lines.close();
+  if(child.exitCode===null && child.signalCode===null)child.kill();
+  await closed;
+ }
+}
 try{
  await run(process.execPath,[join(root,'scripts','package-portable.mjs'),target],{cwd:root});
+ await checkPackagedDashboard();
  const script=join(out,'scripts','omh-runtime.mjs');
  const status=JSON.parse(await run(process.execPath,[script,'status']));
  if(status.workspace!==work)throw Error('Workspace not isolated');
