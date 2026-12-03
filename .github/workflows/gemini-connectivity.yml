@@ -93,17 +93,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xauth "./$package"
           echo "OMH_TEST_APP=/usr/bin/openmind-harness-desktop" >> "$GITHUB_ENV"
-      - name: Extract the published macOS app bundle
+      - name: Install the app from the published macOS DMG
         if: runner.os == 'macOS'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          package=OMH-Desktop-0.1.0-mac-arm64.zip
+          package=OMH-Desktop-0.1.0-mac-arm64.dmg
           gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$package"
-          echo "fc14cf2d3c759f93d14f2e2dcffb3a248c0c4022ef1ddf403f08469bd3f67d95  $package" | shasum -a 256 -c -
-          ditto -x -k "$package" "$RUNNER_TEMP/published"
-          echo "OMH_TEST_APP=$RUNNER_TEMP/published/OpenMind Harness.app/Contents/MacOS/OpenMind Harness" >> "$GITHUB_ENV"
+          echo "aa2a78b5b1cc25c0e7ed84a6d57aac61fd82ca76a43bf9ac2979886203437b36  $package" | shasum -a 256 -c -
+          mount=$(mktemp -d)
+          hdiutil attach "$package" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$HOME/Applications/OpenMind Harness.app"
+          test ! -e "$app"
+          mkdir -p "$HOME/Applications"
+          ditto "$mount/OpenMind Harness.app" "$app"
+          echo "OMH_TEST_APP=$app/Contents/MacOS/OpenMind Harness" >> "$GITHUB_ENV"
       - name: Extract the app image from the published Windows portable launcher
         if: runner.os == 'Windows'
         env:
@@ -130,3 +136,19 @@ jobs:
           else
             node scripts/smoke-published-chat.cjs
           fi
+
+      - name: Remove the installed macOS app
+        if: runner.os == 'macOS' && always() && env.OMH_TEST_APP != ''
+        run: |
+          set -euo pipefail
+          app="$HOME/Applications/OpenMind Harness.app"
+          test "$OMH_TEST_APP" = "$app/Contents/MacOS/OpenMind Harness"
+          rm -r "$app"
+          test ! -e "$app"
+
+      - name: Save the restarted window
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-chat-restart-${{ matrix.os }}
+          path: ${{ runner.temp }}/omh-desktop-restart.png
+          if-no-files-found: error
