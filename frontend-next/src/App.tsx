@@ -39,6 +39,20 @@ export function App(){
  const [showSettings,setShowSettings]=useState(false);
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
+ const menuToggle = useRef<HTMLButtonElement>(null);
+ const navigation = useRef<HTMLElement>(null);
+ useEffect(() => {
+  if (!menu) return;
+  navigation.current?.querySelector<HTMLButtonElement>('button.selected')?.focus();
+  const dismiss = (event: globalThis.KeyboardEvent) => {
+   if (event.key === 'Escape') {
+    setMenu(false);
+    menuToggle.current?.focus();
+   }
+  };
+  document.addEventListener('keydown', dismiss);
+  return () => document.removeEventListener('keydown', dismiss);
+ }, [menu]);
  const thread=useRef<HTMLDivElement>(null);
  const abort=useRef<AbortController|null>(null);
  const selected=providers.find(p=>p.id===providerId&&p.available);
@@ -114,10 +128,10 @@ export function App(){
 
  function changeProvider(id:string){setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');}
  function newChat(){setHistory([]);setDraft('');setNotice('New conversation.');}
- function selectView(next:(typeof MENU)[number]){setView(next);setMenu(false);}
+ function selectView(next:(typeof MENU)[number]){setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  return <div className="omh-shell">
-  <aside className={'sidebar'+(menu?' expanded':'')}>
+  <aside id="workspace-navigation" ref={navigation} className={'sidebar'+(menu?' expanded':'')}>
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
@@ -130,7 +144,7 @@ export function App(){
   {menu&&<button className="nav-backdrop" aria-label="Close navigation" onClick={()=>setMenu(false)}/>}
   <div className="stage">
    <header className="app-header"><div className="header-left">
-    <button className="menu-toggle" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>☰</button>
+    <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>☰</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
