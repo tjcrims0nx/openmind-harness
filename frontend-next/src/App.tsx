@@ -95,24 +95,34 @@ export function App(){
   return data;
  },[local,token]);
 
+ const providerLookup=useRef<AbortController|null>(null);
  const refreshProviders=useCallback(async()=>{
+  providerLookup.current?.abort();
+  const lookup=new AbortController();
+  providerLookup.current=lookup;
   try{
-   const data=await api('GET');
-   const list=Array.isArray(data.providers)?data.providers as Provider[]:[];
+   const data=await api('GET',undefined,lookup.signal);
+   if(lookup.signal.aborted)return;
+   if(!Array.isArray(data.providers))throw Error('Invalid provider list.');
+   const list=data.providers as Provider[];
    setProviders(list);
    const first=list.find(p=>p.available);
    setProviderId(current=>list.some(p=>p.id===current&&p.available)?current:'');
    setNotice(first?'Providers ready. Select the model you want to use.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
    if(first)setShowConnect(false);
   }catch(error){
+   if(lookup.signal.aborted)return;
+   // Suspend sending until discovery succeeds. Keep the selection for a retry.
    setProviders([]);
-   setProviderId('');
    const message=error instanceof Error?error.message:'Connection failed';
    setNotice(message);
    if(!local)setShowConnect(true);
   }
  },[api,local]);
- useEffect(()=>{void refreshProviders();},[refreshProviders]);
+ useEffect(()=>{
+  void refreshProviders();
+  return ()=>providerLookup.current?.abort();
+ },[refreshProviders]);
  useLayoutEffect(()=>{
   const log=thread.current;
   if(log && followReply.current)log.scrollTop=log.scrollHeight;
@@ -154,6 +164,18 @@ export function App(){
 
  function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
   if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}
+ }
+
+ function connectWorkspace(){
+  const nextToken=tokenDraft.trim();
+  if(!local && nextToken!==token){
+   setProviders([]);
+   setProviderId('');
+   setToken(nextToken);
+  }else{
+   void refreshProviders();
+  }
+  setShowConnect(false);
  }
 
  function changeProvider(id:string){setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');}
@@ -227,7 +249,7 @@ export function App(){
       <p>{local?'This local OMH session reads credentials from the server environment.':'Enter your dashboard access token. This is not your provider API key and is kept only in this browser tab.'}</p>
       {!local&&<><label htmlFor="access-token">Dashboard access token</label><input id="access-token" type="password" autoComplete="off" value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste OMH_WEB_ACCESS_TOKEN"/></>}
       <div className="dialog-actions"><button onClick={()=>setShowConnect(false)}>Cancel</button>
-       <button className="primary" onClick={()=>{if(!local)setToken(tokenDraft.trim());else void refreshProviders();setShowConnect(false);}}>{local?'Refresh providers':'Connect'}</button></div>
+       <button className="primary" onClick={connectWorkspace}>{local?'Refresh providers':'Connect'}</button></div>
     </section>
    </Modal>}
   {showSettings&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>

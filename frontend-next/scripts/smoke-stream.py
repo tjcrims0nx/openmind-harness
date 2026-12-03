@@ -120,6 +120,28 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             assert len(sent) == 15
             assert sent[0] == {"role":"user","content":"History turn 2"}
             assert sent[-1] == {"role":"user","content":"History turn 9"}
+            # A failed provider lookup must not sever the active conversation.
+            composer.fill("History turn 10")
+            def refresh_providers():
+                page.get_by_role("button", name="Connect", exact=True).click()
+                page.get_by_role("button", name="Refresh providers").click()
+
+            page.route("**/api/chat", lambda route: route.fulfill(status=503, json={"error":"Lookup unavailable"}), times=1)
+            refresh_providers()
+            expect(page.get_by_text("Lookup unavailable", exact=True)).to_be_visible()
+            expect(page.get_by_role("button", name="Send ↑")).to_be_disabled()
+            refresh_providers()
+            expect(page.locator("#chat-provider")).to_have_value("ollama")
+            expect(composer).to_have_value("History turn 10")
+            expect(log.get_by_role("article")).to_have_count(18)
+            page.get_by_role("button", name="Send ↑").click()
+            expect(log.get_by_text("Answer 10", exact=True)).to_be_visible()
+            assert submissions[-1]["messages"][-2] == {"role":"assistant","content":"Answer 9"}
+            page.route("**/api/chat", lambda route: route.fulfill(json={"providers":[]}), times=1)
+            refresh_providers()
+            expect(page.locator("#chat-provider")).to_have_value("")
+            composer.fill("Another question")
+            expect(page.get_by_role("button", name="Send ↑")).to_be_disabled()
             page.get_by_role("button", name="+ New").click()
             expect(log.get_by_role("article")).to_have_count(0)
             browser.close()
