@@ -15,6 +15,9 @@ for (const service of ['dashboard', 'gateway']) test(service + ' discovery is au
   for (const [path, options, status, expected] of [
     ['ready', {}, 401, {error: {code: 'unauthorized'}}],
     ['ready', {headers}, 200, {version: 1, service, ready: true}],
+    ['ready', {headers:{Authorization:'bEaReR  '+discoveryToken}}, 200, {version: 1, service, ready: true}],
+    ['ready', {headers:{Authorization:'Bearer '+discoveryToken.toUpperCase()}}, 401, {error:{code:'unauthorized'}}],
+    ['ready', {headers:{Authorization:discoveryToken}}, 401, {error:{code:'unauthorized'}}],
     ['capabilities', {headers}, 200, {version: 1, operations: ['ready', 'capabilities']}],
     ['capabilities', {headers, method: 'POST'}, 405, {error: {code: 'method_not_allowed'}}],
     ['other', {headers}, 404, {error: {code: 'unknown_operation'}}],
@@ -22,6 +25,8 @@ for (const service of ['dashboard', 'gateway']) test(service + ' discovery is au
     const response = await fetch(base + '/api/v1/' + path, options);
     assert.equal(response.status, status);
     assert.deepEqual(await response.json(), expected);
+    if(status===401)assert.equal(response.headers.get('www-authenticate'),'Bearer realm="omh-discovery"');
+    if(status===405)assert.equal(response.headers.get('allow'),'GET');
   }
   const foreign = await fetch(base + '/api/v1/ready', {headers: {...headers, 'Sec-Fetch-Site': 'cross-site'}});
   assert.equal(foreign.status, 403);

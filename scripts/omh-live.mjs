@@ -75,7 +75,7 @@ export function createLiveBridge({state=resolve(process.env.OMH_STATE_DIR||
  if(typeof token!=='string'||Buffer.byteLength(token)<32)throw Error('OMH_LIVE_TOKEN must contain at least 32 bytes');
  const discover=createDiscovery('gateway',discoveryToken);
  const server=createServer(async(req,res)=>{
-  const send=(code,value)=>{res.writeHead(code,HEADERS);res.end(JSON.stringify(value));};
+  const send=(code,value,headers)=>{res.writeHead(code,{...HEADERS,...headers});res.end(JSON.stringify(value));};
   const foreignBrowser = req.headers.origin || !['same-origin','none',undefined].includes(req.headers['sec-fetch-site']);
   if(req.url?.startsWith('/api/v1/')){
    if(foreignBrowser)return send(403,{error:{code:'origin_forbidden'}});

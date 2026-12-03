@@ -174,8 +174,8 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
     for (const [route, entry] of openui) assets.set(route, entry);
   }
   const server = createServer(async (request, response) => {
-    function send(status, body, type = 'text/plain; charset=utf-8') {
-      response.writeHead(status, {...HEADERS, 'Content-Type': type});
+    function send(status, body, type = 'text/plain; charset=utf-8', headers = {}) {
+      response.writeHead(status, {...HEADERS, ...headers, 'Content-Type': type});
       response.end(body);
     }
     if (request.headers.host !== `${HOST}:${server.address().port}` ||
@@ -184,7 +184,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
       return send(403, 'Local dashboard requests only');
     }
     if (request.url.startsWith('/api/v1/')) {
-      const json = (status, data) => send(status, JSON.stringify(data), 'application/json; charset=utf-8');
+      const json = (status, data, headers) => send(status, JSON.stringify(data), 'application/json; charset=utf-8', headers);
       return discover(request, json);
     }
     if(request.url==='/api/chat'&&['GET','POST'].includes(request.method)){
