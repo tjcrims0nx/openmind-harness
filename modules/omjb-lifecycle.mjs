@@ -98,6 +98,7 @@ export class EvidenceMcpClient{
   this.stopping=false;
   this.restartTimer=null;
   this.pingTimer=null;
+  this.pingInFlight=false;
   this.entry=null;
  }
  status(){
@@ -315,6 +316,11 @@ export class EvidenceMcpClient{
  #startHeartbeat(){
   if(this.pingTimer)clearInterval(this.pingTimer);
   this.pingTimer=setInterval(async()=>{
+   // One ping at a time: a slow or hung server must not accumulate
+   // pending pings, each of which would count as a separate failure
+   // and schedule its own restart when it times out.
+   if(this.pingInFlight)return;
+   this.pingInFlight=true;
    try{
     await this.#request('ping');
     this.lastPingAt=new Date().toISOString();
@@ -327,6 +333,8 @@ export class EvidenceMcpClient{
     this.connected=false;
     await this.#killChild();
     this.#scheduleRestart();
+   }finally{
+    this.pingInFlight=false;
    }
   },this.pingIntervalMs);
   this.pingTimer.unref?.();
@@ -334,6 +342,10 @@ export class EvidenceMcpClient{
  #scheduleRestart(){
   if(this.stopping)return;
   if(this.pingTimer){clearInterval(this.pingTimer);this.pingTimer=null;}
+  // A restart is already scheduled for this outage (for example from a
+  // second timed-out ping or from the child exit handler): do not count
+  // the same outage twice or schedule a duplicate restart.
+  if(this.restartTimer)return;
   if(this.failures>=this.maxRestarts){
    this.state='failed';
    this.lastError=this.lastError||'Evidence MCP restart limit reached';
