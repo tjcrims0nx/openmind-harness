@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {join,resolve} from 'node:path';
-import {cp,mkdir,mkdtemp,rm} from 'node:fs/promises';
+import {cp,mkdir,mkdtemp,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 
 test('real MCP stdio subprocess negotiates and denies privileged calls', {timeout:15000}, async t => {
@@ -12,7 +12,9 @@ test('real MCP stdio subprocess negotiates and denies privileged calls', {timeou
  await mkdir(scripts);
  await cp('scripts/omh-mcp.mjs',join(scripts,'omh-mcp.mjs'));
  await cp('modules',join(home,'modules'),{recursive:true});
- const child=spawn(process.execPath,[join(scripts,'omh-mcp.mjs')],{
+ const linkedScripts=join(home,'linked scripts');
+ await symlink(scripts,linkedScripts,process.platform==='win32'?'junction':'dir');
+ const child=spawn(process.execPath,[join(linkedScripts,'omh-mcp.mjs')],{
   cwd:resolve('.'),env:{...process.env,OMH_WORKSPACE:home,OMH_STATE_DIR:join(home,'.omh')},stdio:['pipe','pipe','pipe']
  });
  let stdout='',stderr='';
