@@ -201,3 +201,13 @@ GitHub Actions exercises Linux module tests, the real Linux Bubblewrap sandbox, 
 - Linux Bubblewrap isolation is tested in CI. **CPU/memory cgroup quotas and macOS/Windows/iOS OS-level sandbox backends remain unavailable**; no unisolated fallback is permitted.
 - Remote provider endpoints require actual credentials. Gemini's fixture/live checks have been exercised, but not every configured provider or infrastructure environment has been verified end-to-end.
 - A managed OS service installer, authenticated deployment, disaster recovery drills and completed iOS simulator compatibility are still required before a broad production launch.
+### Local runtime discovery v1
+
+A native client on the same device can query the dashboard over its existing loopback port. Set a separate random `OMH_DISCOVERY_TOKEN` of at least 32 bytes before starting the dashboard. Supply it through the HTTP `Authorization: Bearer <token>` header. Keep it in the host process or OS credential store. Discovery is unavailable by default.
+
+| GET route | JSON response |
+| --- | --- |
+| `/api/v1/ready` | `{"version":1,"dashboardReady":true}` once the dashboard HTTP service can answer. Worker and provider health are separate. |
+| `/api/v1/capabilities` | `{"version":1,"operations":["ready","capabilities"],"transport":"loopback"}` |
+
+Discovery grants read-only access to these two responses. The existing dashboard controls retain their own authorization. Native requests receive an `error.code` of `unauthorized` (401), `unknown_operation` (404) or `method_not_allowed` (405). Browser requests rejected by the outer local-origin check receive 403 before dispatch. A mobile device's loopback address refers to that device. Connecting a phone to a separate desktop requires a separately authenticated transport.
