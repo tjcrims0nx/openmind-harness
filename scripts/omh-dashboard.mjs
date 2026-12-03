@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFile, readdir} from 'node:fs/promises';
 import {join, resolve, extname} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {isMainModule} from '../modules/main-module.mjs';
 import {OMH_AGENTS} from '../modules/agent-runner.mjs';
 import {PluginRegistry} from '../modules/plugin-registry.mjs';
 import {SkillProposalStore} from '../modules/skill-proposals.mjs';
@@ -380,7 +380,7 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
   return {server,evidence};
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMainModule(import.meta)) {
   const workspace = resolve(process.env.OMH_WORKSPACE || process.cwd());
   const state = resolve(process.env.OMH_STATE_DIR || join(workspace, '.omh'));
   const port = Number(process.env.OMH_DASHBOARD_PORT ?? 4177);

@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
@@ -7,7 +8,7 @@ import {execFile,spawn} from 'node:child_process';
 import {promisify} from 'node:util';
 
 const execFileAsync=promisify(execFile);
-const installer=new URL('../scripts/install-omh-runtime.mjs',import.meta.url).pathname;
+const installer=fileURLToPath(new URL('../scripts/install-omh-runtime.mjs',import.meta.url));
 
 async function fixture(fn){
  const root=await mkdtemp(join(tmpdir(),'omh-mcp-install-'));
