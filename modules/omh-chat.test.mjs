@@ -16,6 +16,8 @@ const webToken='w'.repeat(40), mockKey='test-secret-never-returned';
 const env={OMH_WEB_ACCESS_TOKEN:webToken,OPENAI_API_KEY:mockKey,OMH_CHAT_OPENAI_MODEL:'gpt-test'};
 const fetcher=async (url,options)=>{
  assert.equal(url,'https://api.openai.com/v1/chat/completions');
+ assert.equal(options.redirect,'error');
+ assert.ok(options.signal instanceof AbortSignal);
  assert.equal(options.headers.Authorization,'Bearer '+mockKey);
  assert.equal(JSON.parse(options.body).messages.at(-1).content,'Hello');
  return {ok:true,json:async()=>({choices:[{message:{content:'Hello back'}}]})};
@@ -43,6 +45,8 @@ test('authenticated multi-provider chat routes to fixed endpoint',async()=>{
 });
 test('chat rejects unknown provider, model override, bad token and arbitrary tool roles',async()=>{
  for(const input of [
+  {provider:'openai',model:'other-model',messages:[{role:'user',content:'Hello'}]},
+  {provider:'openai',messages:[{role:'user',content:'Hello',name:'custom-name'}]},
   {provider:'custom',messages:[{role:'user',content:'Hello'}]},
   {provider:'openai',messages:[{role:'tool',content:'Hello'}]},
   {provider:'openai',messages:[{role:'user',content:''}]}
@@ -51,6 +55,9 @@ test('chat rejects unknown provider, model override, bad token and arbitrary too
   await handleChat({method:'POST',headers:{authorization:'Bearer '+webToken,'content-type':'application/json'},body:input},res,{env,fetcher});
   assert.equal(res.statusCode,400);
  }
+ const bare=response();
+ await handleChat({method:'GET',headers:{authorization:webToken}},bare,{env});
+ assert.equal(bare.statusCode,401);
  const denied=response();
  await handleChat({method:'GET',headers:{authorization:'Bearer wrong'}},denied,{env});
  assert.equal(denied.statusCode,401);
@@ -67,10 +74,28 @@ test('local chat blocks missing CSRF and runs a fake provider only after same-or
  const post=JSON.stringify({provider:'openai',messages:[{role:'user',content:'Hello'}]});
  const denied=await fetch(base+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json','Origin':base},body:post});
  assert.equal(denied.status,403);
- const allowed=await fetch(base+'/api/chat',{method:'POST',headers:{'Content-Type':'application/json','Origin':base,'X-OMH-CSRF':session.csrf},body:post});
+ const allowed=await fetch(base+'/api/chat',{method:'POST',headers:{'Content-Type':'Application/JSON','Origin':base,'X-OMH-CSRF':session.csrf},body:post});
  assert.equal(allowed.status,200);
  const answer=await allowed.json();
  assert.equal(answer.text,'Hello back');
  const listing=await (await fetch(base+'/api/chat')).json();
  assert.equal(listing.providers.find(p=>p.id==='openai').available,true);
+});
+
+test('switching providers uses the selected protocol and only its credential',async()=>{
+ const request={method:'POST',headers:{authorization:'Bearer '+webToken,'content-type':'Application/JSON; charset=utf-8'},
+  body:{provider:'anthropic',messages:[{role:'user',content:'Hello'}]}};
+ const res=response();
+ await handleChat(request,res,{env:{...env,ANTHROPIC_API_KEY:'anthropic-fixture'},fetcher:async(url,options)=>{
+  assert.equal(url,'https://api.anthropic.com/v1/messages');
+  assert.equal(options.headers['x-api-key'],'anthropic-fixture');
+  assert.equal(options.headers['anthropic-version'],'2023-06-01');
+  assert.equal(options.headers.Authorization,undefined);
+  assert.doesNotMatch(JSON.stringify(options.headers),new RegExp(mockKey));
+  assert.equal(JSON.parse(options.body).max_tokens,1024);
+  return {ok:true,json:async()=>({content:[{type:'text',text:'Anthropic reply'}]})};
+ }});
+ assert.equal(res.statusCode,200);
+ assert.equal(res.payload.text,'Anthropic reply');
+ assert.equal(res.payload.provider,'anthropic');
 });
