@@ -1,9 +1,19 @@
 """Exercise the built OMH dashboard with a deterministic two-part provider reply."""
 import os
+from time import monotonic
 from pathlib import Path
 from subprocess import Popen, PIPE
 from tempfile import TemporaryDirectory
 from playwright.sync_api import sync_playwright, expect
+
+def wait_for_scroll(page, condition):
+    deadline = monotonic() + 5
+    while monotonic() < deadline:
+        if page.evaluate(condition):
+            return
+        page.evaluate("new Promise(requestAnimationFrame)")
+    raise AssertionError("Conversation failed to reach the expected scroll position")
+
 
 with TemporaryDirectory() as state, sync_playwright() as playwright:
     with Popen(["node", Path(__file__).with_name("stream-fixture.mjs"), state],
@@ -73,6 +83,31 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             expect(page.get_by_text("Summary delivered.", exact=True)).to_be_visible()
             assert submissions[-1]["messages"] == [{"role":"user","content":"Summarize the ending"}]
             expect(partial).to_be_visible()
+            page.get_by_role("button", name="+ New").click()
+            composer.fill("Scroll through a report")
+            page.get_by_role("button", name="Send ↑").click()
+            log = page.get_by_role("log", name="Conversation")
+            at_bottom = """() => {
+                const el=document.querySelector('.conversation');
+                return el.scrollTop > 0 && el.scrollHeight-el.clientHeight-el.scrollTop <= 2;
+            }"""
+            wait_for_scroll(page, at_bottom)
+            log.hover()
+            page.mouse.wheel(0, -10000)
+            wait_for_scroll(page, "document.querySelector('.conversation').scrollTop === 0")
+            server.stdin.write("middle\n")
+            server.stdin.flush()
+            expect(log).to_contain_text("Middle")
+            # Allow the browser to paint and dispatch any scheduled scroll.
+            page.evaluate("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))))")
+            assert log.evaluate("el=>el.scrollTop") == 0, "New text displaced the reader"
+            page.mouse.wheel(0, 10000)
+            wait_for_scroll(page, at_bottom)
+            server.stdin.write("closing\n")
+            server.stdin.flush()
+            expect(log).to_contain_text("Closing")
+            expect(page.get_by_role("button", name="+ New")).to_be_enabled()
+            wait_for_scroll(page, at_bottom)
             browser.close()
         finally:
             server.terminate()

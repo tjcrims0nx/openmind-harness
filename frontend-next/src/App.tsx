@@ -66,7 +66,8 @@ export function App(){
   document.addEventListener('keydown', dismiss);
   return () => document.removeEventListener('keydown', dismiss);
  }, [menu]);
- const thread=useRef<HTMLDivElement>(null);
+ const thread=useRef<HTMLElement>(null);
+ const followReply=useRef(true);
  const abort=useRef<AbortController|null>(null);
  const selected=providers.find(p=>p.id===providerId&&p.available);
 
@@ -112,13 +113,17 @@ export function App(){
   }
  },[api,local]);
  useEffect(()=>{void refreshProviders();},[refreshProviders]);
- useEffect(()=>{thread.current?.scrollTo({top:thread.current.scrollHeight,behavior:'smooth'});},[history,busy]);
+ useLayoutEffect(()=>{
+  const log=thread.current;
+  if(log && followReply.current)log.scrollTop=log.scrollHeight;
+ },[history,busy,view]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
   if(!content||!selected||busy)return;
+  followReply.current=true;
   const requestedProvider=selected.id;
   const input:TranscriptMessage[]=[...history,{role:'user' as const,content}].slice(-16);
   setBusy(true);
@@ -186,7 +191,10 @@ export function App(){
        <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
      </div>
     </div>
-    <section className="conversation" ref={thread} role="log" aria-live="polite" aria-label="Conversation">
+    <section className="conversation" ref={thread} onScroll={event=>{
+     const log=event.currentTarget;
+     followReply.current=log.scrollHeight-log.clientHeight-log.scrollTop<=8;
+    }} role="log" aria-live="polite" aria-label="Conversation">
      {history.length===0?<div className="empty-state">
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
