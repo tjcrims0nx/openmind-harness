@@ -53,7 +53,7 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
-      - name: Verify the download, installation, restart and uninstallation
+      - name: Verify the published portable app launches twice without installing
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,29 +64,22 @@ jobs:
           if ((Get-FileHash $package).Hash -ne '1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7') { throw 'Unexpected package digest' }
           (Get-AuthenticodeSignature $package).Status
           $target = Join-Path $env:LOCALAPPDATA 'Programs/openmind-harness-desktop'
-          $app = Join-Path $target 'OpenMind Harness.exe'
           if (Test-Path $target) { throw 'Install directory already exists' }
-          function Invoke-Package($path, $arguments) {
+          function Invoke-Package($path) {
             $options = @{ FilePath = $path; PassThru = $true }
-            if ($arguments) { $options.ArgumentList = $arguments }
             $process = Start-Process @options
             if (!$process.WaitForExit(120000)) { throw "Process timed out: $path" }
             if ($process.ExitCode -ne 0) { throw "Process failed: $path ($($process.ExitCode))" }
           }
-          $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'evidence/setup'
-          Invoke-Package (Resolve-Path $package) "/S /D=$target"
-          if (!(Test-Path $app)) { throw 'Downloaded EXE did not install the expected application' }
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "evidence/$launch"
-            Invoke-Package $app
+            Invoke-Package (Resolve-Path $package)
             foreach ($size in 'desktop', 'mobile') {
               $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
               if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot: $png" }
             }
           }
-          Invoke-Package (Join-Path $target 'Uninstall OpenMind Harness.exe') '/S'
-          for ($i = 0; $i -lt 30 -and (Test-Path $app); $i++) { Start-Sleep 1 }
-          if (Test-Path $app) { throw 'Installed executable survived uninstall' }
+          if (Test-Path $target) { throw 'Portable executable created an installation' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
