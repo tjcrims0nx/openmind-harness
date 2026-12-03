@@ -1,20 +1,19 @@
 # OpenMind Harness Desktop
 
-A **native Electron window** for the existing OMH local-first runtime and black and neon purple OpenUI chat interface, designed for **Windows, macOS and Linux**. The bundled JavaScript dashboard runs in a separate, short-lived Node process bound only to `127.0.0.1` on a random local port. Electron uses a sandboxed, context-isolated renderer with no Node access and denies external windows, navigations and browser permissions.
+A **native Electron window** for the existing OMH local-first runtime and black and neon purple OpenUI chat interface, designed for **Windows and Linux**. The bundled JavaScript dashboard runs in a separate, short-lived Node process bound only to `127.0.0.1` on a random local port. Electron uses a sandboxed, context-isolated renderer with no Node access and denies external windows, navigations and browser permissions.
 
 ## Desktop packages
 
-[Download unsigned beta v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1). Verify SHA-256 checksums in the release notes. macOS beta targets Apple silicon; Windows targets x64 and Linux targets amd64/x86_64.
+[Download unsigned beta v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1). Verify SHA-256 checksums in the release notes. Windows targets x64 and Linux targets amd64/x86_64.
 
 | OS | Outputs | Notes |
 | --- | --- | --- |
 | Windows | NSIS installer (`.exe`) and portable `.exe` | Installer may trigger SmartScreen until signed |
-| macOS | `.dmg` and `.zip` | Unsigned builds require explicit approval; notarization pending |
 | Linux | `.AppImage` and `.deb` | Depends on desktop session/system Electron libraries |
 
 Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The captured UI remains offline without provider keys; no fabricated chat messages are used. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle the OpenCode binary, an AI model, Ollama, or a background worker service.
 
-The published beta macOS ZIP and Linux DEB contain the classic dashboard. The OpenUI build and Electron rendering check apply to new CI artifacts.
+The published Linux beta DEB contains the classic dashboard. The OpenUI build and Electron rendering check apply to new CI artifacts.
 
 ## Run from source
 
@@ -30,7 +29,7 @@ npm install
 npm start
 ```
 
-For packaging, run `npm run dist:win`, `npm run dist:mac` or `npm run dist:linux` on the corresponding operating system. Generated builds are ignored in `dist/desktop/`. No privileged installer action is performed by `npm start`.
+For packaging, run `npm run dist:win` or `npm run dist:linux` on the corresponding operating system. Generated builds are ignored in `dist/desktop/`. No privileged installer action is performed by `npm start`.
 
 ## Chat model setup
 

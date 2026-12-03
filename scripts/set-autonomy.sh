@@ -12,7 +12,7 @@
 #   full       — everything allowed (outside-the-workspace paths still ask)
 # Default config path is opencode.json next to this script (or the repo
 # root when run from a clone). A backup is written to <config>.bak.
-# Needs python3. Linux / Termux / macOS; the iOS guest has no python3,
+# Needs python3. Linux / Termux; the iOS guest has no python3,
 # so set the level on another platform and let the guest image rebuild.
 set -euo pipefail
 
