@@ -1,13 +1,13 @@
 name: Installed desktop streaming
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - 'desktop/smoke-installed.py'
-      - '.github/workflows/installed-stream.yml'
 permissions:
   actions: read
   contents: read
+env:
+  SOURCE_SHA: 84949cb81132e3e683bae0e51930182fc13a222b
+  SOURCE_RUN: '47161785167'
+  BETA_TAG: v0.1.0-beta.2
 jobs:
   verify:
     strategy:
@@ -25,16 +25,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-packages.yml/runs?head_sha=$SOURCE_SHA&branch=main&event=push&status=success" --jq '.workflow_runs[0].id // empty')
-          test -n "$run_id" || { echo "Missing successful desktop package build for $SOURCE_SHA"; exit 1; }
-          echo "run=$run_id" >> "$GITHUB_OUTPUT"
-          echo "Testing desktop artifacts from $SOURCE_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/release-verification.yml" and .event == "workflow_dispatch" and .conclusion == "success"'
+          echo "Testing artifacts from $SOURCE_SHA in qualification run $SOURCE_RUN" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
         with:
           name: omh-desktop-${{ matrix.target }}
-          run-id: ${{ steps.source.outputs.run }}
+          run-id: ${{ env.SOURCE_RUN }}
           github-token: ${{ github.token }}
           path: packages
       - uses: actions/setup-python@v5
@@ -86,3 +84,67 @@ jobs:
           name: installed-stream-${{ matrix.target }}
           path: evidence/*.png
           if-no-files-found: warn
+
+  stage-draft:
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: omh-desktop-*
+          run-id: ${{ env.SOURCE_RUN }}
+          github-token: ${{ github.token }}
+          path: downloads
+      - name: Stage only verified packages in a private release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir beta
+          for target in linux win; do
+            dir="downloads/omh-desktop-$target"
+            (cd "$dir" && sha256sum --check SHA256SUMS.txt)
+            cat "$dir/SHA256SUMS.txt" >> beta/SHA256SUMS.txt
+          done
+          cp downloads/omh-desktop-linux/OMH-Desktop-0.1.0-linux-{amd64.deb,x86_64.AppImage} beta/
+          cp downloads/omh-desktop-win/OMH-Desktop-0.1.0-win-x64{,-portable}.exe beta/
+          (cd beta && sha256sum --check SHA256SUMS.txt)
+          cat > notes.md <<'NOTES'
+          ## OpenMind Harness desktop beta 2
+
+          This beta brings the animated OpenUI workspace and streaming chat to Windows and Linux. Markdown, tables, charts and other OpenUI components can render while a model is replying. Stop cancels the request and preserves your next draft. You can scroll back through a long reply without losing your place.
+
+          For local inference, run Ollama on the same machine, set `OMH_OLLAMA_MODEL` to an installed model and select **Ollama (local)** in Chat. Hosted providers use their own credentials and pricing.
+
+          ## Downloads
+
+          | Platform | Package |
+          | --- | --- |
+          | Windows x64 | `OMH-Desktop-0.1.0-win-x64.exe` installs the app. The `-portable.exe` runs without installation. |
+          | Debian / Ubuntu amd64 | Install the `.deb` with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`. |
+          | Linux x86_64 | Make the `.AppImage` executable and run it directly. |
+
+          The Windows packages are unsigned. Windows may display an unknown-publisher warning. The Linux downloads have SHA-256 checksums. Compare your download with the matching entry in `SHA256SUMS.txt` using `Get-FileHash -Algorithm SHA256 <file>` on Windows or `sha256sum <file>` on Linux.
+
+          The installed-app check exercised the Windows NSIS and Linux DEB packages on clean runners, including a reply held mid-stream, completion, restart and uninstall. It used a loopback provider fixture. The release qualification workflow tested live Gemini connectivity separately.
+          NOTES
+          echo >> notes.md
+          echo "Source commit: \`$SOURCE_SHA\`. [Release qualification](https://github.com/$GH_REPO/actions/runs/$SOURCE_RUN) · [Installed-app tests and screenshots](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)." >> notes.md
+          gh release create "$BETA_TAG" --draft --prerelease --target "$SOURCE_SHA" --title "OpenMind Harness v0.1.0-beta.2" --notes-file notes.md beta/*
+          gh release view "$BETA_TAG" --json isDraft,targetCommitish,assets > release.json
+          python3 - <<'PYVERIFY'
+          import hashlib, json, os
+          from pathlib import Path
+          release = json.loads(Path("release.json").read_text())
+          assert release["isDraft"] and release["targetCommitish"] == os.environ["SOURCE_SHA"]
+          remote = {entry["name"]: entry["digest"] for entry in release["assets"]}
+          local = {}
+          for path in Path("beta").iterdir():
+              with path.open("rb") as source:
+                  local[path.name] = "sha256:" + hashlib.file_digest(source, "sha256").hexdigest()
+          assert local == remote, "Uploaded assets differ from verified files"
+          PYVERIFY
