@@ -457,6 +457,7 @@ test('heartbeat timeout replaces an unresponsive server and the replacement answ
  await writeFile(script,fakeServerScript({hangOnPing:false}));
  await waitFor(()=>c.status().state==='connected'&&c.status().pid!==firstPid,8000);
  assert.equal(c.status().restarts,1);
+ assert.equal(isAlive(firstPid),false,'the unresponsive server must be stopped, not left running');
  assert.deepEqual(c.status().tools,EVIDENCE_TOOLS);
  assert.ok(isAlive(c.status().pid));
  await waitFor(()=>c.status().lastPingAt!==null,5000);
@@ -484,8 +485,17 @@ test('repeated heartbeat timeouts stop at the configured retry limit',async t=>{
  assert.equal(c.status().restarts,3,'restarts stop at the configured limit');
  assert.equal(pids.size,4,'one replacement server per restart');
  const restarts=c.status().restarts;
- await new Promise(r=>setTimeout(r,500));
+ // No further process is spawned after the retry delay elapses: the
+ // retry delay is 50ms, so 500ms covers it several times over.
+ const waitEnd=Date.now()+500;
+ while(Date.now()<waitEnd){
+  const pid=c.status().pid;
+  if(pid)pids.add(pid);
+  await new Promise(r=>setTimeout(r,25));
+ }
  assert.equal(c.status().restarts,restarts,'no restarts after the limit');
+ assert.equal(pids.size,4,'no replacement server after the limit');
+ assert.equal(c.status().pid,null,'no server running after the limit');
  assert.equal(c.status().state,'failed');
  await c.stop();
 });
