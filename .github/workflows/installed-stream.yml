@@ -1,0 +1,88 @@
+name: Installed desktop streaming
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'desktop/smoke-installed.py'
+      - '.github/workflows/installed-stream.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: linux}
+          - {os: windows-2022, target: win}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate desktop packages built from the exact target commit
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-packages.yml/runs?head_sha=$SOURCE_SHA&branch=main&event=push&status=success" --jq '.workflow_runs[0].id // empty')
+          test -n "$run_id" || { echo "Missing successful desktop package build for $SOURCE_SHA"; exit 1; }
+          echo "run=$run_id" >> "$GITHUB_OUTPUT"
+          echo "Testing desktop artifacts from $SOURCE_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: omh-desktop-${{ matrix.target }}
+          run-id: ${{ steps.source.outputs.run }}
+          github-token: ${{ github.token }}
+          path: packages
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0
+      - name: Check installer digests
+        shell: bash
+        working-directory: packages
+        run: sha256sum --check SHA256SUMS.txt
+      - name: Install Linux package
+        id: install_linux
+        if: runner.os == 'Linux'
+        run: |
+          test ! -e /usr/bin/openmind-harness-desktop
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth ./packages/*.deb
+      - name: Exercise installed Linux GUI twice
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python desktop/smoke-installed.py /usr/bin/openmind-harness-desktop evidence
+      - name: Uninstall Linux package
+        if: always() && steps.install_linux.outcome == 'success'
+        run: |
+          sudo apt-get purge -y openmind-harness-desktop
+          test ! -e '/opt/OpenMind Harness/openmind-harness-desktop'
+          test ! -L /usr/bin/openmind-harness-desktop
+      - name: Install Windows package
+        id: install_windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem packages/*.exe | Where-Object Name -NotLike '*-portable.exe')
+          if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
+          if (Test-Path $target) { throw 'Install path exists' }
+          if ((Start-Process $setup[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
+      - name: Exercise installed Windows GUI twice
+        if: runner.os == 'Windows'
+        run: python desktop/smoke-installed.py "$env:RUNNER_TEMP/omh-installed/OpenMind Harness.exe" evidence
+      - name: Uninstall Windows package
+        if: always() && steps.install_windows.outcome == 'success'
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
+          if ((Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru).ExitCode -ne 0) { throw 'Uninstall failed' }
+          if (Test-Path (Join-Path $target 'OpenMind Harness.exe')) { throw 'Installed executable remains' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-stream-${{ matrix.target }}
+          path: evidence/*.png
+          if-no-files-found: warn
