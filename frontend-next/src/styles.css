@@ -274,11 +274,11 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 }
 
 /* Landscape phone WebViews lose height to the native back bar and safe area. */
-@media (orientation:landscape) and (max-height:480px) and (min-width:600px){
+@media (orientation:landscape) and (max-height:480px) and (min-width:480px){
  .omh-shell{height:100%}
  .app-header{height:44px}
  .chat-layout{
-  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(230px,1fr);
+  display:grid;grid-template-columns:minmax(0,1.2fr) minmax(185px,1fr);
   grid-template-rows:auto minmax(0,1fr);gap:8px 18px;padding:8px 14px;
  }
  .chat-top{grid-column:1/-1;align-items:center}
