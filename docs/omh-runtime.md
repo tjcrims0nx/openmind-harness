@@ -26,6 +26,8 @@ Set `OMH_WORKSPACE` to a dedicated absolute workspace if you don't want to use y
 
 Run `node scripts/omh-dashboard.mjs` and open `http://127.0.0.1:4177` on the same machine. The installer also copies this entry point and its assets into the installed runtime. Set `OMH_DASHBOARD_PORT` to change the port. If the port is already in use (for example, another dashboard is running), the server reports a clear error naming the port and exits cleanly without changing any runtime state; stop the other process or set `OMH_DASHBOARD_PORT` to a free port. The live gateway (`scripts/omh-live.mjs`, `OMH_LIVE_PORT`, default 4188) behaves the same way. Cold startup needs no prior state: the daemon, dashboard, CLI and live gateway all start cleanly from an empty state directory (no lock file, no heartbeat, no store files) and read empty state until work is added.
 
+The chat composer sends `POST /api/chat` with media type `application/json`. The body accepts `provider` and `messages`. Each message accepts `role` and `content`. Extra fields, including a client-supplied model, return HTTP 400 before the server contacts a provider. The local dashboard requires its own origin and the current session's `X-OMH-CSRF` token. Hosted chat uses `Authorization: Bearer <token>`.
+
 The dashboard exposes five ordinary, downward-only controls: cancel a queued task, retry a failed `workspace.read` task up to the configured limit, pause an enabled schedule, disable a plugin manifest, and reject a pending skill proposal. Three additional **opt-in administrator actions** are available only when the server starts with a strong `OMH_DASHBOARD_ADMIN_TOKEN`: resume a paused schedule, enable a declarative plugin manifest, or accept/publish a reviewed text skill proposal. Configure a **random token of at least 32 bytes** in the local process environment, then enter that token when the interface prompts during an admin action. The token is never served by `/api/session`, recorded in browser storage, or echoed in HTTP responses.
 
 Example (local terminal, keep secrets outside shell history):
@@ -100,7 +102,7 @@ node scripts/omh-runtime.mjs task:add '{"kind":"sandbox.exec","input":{"command"
 node scripts/omh-runtime.mjs task:run
 ```
 
-Sandbox implementation is in `modules/sandbox.mjs`. Linux `bubblewrap` (`bwrap`) is required. It runs commands with separate mount/pid/user/network namespaces, read-only system folders, a read-write dedicated `.omh/sandboxes/<workspaceId>` workspace, a temporary `/tmp`, a strict environment, output cap and execution timeout. **It fails closed** if Linux/bwrap is unavailable; it never falls back to an unsandboxed shell. Supported executable commands are currently `node`, `python3`, `git`, and `sh`. Sandbox execution **does not mount the project root or `.omh` state directory**; it only mounts its dedicated sandbox directory. The sandbox has **no network access**. Because real sandboxing depends on host kernel configuration and installation, test it on each supported Linux environment before production use. CPU quotas, memory quotas, and macOS/iOS sandbox backends **are not yet implemented**. Workspaces and snapshots alone are not a security boundary.
+Sandbox implementation is in `modules/sandbox.mjs`. Linux `bubblewrap` (`bwrap`) is required. It runs commands with separate mount/pid/user/network namespaces, read-only system folders, a read-write dedicated `.omh/sandboxes/<workspaceId>` workspace, a temporary `/tmp`, a strict environment, output cap and execution timeout. **It fails closed** if Linux/bwrap is unavailable; it never falls back to an unsandboxed shell. Supported executable commands are currently `node`, `python3`, `git`, and `sh`. Sandbox execution **does not mount the project root or `.omh` state directory**; it only mounts its dedicated sandbox directory. The sandbox has **no network access**. Because real sandboxing depends on host kernel configuration and installation, test it on each supported Linux environment before production use. CPU quotas, memory quotas, and iOS sandbox backends **are not yet implemented**. Workspaces and snapshots alone are not a security boundary.
 
 The Ubuntu 22.04 GitHub Actions sandbox job runs `node scripts/smoke-sandbox.mjs` with Bubblewrap. It verifies workspace writes, denial of host paths and inherited environment variables, process and network namespace isolation, exit status, timeout, and output limits.
 
@@ -181,16 +183,16 @@ The Gemini connectivity workflow runs two smoke tests. The fixture streams a det
 
 ## Verified and unverified platforms
 
-GitHub Actions exercises Linux module tests, the real Linux Bubblewrap sandbox, and Chromium/WebKit dashboard smoke tests. Separate macOS and Windows CI smoke jobs check portable runtime status, provider routing, MCP interfaces and diagnostic output; **neither platform has an OS-level execution sandbox backend** in OMH. Any request for `sandbox.exec` on an unsupported host must fail closed rather than execute without isolation. iOS has not been changed, and iOS launch or sandbox behavior must not be inferred from desktop results.
+GitHub Actions exercises Linux module tests, the real Linux Bubblewrap sandbox, and Chromium/WebKit dashboard smoke tests. Windows CI smoke tests check portable runtime status, provider routing, MCP interfaces and diagnostic output; **Windows has no OS-level execution sandbox backend** in OMH. Any request for `sandbox.exec` on an unsupported host must fail closed rather than execute without isolation. iOS has not been changed, and iOS launch or sandbox behavior must not be inferred from desktop results.
 
 ## Local production deployment checklist
 
 1. Install Node.js 22+, the pinned OpenCode binary, and the runtime. Validate with `node scripts/omh-runtime.mjs doctor` and confirm OpenCode MCP discovery. Configure provider API keys outside of source control and never put credentials in task inputs.
 2. Run the dashboard on **127.0.0.1 only**. Keep `.omh` owner-restricted, use a private state directory and do not mount it into sandboxes. For high-risk governance changes, set a separate random `OMH_DASHBOARD_ADMIN_TOKEN` of at least 32 bytes. Browser controls never grant arbitrary shell/agent execution.
-3. On Linux, install Bubblewrap and run `node scripts/smoke-sandbox.mjs`. A successful `bwrap --version` check is insufficient. Unsupported systems fail closed; macOS/Windows currently support only the portable runtime.
+3. On Linux, install Bubblewrap and run `node scripts/smoke-sandbox.mjs`. A successful `bwrap --version` check is insufficient. Unsupported systems fail closed; Windows currently supports only the portable runtime.
 4. Supervise `node scripts/omh-launcher.mjs` with a local process manager. Check `worker.online` in dashboard state; if a lock remains after a crash, verify the process has exited before removing it. Never run multiple daemons against the same writable workspace.
 5. Use a dedicated backup procedure for `.omh` during downtime. Restore a consistent copy of the state files rather than copying while the daemon performs writes. The current JSON stores use local file locks, not a distributed database or multi-store atomic transaction.
-6. Monitor GitHub Actions jobs for module tests, Linux sandbox, Chromium, WebKit, macOS and Windows. Test actual provider credentials independently through the guarded Gemini workflow. Do not equate a fixture run with every remote provider being reachable.
+6. Monitor GitHub Actions jobs for module tests, Linux sandbox, Chromium, WebKit and Windows. Test actual provider credentials independently through the guarded Gemini workflow. Do not equate a fixture run with every remote provider being reachable.
 7. Keep access to the model-facing MCP bridge separate from the trusted CLI, and require operator review before any privileged automation. Retain state backups and redact logs before sharing.
 
 ## Remaining hardening
@@ -198,6 +200,16 @@ GitHub Actions exercises Linux module tests, the real Linux Bubblewrap sandbox, 
 - A fully authenticated remote multi-user dashboard and hosted deployment are **not** implemented. Current dashboard authorization is opt-in and appropriate only for a trusted local user.
 - Native agent execution is still governed by OpenCode's permissions and the trusted CLI, rather than by a separately authenticated OS service. MCP continues to expose only restricted tools; it cannot approve execution.
 - The local task/agent stores use bounded exclusive locks for individual changes, but **cross-store atomic transactions, distributed workers, and distributed locks** are not supported.
-- Linux Bubblewrap isolation is tested in CI. **CPU/memory cgroup quotas and macOS/Windows/iOS OS-level sandbox backends remain unavailable**; no unisolated fallback is permitted.
+- Linux Bubblewrap isolation is tested in CI. **CPU/memory cgroup quotas and Windows/iOS OS-level sandbox backends remain unavailable**; no unisolated fallback is permitted.
 - Remote provider endpoints require actual credentials. Gemini's fixture/live checks have been exercised, but not every configured provider or infrastructure environment has been verified end-to-end.
 - A managed OS service installer, authenticated deployment, disaster recovery drills and completed iOS simulator compatibility are still required before a broad production launch.
+### Local runtime discovery v1
+
+A native client on the same device can query the dashboard over its existing loopback port. Set a separate random `OMH_DISCOVERY_TOKEN` of at least 32 bytes before starting the dashboard. Supply it through the HTTP `Authorization: Bearer <token>` header. Keep it in the host process or OS credential store. Discovery is unavailable by default.
+
+| GET route | JSON response |
+| --- | --- |
+| `/api/v1/ready` | `{"version":1,"service":"dashboard","ready":true}` once the dashboard HTTP service can answer. Worker and provider health are separate. |
+| `/api/v1/capabilities` | `{"version":1,"operations":["ready","capabilities"]}` |
+
+Discovery grants read-only access to these two responses. The existing dashboard controls retain their own authorization. Native requests receive an `error.code` of `unauthorized` (401), `unknown_operation` (404) or `method_not_allowed` (405). Browser requests rejected by the outer local-origin check receive 403 before dispatch. A mobile device's loopback address refers to that device. For a mobile client behind the existing HTTPS reverse proxy, configure the discovery credential on the live gateway. Its readiness response identifies the service as `gateway`. The discovery token cannot access the gateway state, actions or MCP. Keep the full-access gateway token separate.

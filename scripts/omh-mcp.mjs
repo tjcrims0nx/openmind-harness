@@ -2,6 +2,7 @@
 /** OMH read-mostly MCP bridge. Never exposes execution or approval flags to a model. */
 import {createInterface} from 'node:readline';
 import {resolve,join} from 'node:path';
+import {realpathSync} from 'node:fs';
 import {TaskQueue} from '../modules/task-queue.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
@@ -33,8 +34,8 @@ function validateToolArguments(name,args){
  const schema=tool.inputSchema;
  for(const key of schema.required)if(!Object.hasOwn(args,key))throw new TypeError('Missing required argument: '+key);
  for(const [key,value] of Object.entries(args)){
+  if(!Object.hasOwn(schema.properties,key))throw new TypeError('Unexpected argument: '+key);
   const property=schema.properties[key];
-  if(!property)throw new TypeError('Unexpected argument: '+key);
   if(property.type==='string'&&typeof value!=='string')throw new TypeError('Expected string: '+key);
   if(property.type==='integer'&&(!Number.isInteger(value)||(property.minimum!==undefined&&value<property.minimum)||(property.maximum!==undefined&&value>property.maximum)))throw new TypeError('Invalid integer: '+key);
  }
@@ -82,11 +83,27 @@ export async function handleRPC(msg){
   return {jsonrpc:'2.0',id,result};
  }catch(e){return {jsonrpc:'2.0',id,error:{code:-32603,message:String(e.message)}};}
 }
-if(process.argv[1]&&import.meta.url===new URL('file://'+resolve(process.argv[1])).href){
+function isMainModule(){
+ if(typeof import.meta.main==='boolean')return import.meta.main;
+ // Earlier Node 22 versions lack import.meta.main. argv may name a symlink
+ // whereas the ESM loader normally resolves the entry to its real path.
+ if(!process.argv[1])return false;
+ const entry=resolve(process.argv[1]);
+ if(import.meta.filename===entry)return true;
+ try{return import.meta.filename===realpathSync(entry);}
+ catch{return false;}
+}
+if(isMainModule()){
  const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
  for await(const line of lines){
   if(Buffer.byteLength(line)>65536)continue;
-  try{const request=JSON.parse(line);const response=await handleRPC(request);if(response)process.stdout.write(JSON.stringify(response)+'\n');}
-  catch(e){process.stderr.write('OMH MCP parse error: '+String(e.message).slice(0,120)+'\n');}
+  let request;
+  try{request=JSON.parse(line);}
+  catch{
+   process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}})+'\n');
+   continue;
+  }
+  const response=await handleRPC(request);
+  if(response)process.stdout.write(JSON.stringify(response)+'\n');
  }
 }

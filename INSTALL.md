@@ -17,19 +17,6 @@ Or from a clone: `bash linux-setup.sh [--no-launch]`. Installs the
 official OpenCode 1.19.6 Linux binary to `~/.local/bin` (falls back to
 `npm i -g opencode-ai` if the download fails).
 
-## macOS (Apple Silicon or Intel)
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tjcrims0nx/openmind-harness/main/macos-setup.sh -o macos-setup.sh
-bash macos-setup.sh
-```
-
-Or from a clone: `./macos-setup.sh [--no-launch]`. Installs the
-official OpenCode 1.19.6 macOS binary to `~/.local/bin`, clears the
-Gatekeeper quarantine flag, and adds `~/.local/bin` to your PATH in
-`~/.zshrc` / `~/.bash_profile`. Node.js 22+ is installed on demand
-(Homebrew, else the official tarball) for the OMH runtime/MCP bridge.
-
 ## Windows (PowerShell, x64 or ARM64)
 
 ```powershell
@@ -79,7 +66,7 @@ repo; changes here reach the app only when that pin is updated.
 
 ## Version notes
 
-- iOS guest, Linux, macOS and Windows run OpenCode **1.19.6** (same release).
+- iOS guest, Linux and Windows run OpenCode **1.19.6** (same release).
 - Termux runs OpenCode **1.17.9** (guysoft/opencode-termux v0.2.1, the
   latest Android release as of 2026-11-21) — upstream publishes no
   Android binary, and its Linux glibc binary cannot run under Android's

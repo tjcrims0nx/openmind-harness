@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {createDiscovery} from '../modules/runtime-discovery.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFile, readdir} from 'node:fs/promises';
@@ -150,8 +151,9 @@ export async function readState(state,{evidenceMcp}={}) {
   };
 }
 
-export async function createDashboardServer(state,{adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
+export async function createDashboardServer(state,{discoveryToken=process.env.OMH_DISCOVERY_TOKEN,adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
   if(adminToken!==undefined&&(typeof adminToken!=='string'||Buffer.byteLength(adminToken)<32))throw new Error('OMH dashboard administrator token must contain at least 32 bytes');
+  const discover = createDiscovery('dashboard', discoveryToken);
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
   const csrf = randomBytes(32).toString('hex');
@@ -181,6 +183,10 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
          request.headers['sec-fetch-site'] !== 'none')) {
       return send(403, 'Local dashboard requests only');
     }
+    if (request.url.startsWith('/api/v1/')) {
+      const json = (status, data) => send(status, JSON.stringify(data), 'application/json; charset=utf-8');
+      return discover(request, json);
+    }
     if(request.url==='/api/chat'&&['GET','POST'].includes(request.method)){
       const port=server.address().port;
       if(request.method==='POST'&&(
@@ -189,7 +195,7 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
        return send(403,'Chat submission not authorized');
       let body;
       if(request.method==='POST'){
-       if(request.headers['content-type']?.split(';')[0].trim()!=='application/json')
+       if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')
         return send(415,'JSON required');
        try{body=await readJson(request,22000);}
        catch{return send(400,'Invalid chat payload');}

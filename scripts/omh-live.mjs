@@ -2,6 +2,7 @@
 /** Authenticated HTTP gateway for a trusted, persistent Linux OMH runtime.
  * Designed for a authorized TLS reverse proxy; never execute model-supplied shell code.
  */
+import {createDiscovery} from '../modules/runtime-discovery.mjs';
 import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import {join,resolve} from 'node:path';
@@ -70,12 +71,18 @@ export async function applyLiveAction(state,action,payload){
 }
 export function createLiveBridge({state=resolve(process.env.OMH_STATE_DIR||
  join(process.env.OMH_WORKSPACE||process.cwd(),'.omh')),
- token=process.env.OMH_LIVE_TOKEN}={}){
+ discoveryToken, token=process.env.OMH_LIVE_TOKEN}={}){
  if(typeof token!=='string'||Buffer.byteLength(token)<32)throw Error('OMH_LIVE_TOKEN must contain at least 32 bytes');
+ const discover=createDiscovery('gateway',discoveryToken);
  const server=createServer(async(req,res)=>{
   const send=(code,value)=>{res.writeHead(code,HEADERS);res.end(JSON.stringify(value));};
+  const foreignBrowser = req.headers.origin || !['same-origin','none',undefined].includes(req.headers['sec-fetch-site']);
+  if(req.url?.startsWith('/api/v1/')){
+   if(foreignBrowser)return send(403,{error:{code:'origin_forbidden'}});
+   return discover(req,send);
+  }
   if(!equal(req.headers.authorization?.replace(/^Bearer /i,''),token))return send(401,{error:'Unauthorized'});
-  if(req.headers.origin||!['same-origin','none',undefined].includes(req.headers['sec-fetch-site']))
+  if(foreignBrowser)
    return send(403,{error:'Browser requests must use the authorized server-side proxy'});
   try{
    const pathname=new URL(req.url||'/', 'http://omh.internal').pathname;

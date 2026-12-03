@@ -1,0 +1,56 @@
+name: Release candidate verification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+permissions:
+  contents: read
+
+# Local reusable workflows resolve to the caller's commit. A later branch
+# update cannot change the source or substitute an older successful run.
+jobs:
+  workflow-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Validate workflow references and expressions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          archive=actionlint_1.7.12_linux_amd64.tar.gz
+          gh release download v1.7.12 --repo rhysd/actionlint --pattern "$archive" --dir "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check
+          tar -xzf "$archive" actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
+  runtime:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/omh-modules.yml
+  packages:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/portable-packages.yml
+  desktop:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/desktop-packages.yml
+  frontend:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/openui-frontend.yml
+  installers:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/installer-test.yml
+  provider:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/gemini-connectivity.yml
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  verify:
+    needs: [workflow-syntax, runtime, packages, desktop, frontend, installers, provider]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record the verified commit
+        run: echo "Verified release candidate \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,47 @@
+name: Published Windows desktop beta
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-beta-native.yml'
+permissions:
+  contents: read
+
+jobs:
+  published-exe:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Verify the published portable app launches twice without installing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $package = 'OMH-Desktop-0.1.0-win-x64.exe'
+          gh release download v0.1.0-beta.1 --repo $env:GITHUB_REPOSITORY --pattern $package
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          if ((Get-FileHash $package).Hash -ne '1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7') { throw 'Unexpected package digest' }
+          (Get-AuthenticodeSignature $package).Status
+          $target = Join-Path $env:LOCALAPPDATA 'Programs/openmind-harness-desktop'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          function Invoke-Package($path) {
+            $options = @{ FilePath = $path; PassThru = $true }
+            $process = Start-Process @options
+            if (!$process.WaitForExit(120000)) { throw "Process timed out: $path" }
+            if ($process.ExitCode -ne 0) { throw "Process failed: $path ($($process.ExitCode))" }
+          }
+          foreach ($launch in 'first', 'restart') {
+            $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "evidence/$launch"
+            Invoke-Package (Resolve-Path $package)
+            foreach ($size in 'desktop', 'mobile') {
+              $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
+              if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot: $png" }
+            }
+          }
+          if (Test-Path $target) { throw 'Portable executable created an installation' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-windows-beta-screenshots
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn

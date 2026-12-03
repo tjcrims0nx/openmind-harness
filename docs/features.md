@@ -174,7 +174,7 @@ guard is present but dormant; the `permission` map is the live layer.
 
 Four levels, expressed as `permission` rules (allow / ask / deny per tool)
 in the config — the user picks one by editing the `permission` block, or
-with the script (needs python3; Linux / Termux / macOS):
+with the script (needs python3; Linux / Termux):
 
 ```sh
 bash scripts/set-autonomy.sh <manual|auto-read|auto-edit|full> [config-path]

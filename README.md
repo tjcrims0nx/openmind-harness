@@ -9,7 +9,7 @@
 
 <h1 align="center">OpenMind Harness</h1>
 <p align="center"><strong>One workspace. Your models. Your agents. Your tools.</strong></p>
-<p align="center"><sub>Local-first AI orchestration • Multi-provider • MCP • Workflows • Windows/macOS/Linux desktop</sub></p>
+<p align="center"><sub>Local-first AI orchestration • Multi-provider • MCP • Workflows • Windows/Linux desktop</sub></p>
 
 <p align="center">
   <a href="https://github.com/tjcrims0nx/openmind-harness/actions/workflows/omh-modules.yml"><img src="https://github.com/tjcrims0nx/openmind-harness/actions/workflows/omh-modules.yml/badge.svg" alt="Module tests"></a>
@@ -37,8 +37,7 @@
 
 | Platform | Package | Download |
 | --- | --- | --- |
-| 🪟 Windows x64 | `.exe` | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
-| 🍎 macOS Apple Silicon (arm64) | `.dmg` / `.zip` | [macOS packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
+| 🪟 Windows x64 | `.exe` | [Windows portable app](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 | 🐧 Linux x86_64 / amd64 | `.AppImage` / `.deb` | [Linux packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
@@ -49,9 +48,11 @@
 
 Native SwiftUI dashboard with custom providers (custom-openai, custom-anthropic). Sideload the unsigned IPA with your own signing. Built from omh-iOS `7a5ad32`.
 
+**Android 8+** · [OMH-Droid alpha APK, checksums and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This debug-signed native chat client supports HTTPS providers and local conversation history. Agent execution, MCP and sandboxing are available only in other OMH environments. [Android installation instructions](https://github.com/tjcrims0nx/OMH-Droid#installation)
+
 [All desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
-Select the matching package from the release assets. Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
+The Windows beta EXE runs directly. The published Linux DEB includes the classic dashboard. See the [desktop install and checksum instructions](desktop/README.md#desktop-packages). Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
 
 ### ⚡ Overview
 
@@ -68,7 +69,7 @@ Select the matching package from the release assets. Verify the published SHA-25
 
 ### 🚀 Quick start
 
-**Desktop beta:** [v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1) — Windows x64 `.exe`, macOS arm64 `.dmg` / `.zip`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
+**Desktop beta:** [v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
 
 **Choose your platform** ([full installation guide](INSTALL.md)).
 
@@ -79,18 +80,6 @@ Select the matching package from the release assets. Verify the published SHA-25
 git clone https://github.com/tjcrims0nx/openmind-harness.git
 cd openmind-harness
 bash linux-setup.sh --no-launch
-opencode auth login
-opencode web
-```
-</details>
-
-<details>
-<summary>🍎 macOS</summary>
-
-```bash
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-cd openmind-harness
-bash macos-setup.sh --no-launch
 opencode auth login
 opencode web
 ```
@@ -171,11 +160,11 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 
 ### 🖥️ Desktop application
 
-**OMH Desktop** is an Electron app for **Windows, macOS and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; the classic fallback remains at `/classic`. No mandatory OpenAI login or default provider in OpenUI.
+**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; the classic fallback remains at `/classic`. No mandatory OpenAI login or default provider in OpenUI.
 
 - 🖥️ Native window with sandboxed, isolated renderer; local dashboard bound to `127.0.0.1`.
 - 💬 Authenticated multi-provider chat through the local dashboard; configure API keys securely in the desktop process environment.
-- 📦 Windows `.exe`, macOS `.dmg` / `.zip`, Linux `.AppImage` / `.deb` packaging workflows.
+- 📦 Windows `.exe`, Linux `.AppImage` / `.deb` packaging workflows.
 - 🔧 [Desktop setup and limitations](desktop/README.md) · [Desktop build workflow](.github/workflows/desktop-packages.yml).
 
 <p align="center">
@@ -184,7 +173,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 </p>
 <p align="center"><sub>Chat-first OpenUI interface — desktop and mobile.</sub></p>
 
-**Unsigned beta, not a signed production release.** Release baseline `c7f254e`: reported CI verification includes 137/137 module tests, desktop/mobile OpenUI smoke, ten provider routes, evidence-plugin lifecycle and five matching installer checksums. CI packaging and installer checks do not establish successful GUI launch on every target machine. Windows signing and macOS signing/notarization remain pending.
+**Unsigned beta, not a signed production release.** Release baseline `c7f254e`: reported CI verification includes 137/137 module tests, desktop/mobile OpenUI smoke, ten provider routes, evidence-plugin lifecycle and five matching installer checksums. CI packaging and installer checks do not establish successful GUI launch on every target machine. Windows publisher signing remains pending.
 
 ### 🛡️ Security & verification
 

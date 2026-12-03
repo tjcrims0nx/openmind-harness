@@ -42,7 +42,29 @@ def run(page,width):
     expect(page.get_by_role("button",name="Send ↑")).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),"Horizontal overflow on "+str(width)
     assert page.locator(".composer").evaluate("el=>el.getBoundingClientRect().bottom<=innerHeight+2"),"Composer below fold"
-    page.screenshot(path=str(OUT/("omh-openui-mobile.png" if width<600 else "omh-openui-desktop.png")),full_page=True)
+    page.screenshot(path=str(OUT/{390:"omh-openui-mobile.png",768:"omh-openui-tablet.png",1440:"omh-openui-desktop.png"}[width]),full_page=True)
+
+    if width < 600:
+        toggle = page.get_by_role("button", name="Toggle navigation")
+        expect(page.locator("#workspace-navigation")).to_be_hidden()
+        toggle.focus()
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("button", name="Chat", exact=True)).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator("#workspace-navigation")).to_be_hidden()
+        expect(toggle).to_be_focused()
+
+    for label in ["Settings", "Connect"]:
+        opener = page.get_by_role("button", name=label, exact=True)
+        opener.focus()
+        page.keyboard.press("Enter")
+        dialog = page.get_by_role("dialog")
+        expect(dialog.get_by_role("button", name="Close", exact=True)).to_be_focused()
+        page.keyboard.press("Tab")
+        assert dialog.evaluate("el => el.contains(document.activeElement)")
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(opener).to_be_focused()
 
     page.locator("#message").fill("Say hello")
     page.get_by_role("button",name="Send ↑").click()
@@ -70,9 +92,9 @@ def run(page,width):
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch()
-    for width,height in [(390,844),(1440,900)]:
+    for width,height in [(390,844),(768,1024),(1440,900)]:
         context=browser.new_context(viewport={"width":width,"height":height},device_scale_factor=1)
         run(context.new_page(),width)
         context.close()
     browser.close()
-print("OpenUI responsive smoke: mobile + desktop passed")
+print("OpenUI responsive smoke: mobile, tablet and desktop passed")

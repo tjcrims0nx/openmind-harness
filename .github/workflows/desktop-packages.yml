@@ -1,5 +1,6 @@
 name: OMH Desktop packages
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -32,8 +33,6 @@ jobs:
             target: linux
           - os: windows-2022
             target: win
-          - os: macos-15
-            target: mac
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     defaults:
@@ -59,6 +58,34 @@ jobs:
         run: npm run dist:${{ matrix.target }}
       - name: Check package outputs and write SHA-256 manifest
         run: node verify-packages.cjs ${{ matrix.target }}
+      - name: Install, launch and uninstall the Windows NSIS package
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem ../dist/desktop/OMH-Desktop-*-win-*.exe | Where-Object Name -NotLike '*-portable.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          foreach ($launch in 'first', 'restart') {
+            $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
+            $gui = Start-Process $app -PassThru
+            if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
+            foreach ($size in 'desktop', 'mobile') {
+              $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
+              if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
+            }
+          }
+          $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'win' && always()
+        with:
+          name: windows-installed-gui
+          path: ${{ runner.temp }}/omh-installed-evidence/
+          if-no-files-found: warn
       - name: Upload unsigned desktop installers
         uses: actions/upload-artifact@v4
         with:

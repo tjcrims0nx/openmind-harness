@@ -7,17 +7,15 @@ const { version } = require('./package.json');
 
 const suffixes = {
  linux: ['linux-amd64.deb', 'linux-x86_64.AppImage'],
- mac: ['mac-arm64.dmg', 'mac-arm64.zip'],
  win: ['win-x64.exe', 'win-x64-portable.exe'],
 };
 
 async function verify(target) {
- if (!Object.hasOwn(suffixes, target)) throw new Error('Expected package target: linux, mac or win');
+ if (!Object.hasOwn(suffixes, target)) throw new Error('Expected package target: linux or win');
  const directory = join(__dirname, '..', 'dist', 'desktop');
  const resources = {
   linux: ['linux-unpacked','resources'],
   win: ['win-unpacked','resources'],
-  mac: ['mac-arm64','OpenMind Harness.app','Contents','Resources'],
  };
  const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
