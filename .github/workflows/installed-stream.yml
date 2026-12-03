@@ -135,12 +135,13 @@ jobs:
           echo >> notes.md
           echo "Source commit: \`$SOURCE_SHA\`. [Release qualification](https://github.com/$GH_REPO/actions/runs/$SOURCE_RUN) · [Installed-app tests and screenshots](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)." >> notes.md
           gh release create "$BETA_TAG" --draft --prerelease --target "$SOURCE_SHA" --title "OpenMind Harness v0.1.0-beta.2" --notes-file notes.md beta/*
-          gh release view "$BETA_TAG" --json isDraft,targetCommitish,assets > release.json
+          release_id=$(gh release view "$BETA_TAG" --json databaseId --jq .databaseId)
+          gh api "repos/$GH_REPO/releases/$release_id" > release.json
           python3 - <<'PYVERIFY'
           import hashlib, json, os
           from pathlib import Path
           release = json.loads(Path("release.json").read_text())
-          assert release["isDraft"] and release["targetCommitish"] == os.environ["SOURCE_SHA"]
+          assert release["draft"] and release["target_commitish"] == os.environ["SOURCE_SHA"]
           remote = {entry["name"]: entry["digest"] for entry in release["assets"]}
           local = {}
           for path in Path("beta").iterdir():
