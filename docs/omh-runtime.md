@@ -207,7 +207,7 @@ A native client on the same device can query the dashboard over its existing loo
 
 | GET route | JSON response |
 | --- | --- |
-| `/api/v1/ready` | `{"version":1,"dashboardReady":true}` once the dashboard HTTP service can answer. Worker and provider health are separate. |
-| `/api/v1/capabilities` | `{"version":1,"operations":["ready","capabilities"],"transport":"loopback"}` |
+| `/api/v1/ready` | `{"version":1,"service":"dashboard","ready":true}` once the dashboard HTTP service can answer. Worker and provider health are separate. |
+| `/api/v1/capabilities` | `{"version":1,"operations":["ready","capabilities"]}` |
 
-Discovery grants read-only access to these two responses. The existing dashboard controls retain their own authorization. Native requests receive an `error.code` of `unauthorized` (401), `unknown_operation` (404) or `method_not_allowed` (405). Browser requests rejected by the outer local-origin check receive 403 before dispatch. A mobile device's loopback address refers to that device. Connecting a phone to a separate desktop requires a separately authenticated transport.
+Discovery grants read-only access to these two responses. The existing dashboard controls retain their own authorization. Native requests receive an `error.code` of `unauthorized` (401), `unknown_operation` (404) or `method_not_allowed` (405). Browser requests rejected by the outer local-origin check receive 403 before dispatch. A mobile device's loopback address refers to that device. For a mobile client behind the existing HTTPS reverse proxy, configure the discovery credential on the live gateway. Its readiness response identifies the service as `gateway`. The discovery token cannot access the gateway state, actions or MCP. Keep the full-access gateway token separate.
