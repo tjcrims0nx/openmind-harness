@@ -7,7 +7,9 @@ await copyFile(resolve(root,'../dashboard/app-icon.webp'),join(root,'public','ap
 console.log('OMH official logo copied into frontend build assets');
 
 const {openuiLibrary}=await import('@openuidev/react-ui/genui-lib');
-const signatures=Object.values(openuiLibrary.toSpec().components).map(component=>component.signature);
+// Keep the catalog small enough for local models with a short context window.
+const signatures=Object.values(openuiLibrary.components).map(({name,props})=>
+ name+'('+Object.keys(props.shape).join(', ')+')');
 await writeFile(join(root,'public','component-prompt.txt'),[
  'Reply in Markdown for plain text. To show a chart, table, form or other visual, use bare OpenUI Lang.',
  'Start with root = Stack([title, body]). On subsequent lines define referenced components, parents before children.',
