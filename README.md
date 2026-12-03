@@ -37,7 +37,7 @@
 
 | Platform | Package | Download |
 | --- | --- | --- |
-| 🪟 Windows x64 | `.exe` | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
+| 🪟 Windows x64 | `.exe` | [Windows portable app](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 | 🍎 macOS Apple Silicon (arm64) | `.dmg` / `.zip` | [macOS packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 | 🐧 Linux x86_64 / amd64 | `.AppImage` / `.deb` | [Linux packages](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets) |
 
@@ -49,9 +49,11 @@
 
 Native SwiftUI dashboard with custom providers (custom-openai, custom-anthropic). Sideload the unsigned IPA with your own signing. Built from omh-iOS `7a5ad32`.
 
+**Android 8+** · [OMH-Droid alpha APK, checksums and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This debug-signed native chat client supports HTTPS providers and local conversation history. Agent execution, MCP and sandboxing are available only in other OMH environments. [Android installation instructions](https://github.com/tjcrims0nx/OMH-Droid#installation)
+
 [All desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
-Select the matching package from the release assets. Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
+The Windows beta EXE runs directly. The published Linux DEB and macOS ZIP include the classic dashboard. See the [desktop install and checksum instructions](desktop/README.md#desktop-packages). Verify the published SHA-256 checksums before installing. Desktop and iOS packages are unsigned.
 
 ### ⚡ Overview
 

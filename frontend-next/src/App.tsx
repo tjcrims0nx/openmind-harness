@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState,type FormEvent,type KeyboardEvent} from 'react';
+import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,type FormEvent,type KeyboardEvent} from 'react';
 import {MarkDownRenderer} from '@openuidev/react-ui';
 import {RuntimeView} from './RuntimeView';
 
@@ -9,6 +9,20 @@ const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','
 function sameOriginChat(){
  const host=window.location.hostname;
  return host==='127.0.0.1'||host==='localhost';
+}
+
+function Modal({title, onDismiss, children}: {title: string; onDismiss: () => void; children: ReactNode}) {
+ const ref = useRef<HTMLDialogElement>(null);
+ useLayoutEffect(() => {
+  const dialog = ref.current!;
+  dialog.showModal();
+  return () => dialog.close();
+ }, []);
+ return <dialog ref={ref} className="dialog-cover" aria-labelledby={title}
+   onCancel={event => { event.preventDefault(); onDismiss(); }}
+   onMouseDown={event => { if (event.target === event.currentTarget) onDismiss(); }}>
+   {children}
+ </dialog>;
 }
 
 export function App(){
@@ -156,8 +170,8 @@ export function App(){
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
-  {showConnect&&<div className="dialog-cover" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setShowConnect(false);}}>
-    <section className="connect-dialog" role="dialog" aria-modal="true" aria-labelledby="connect-title">
+  {showConnect&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
+    <section className="connect-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowConnect(false)}>×</button>
       <img src="/app-icon.webp" alt="" width="44" height="44"/>
       <h2 id="connect-title">Connect your workspace</h2>
@@ -166,9 +180,9 @@ export function App(){
       <div className="dialog-actions"><button onClick={()=>setShowConnect(false)}>Cancel</button>
        <button className="primary" onClick={()=>{if(!local)setToken(tokenDraft.trim());else void refreshProviders();setShowConnect(false);}}>{local?'Refresh providers':'Connect'}</button></div>
     </section>
-   </div>}
-  {showSettings&&<div className="dialog-cover" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setShowSettings(false);}}>
-    <section className="connect-dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+   </Modal>}
+  {showSettings&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
+    <section className="connect-dialog settings-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
@@ -182,6 +196,6 @@ export function App(){
       <p>Prefer the previous interface? <a href="/classic">Open the classic dashboard</a>.</p>
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
-   </div>}
+   </Modal>}
  </div>;
 }

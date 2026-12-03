@@ -24,9 +24,23 @@ jobs:
           repository: tjcrims0nx/OpenMind-Jailbreak-Lab
           path: lab
       - name: Test OMH modules
-        run: node --test modules/*.test.mjs
+        run: >
+          node --test
+          --test-reporter=tap --test-reporter-destination=stdout
+          --test-reporter=./scripts/ci-test-report.mjs
+          --test-reporter-destination="${{ runner.temp }}/module-results.json"
+          modules/*.test.mjs
         env:
           OMJB_LAB_ROOT: ${{ github.workspace }}/lab
+
+      - name: Save sanitized module results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: module-results-${{ github.sha }}
+          path: ${{ runner.temp }}/module-results.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Validate runtime and chat module syntax
         run: |

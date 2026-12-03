@@ -6,11 +6,19 @@ A **native Electron window** for the existing OMH local-first runtime and black 
 
 [Download unsigned beta v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1). Verify SHA-256 checksums in the release notes. macOS beta targets Apple silicon; Windows targets x64 and Linux targets amd64/x86_64.
 
-| OS | Outputs | Notes |
+| OS | Current source build outputs | Notes |
 | --- | --- | --- |
 | Windows | NSIS installer (`.exe`) and portable `.exe` | Installer may trigger SmartScreen until signed |
 | macOS | `.dmg` and `.zip` | Unsigned builds require explicit approval; notarization pending |
 | Linux | `.AppImage` and `.deb` | Depends on desktop session/system Electron libraries |
+
+For the published beta:
+
+- **Windows x64** · Check the downloaded EXE with `Get-FileHash .\OMH-Desktop-0.1.0-win-x64.exe -Algorithm SHA256` in PowerShell. Run it directly. This release contains the portable build. Quit the app and delete the EXE to remove it. User settings are stored separately.
+- **macOS arm64** · Check the DMG with `shasum -a 256 OMH-Desktop-0.1.0-mac-arm64.dmg`. Open the disk image, copy OpenMind Harness to Applications and eject the image. To remove it, quit and move the app bundle to Trash. Developer ID signing and notarization are pending.
+- **Linux amd64** · Check the DEB with `sha256sum OMH-Desktop-0.1.0-linux-amd64.deb`. On Ubuntu, install with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`, launch `openmind-harness-desktop`, and remove with `sudo apt purge openmind-harness-desktop`.
+
+Compare the entire digest with the entry for the exact filename in the release notes before opening a download.
 
 Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The captured UI remains offline without provider keys; no fabricated chat messages are used. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle the OpenCode binary, an AI model, Ollama, or a background worker service.
 
@@ -54,3 +62,15 @@ The Chat selector shows only configured providers as available; it requires expl
 - App installers are **unsigned** until official platform signing certificates and release verification are configured.
 
 The current desktop package is a standalone shell with local provider chat and runtime visibility—not the complete OpenCode executable or all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
+
+### Signing and package identity
+
+The public desktop beta is distributed without publisher verification. The SHA-256 digests identify the exact release files. A matching digest alone does not authenticate the publisher. Current CI sets `CSC_IDENTITY_AUTO_DISCOVERY=false` and uploads unsigned artifacts.
+
+| Target | Published package identity | Verification for a signed release |
+| --- | --- | --- |
+| Windows x64 | Portable EXE for OpenMind Harness, version 0.1.0 | Inspect `Get-AuthenticodeSignature -LiteralPath <file>` for both installer and portable EXE. Require a valid signature from the intended publisher and a trusted timestamp. |
+| macOS arm64 | OpenMind Harness application bundle in DMG and ZIP | Verify the installed bundle with `codesign --verify --deep --strict --verbose=2`, inspect its Developer ID and Team ID, then check Gatekeeper assessment with `spctl --assess --type execute --verbose=4`. Validate the notarization ticket on the distributed DMG with `xcrun stapler validate`. |
+| Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
+
+Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. macOS distribution requires a Developer ID Application identity and private key, plus Apple notarization credentials scoped to the release team. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.

@@ -150,8 +150,11 @@ export async function readState(state,{evidenceMcp}={}) {
   };
 }
 
-export async function createDashboardServer(state,{adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
+export async function createDashboardServer(state,{discoveryToken=process.env.OMH_DISCOVERY_TOKEN,adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
   if(adminToken!==undefined&&(typeof adminToken!=='string'||Buffer.byteLength(adminToken)<32))throw new Error('OMH dashboard administrator token must contain at least 32 bytes');
+  if (discoveryToken !== undefined && (typeof discoveryToken !== 'string' || Buffer.byteLength(discoveryToken) < 32)) {
+    throw new Error('OMH discovery token must contain at least 32 bytes');
+  }
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
   const csrf = randomBytes(32).toString('hex');
@@ -180,6 +183,18 @@ export async function createDashboardServer(state,{adminToken=process.env.OMH_DA
         (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin' &&
          request.headers['sec-fetch-site'] !== 'none')) {
       return send(403, 'Local dashboard requests only');
+    }
+    if (request.url.startsWith('/api/v1/')) {
+      const json = (status, data) => send(status, JSON.stringify(data), 'application/json; charset=utf-8');
+      if (!discoveryToken || !safeEqual(request.headers.authorization, 'Bearer ' + discoveryToken)) {
+        return json(401, {error: {code: 'unauthorized'}});
+      }
+      if (request.method !== 'GET') return json(405, {error: {code: 'method_not_allowed'}});
+      if (request.url === '/api/v1/ready') return json(200, {version: 1, dashboardReady: true});
+      if (request.url === '/api/v1/capabilities') {
+        return json(200, {version: 1, operations: ['ready', 'capabilities'], transport: 'loopback'});
+      }
+      return json(404, {error: {code: 'unknown_operation'}});
     }
     if(request.url==='/api/chat'&&['GET','POST'].includes(request.method)){
       const port=server.address().port;
