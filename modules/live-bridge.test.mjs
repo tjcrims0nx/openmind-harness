@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm, symlink} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -89,11 +89,13 @@ test('live gateway exits cleanly with a clear message when its port is already i
  const root=await mkdtemp(join(tmpdir(),'omh-live-port-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const state=join(root,'.omh');
+  const linkedScripts = join(root, 'linked scripts #1');
+  await symlink(fileURLToPath(new URL('../scripts', import.meta.url)), linkedScripts, 'junction');
  // Occupy a port with a throwaway server so the gateway cannot bind it.
  const occupier=createServer((req,res)=>{res.end('occupied');});
  await new Promise(resolve=>occupier.listen(0,'127.0.0.1',resolve));
  const port=occupier.address().port;
- const child=spawn(process.execPath,[fileURLToPath(new URL('../scripts/omh-live.mjs',import.meta.url))],{
+ const child=spawn(process.execPath,[join(linkedScripts, 'omh-live.mjs')],{
   env:{...process.env,OMH_STATE_DIR:state,OMH_LIVE_PORT:String(port),OMH_LIVE_TOKEN:token},
   stdio:['ignore','pipe','pipe'],
  });

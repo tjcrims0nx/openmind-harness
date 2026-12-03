@@ -2,7 +2,7 @@
 /** OMH read-mostly MCP bridge. Never exposes execution or approval flags to a model. */
 import {createInterface} from 'node:readline';
 import {resolve,join} from 'node:path';
-import {realpathSync} from 'node:fs';
+import {isMainModule} from '../modules/main-module.mjs';
 import {TaskQueue} from '../modules/task-queue.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
@@ -83,17 +83,7 @@ export async function handleRPC(msg){
   return {jsonrpc:'2.0',id,result};
  }catch(e){return {jsonrpc:'2.0',id,error:{code:-32603,message:String(e.message)}};}
 }
-function isMainModule(){
- if(typeof import.meta.main==='boolean')return import.meta.main;
- // Earlier Node 22 versions lack import.meta.main. argv may name a symlink
- // whereas the ESM loader normally resolves the entry to its real path.
- if(!process.argv[1])return false;
- const entry=resolve(process.argv[1]);
- if(import.meta.filename===entry)return true;
- try{return import.meta.filename===realpathSync(entry);}
- catch{return false;}
-}
-if(isMainModule()){
+if(isMainModule(import.meta)){
  const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
  for await(const line of lines){
   if(Buffer.byteLength(line)>65536)continue;

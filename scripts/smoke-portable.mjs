@@ -2,7 +2,7 @@
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createInterface} from 'node:readline';
-import {mkdtemp,rm,readFile,mkdir,writeFile,access} from 'node:fs/promises';
+import {mkdtemp,rm,readFile,mkdir,writeFile,access,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,7 +23,9 @@ async function run(command,args,{cwd=work,env={}}={}){
  });
 }
 async function checkPackagedDashboard(){
- const child=spawn(process.execPath,[join(out,'scripts','omh-dashboard.mjs')],{
+ const linkedInstall=join(work,'current install #1');
+ await symlink(out,linkedInstall,'junction');
+ const child=spawn(process.execPath,[join(linkedInstall,'scripts','omh-dashboard.mjs')],{
   cwd:work,env:{...process.env,OMH_WORKSPACE:work,OMH_STATE_DIR:join(work,'.omh'),OMH_DASHBOARD_PORT:'0'},
   stdio:['ignore','pipe','inherit'],windowsHide:true,timeout:15000,killSignal:'SIGKILL'
  });

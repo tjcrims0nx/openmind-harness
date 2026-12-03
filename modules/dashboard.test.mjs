@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, symlink} from 'node:fs/promises';
 import {createServer, request} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -128,10 +128,12 @@ test('dashboard reports a clear error when its port is already in use', async t 
 test('dashboard CLI exits cleanly with a clear message when its port is already in use', async t => {
   const state = await mkdtemp(join(tmpdir(), 'omh-dashboard-cli-'));
   t.after(() => rm(state, {recursive: true, force: true}));
+  const linkedScripts = join(state, 'linked scripts #1');
+  await symlink(fileURLToPath(new URL('../scripts', import.meta.url)), linkedScripts, 'junction');
   const occupier = createServer((req, res) => { res.end('occupied'); });
   await new Promise(resolve => occupier.listen(0, '127.0.0.1', resolve));
   const port = occupier.address().port;
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/omh-dashboard.mjs', import.meta.url))], {
+  const child = spawn(process.execPath, [join(linkedScripts, 'omh-dashboard.mjs')], {
     env: {...process.env, OMH_WORKSPACE: state, OMH_STATE_DIR: state, OMH_DASHBOARD_PORT: String(port)},
     stdio: ['ignore', 'pipe', 'pipe'],
   });

@@ -6,7 +6,7 @@ import {createDiscovery} from '../modules/runtime-discovery.mjs';
 import {createServer} from 'node:http';
 import {timingSafeEqual} from 'node:crypto';
 import {join,resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+import {isMainModule} from '../modules/main-module.mjs';
 import {readState} from './omh-dashboard.mjs';
 import {handleRPC} from './omh-mcp.mjs';
 import {TaskQueue} from '../modules/task-queue.mjs';
@@ -117,7 +117,7 @@ export function createLiveBridge({state=resolve(process.env.OMH_STATE_DIR||
  server.maxHeadersCount=50;
  return server;
 }
-if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
+if(isMainModule(import.meta)){
  const port=Number(process.env.OMH_LIVE_PORT??4188);
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('Invalid OMH_LIVE_PORT');
  const server=createLiveBridge();
