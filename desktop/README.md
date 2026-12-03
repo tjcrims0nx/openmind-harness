@@ -6,11 +6,19 @@ A **native Electron window** for the existing OMH local-first runtime and black 
 
 [Download unsigned beta v0.1.0-beta.1](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1). Verify SHA-256 checksums in the release notes. macOS beta targets Apple silicon; Windows targets x64 and Linux targets amd64/x86_64.
 
-| OS | Outputs | Notes |
+| OS | Current source build outputs | Notes |
 | --- | --- | --- |
 | Windows | NSIS installer (`.exe`) and portable `.exe` | Installer may trigger SmartScreen until signed |
 | macOS | `.dmg` and `.zip` | Unsigned builds require explicit approval; notarization pending |
 | Linux | `.AppImage` and `.deb` | Depends on desktop session/system Electron libraries |
+
+For the published beta:
+
+- **Windows x64** · Check the downloaded EXE with `Get-FileHash .\OMH-Desktop-0.1.0-win-x64.exe -Algorithm SHA256` in PowerShell. Run it directly. This release contains the portable build. Quit the app and delete the EXE to remove it. User settings are stored separately.
+- **macOS arm64** · Check the DMG with `shasum -a 256 OMH-Desktop-0.1.0-mac-arm64.dmg`. Open the disk image, copy OpenMind Harness to Applications and eject the image. To remove it, quit and move the app bundle to Trash. Developer ID signing and notarization are pending.
+- **Linux amd64** · Check the DEB with `sha256sum OMH-Desktop-0.1.0-linux-amd64.deb`. On Ubuntu, install with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`, launch `openmind-harness-desktop`, and remove with `sudo apt purge openmind-harness-desktop`.
+
+Compare the entire digest with the entry for the exact filename in the release notes before opening a download.
 
 Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The captured UI remains offline without provider keys; no fabricated chat messages are used. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle the OpenCode binary, an AI model, Ollama, or a background worker service.
 
