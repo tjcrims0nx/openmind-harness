@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'modules/**'
+      - 'lib/**'
       - 'dashboard/**'
       - 'scripts/omh-*.mjs'
       - 'scripts/package-portable.mjs'
