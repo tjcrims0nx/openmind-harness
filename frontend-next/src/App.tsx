@@ -125,7 +125,7 @@ export function App(){
  },[refreshProviders]);
  useLayoutEffect(()=>{
   const log=thread.current;
-  if(log && followReply.current)log.scrollTop=log.scrollHeight;
+  if(log && followReply.current)log.scrollTop=history.length ? log.scrollHeight : 0;
  },[history,busy,view]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
