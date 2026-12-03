@@ -221,3 +221,36 @@ test('registered evidence server exposes only the five read-only tools over stdi
  // The installed plugin file is the one the registration points at.
  assert.match(await readFile(entry.command[1],'utf8'),/openmind-jailbreak-lab-evidence/);
 }));
+
+test('--check validates opted-in evidence files without repairing or launching them',()=>fixture(async({file,run,runEnv,db})=>{
+ await runEnv({OMJB_DB_PATH:db},'--enable-omjb-evidence');
+ const installed=await readFile(file,'utf8');
+ const config=JSON.parse(installed);
+ const evidence=config.mcp['omjb-evidence'];
+ await run('--check');
+ assert.equal(await readFile(file,'utf8'),installed);
+
+ await rm(db);
+ await assert.rejects(run('--check'),/evidence database/i);
+ assert.equal(await readFile(file,'utf8'),installed);
+ await mkdir(db);
+ await assert.rejects(run('--check'),/evidence database/i);
+ await rm(db,{recursive:true});
+ await writeFile(db,'');
+
+ const script=evidence.command[1];
+ evidence.command=[process.execPath,script,'unexpected'];
+ const altered=JSON.stringify(config);
+ await writeFile(file,altered);
+ await assert.rejects(run('--check'),/evidence registration/i);
+ assert.equal(await readFile(file,'utf8'),altered);
+
+ await writeFile(file,installed);
+ await rm(script);
+ await assert.rejects(run('--check'),/evidence entrypoint/i);
+ assert.equal(await readFile(file,'utf8'),installed);
+ assert.equal(await stat(script).catch(()=>null),null);
+ evidence.enabled=false;
+ await writeFile(file,JSON.stringify(config));
+ await run('--check');
+}));
