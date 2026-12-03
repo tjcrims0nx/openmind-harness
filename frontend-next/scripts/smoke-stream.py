@@ -108,6 +108,20 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             expect(log).to_contain_text("Closing")
             expect(page.get_by_role("button", name="+ New")).to_be_enabled()
             wait_for_scroll(page, at_bottom)
+            page.get_by_role("button", name="+ New").click()
+            for turn in range(1, 10):
+                composer.fill(f"History turn {turn}")
+                page.get_by_role("button", name="Send ↑").click()
+                expect(log.get_by_text(f"Answer {turn}", exact=True)).to_be_visible()
+            expect(log.get_by_role("article")).to_have_count(18)
+            expect(log.get_by_text("History turn 1", exact=True)).to_have_count(1)
+            expect(log.get_by_text("Answer 1", exact=True)).to_have_count(1)
+            sent = submissions[-1]["messages"]
+            assert len(sent) == 15
+            assert sent[0] == {"role":"user","content":"History turn 2"}
+            assert sent[-1] == {"role":"user","content":"History turn 9"}
+            page.get_by_role("button", name="+ New").click()
+            expect(log.get_by_role("article")).to_have_count(0)
             browser.close()
         finally:
             server.terminate()

@@ -125,7 +125,7 @@ export function App(){
   if(!content||!selected||busy)return;
   followReply.current=true;
   const requestedProvider=selected.id;
-  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}].slice(-16);
+  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
   setBusy(true);
   setDraft('');
   setHistory(input);
@@ -135,15 +135,15 @@ export function App(){
   try{
    const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
     partialText=text;
-    setHistory([...input,{role:'assistant' as const,content:text}].slice(-16));
+    setHistory([...input,{role:'assistant' as const,content:text}]);
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
-   setHistory([...input,{role:'assistant' as const,content:result.text}].slice(-16));
+   setHistory([...input,{role:'assistant' as const,content:result.text}]);
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
    if(partialText && !controller.signal.aborted){
     setHistory([...history,{role:'user' as const,content,incomplete:true},
-     {role:'assistant' as const,content:partialText,incomplete:true}].slice(-16));
+     {role:'assistant' as const,content:partialText,incomplete:true}]);
    }else{
     setHistory(history);
    }

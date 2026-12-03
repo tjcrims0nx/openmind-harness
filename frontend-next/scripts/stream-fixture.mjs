@@ -14,8 +14,11 @@ async function chatFetcher(url,options) {
  if(request.messages.at(-1).content==='My next question')assert.ok(interruptedSignal?.aborted,'Stop must abort the upstream request');
  assert.match(request.messages[0].content,/BarChart/);
  const prompt=request.messages.at(-1).content;
- if(prompt==='Long report' || prompt==='Summarize the ending'){
-  const content=prompt==='Long report'?'Report start. '+ 'Detail. '.repeat(1200)+'Report end.':'Summary delivered.';
+ const turn=/^History turn (\d+)$/.exec(prompt);
+ if(turn || prompt==='Long report' || prompt==='Summarize the ending'){
+  let content='Summary delivered.';
+  if(turn)content='Answer '+turn[1];
+  if(prompt==='Long report')content='Report start. '+ 'Detail. '.repeat(1200)+'Report end.';
   const event=JSON.stringify({choices:[{delta:{content}}]});
   return new Response('data: '+event+'\n\ndata: [DONE]\n\n');
  }

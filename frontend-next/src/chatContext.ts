@@ -4,7 +4,7 @@ export type ChatMessage = {role:'user'|'assistant'; content:string};
 export function chatRequest(provider:string, transcript:ChatMessage[]) {
  const maxMessage = 8000;
  const omission = '\n[… middle omitted …]\n';
- const messages = transcript.map(message=>{
+ const messages = transcript.slice(-16).map(message=>{
   if(message.role!=='assistant' || message.content.length<=maxMessage) return message;
   const half=Math.floor((maxMessage-omission.length)/2);
   const first=message.content.slice(0,half).replace(/[\uD800-\uDBFF]$/,'');
@@ -14,7 +14,7 @@ export function chatRequest(provider:string, transcript:ChatMessage[]) {
  const encoder=new TextEncoder();
  while(messages.length){
   const body={provider,messages};
-  if(messages[0].role==='user' && messages.length<=16 &&
+  if(messages[0].role==='user' &&
      messages.reduce((size,m)=>size+m.content.length,0)<=18000 &&
      encoder.encode(JSON.stringify(body)).length<=22000) return body;
   if(messages.length===1) break;
