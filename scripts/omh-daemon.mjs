@@ -45,6 +45,8 @@ const heartbeat=()=>{
  return heartbeatWrite;
 };
 try{
+ // We own the daemon lock. Retire any recent heartbeat left by a crashed predecessor.
+ await clearHeartbeat(heartbeatFile);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
  const scheduler=await new Scheduler(join(state,'schedules.json'),queue).load();
  // Advertise readiness only after both stores have finished recovery.

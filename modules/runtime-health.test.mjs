@@ -699,6 +699,8 @@ test('daemon publishes its first heartbeat after scheduler recovery', {timeout:1
  const state = join(workspace, '.omh');
  await mkdir(state);
  await writeFile(join(state, 'schedules.json'), 'corrupt schedule');
+ // A crashed predecessor may have left a heartbeat that is still fresh.
+ await writeHeartbeat(join(state, 'daemon-health.json'), {pid:process.pid});
  const schedulerUrl = new URL('./scheduler.mjs', import.meta.url).href;
  // Stop at the entry to the actual loader so the ordering check has no timing window.
  const entry = `
