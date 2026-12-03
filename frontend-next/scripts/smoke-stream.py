@@ -12,6 +12,9 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             url = server.stdout.readline().strip()
             browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
             page = browser.new_page()
+            submissions = []
+            page.on("request", lambda req: submissions.append(req.post_data_json)
+                    if req.method == "POST" and req.url == url + "/api/chat" else None)
             page.goto(url)
             page.locator("#chat-provider").select_option("ollama")
             page.locator("#message").fill("Show a progress report")
@@ -22,6 +25,23 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             server.stdin.flush()
             expect(page.get_by_role("cell", name="Finished")).to_be_visible()
             expect(page.get_by_role("button", name="+ New")).to_be_enabled()
+            page.get_by_role("button", name="+ New").click()
+            composer = page.locator("#message")
+            composer.fill("Start another report")
+            page.get_by_role("button", name="Send ↑").click()
+            expect(page.get_by_text("Visible before completion", exact=True)).to_be_visible()
+            composer.fill("My next question")
+            page.get_by_role("button", name="Stop", exact=True).click()
+            expect(page.get_by_text("Reply stopped.", exact=True)).to_be_visible()
+            expect(composer).to_have_value("My next question")
+            expect(page.get_by_role("button", name="Send ↑")).to_be_enabled()
+            assert len(submissions) == 2, "Stop submitted an extra request"
+            page.get_by_role("button", name="Send ↑").click()
+            expect(page.get_by_text("Visible before completion", exact=True)).to_be_visible()
+            assert submissions[-1]["messages"] == [{"role":"user","content":"My next question"}]
+            server.stdin.write("finish\n")
+            server.stdin.flush()
+            expect(page.get_by_role("cell", name="Finished")).to_be_visible()
             browser.close()
         finally:
             server.terminate()

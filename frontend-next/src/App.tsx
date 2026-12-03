@@ -134,7 +134,7 @@ export function App(){
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
    setHistory(history); // failed request does not silently enter conversation context
-   setDraft(content);
+   setDraft(current=>current || content);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);abort.current=null;}
  }
@@ -195,7 +195,7 @@ export function App(){
      <form className="composer" onSubmit={submit}><label htmlFor="message" className="sr-only">Send a message</label>
        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        <div className="compose-row"><span>{selected?selected.model:'Select a provider to begin'} · Shift+Enter for a new line</span>
-        {busy?<button type="button" onClick={()=>abort.current?.abort()}>Stop</button>:
+        {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>

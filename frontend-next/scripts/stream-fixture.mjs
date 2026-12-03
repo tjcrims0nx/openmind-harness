@@ -4,18 +4,21 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {startDashboardServer} from '../../scripts/omh-dashboard.mjs';
 
+let interruptedSignal;
 async function chatFetcher(url,options) {
  assert.equal(url,'http://127.0.0.1:11434/v1/chat/completions');
  assert.equal(options.headers.Authorization,undefined);
  const request=JSON.parse(options.body);
  assert.equal(request.stream,true);
+ if(request.messages.at(-1).content==='Start another report')interruptedSignal=options.signal;
+ if(request.messages.at(-1).content==='My next question')assert.ok(interruptedSignal?.aborted,'Stop must abort the upstream request');
  assert.match(request.messages[0].content,/BarChart/);
  const encoder=new TextEncoder();
  const stream=new ReadableStream({
   async start(controller){
    const delta=content=>controller.enqueue(encoder.encode('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n'));
    delta('root = Stack([title, details])\ntitle = TextContent("Visible before completion", "large-heavy")\n');
-   await once(process.stdin,'data');
+   await once(process.stdin,'data',{signal:options.signal});
    delta('details = Table([Col("Phase", ["Finished"])])\n');
    controller.enqueue(encoder.encode('data: [DONE]\n\n'));
    controller.close();
