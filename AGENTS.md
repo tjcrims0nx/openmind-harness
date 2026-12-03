@@ -12,11 +12,11 @@ The iOS/iPadOS app is a separate repo: [tjcrims0nx/omh-iOS](https://github.com/t
 
 - `opencode.json` — the single source of truth for the harness config
   (default model `google/gemini-3.5-flash-lite`, configured small model `experientiallabs/deepseek-v4.1-flash:free`,
-  task-routed agents `fast` and `reviewer`). Both setup scripts install this
+  task-routed agents `fast` and `reviewer`). The setup scripts install this
   file, and the omh-iOS build fetches a **pinned commit** from this repo. Update the
   iOS pin and rebuild the guest image to propagate a new config. Edit the source in one place.
-- `linux-setup.sh`, `macos-setup.sh`, `windows-setup.ps1`, `termux-setup.sh` —
-  install the harness on Linux, macOS, Windows and Termux. `INSTALL.md`
+- `linux-setup.sh`, `windows-setup.ps1`, `termux-setup.sh` —
+  install the harness on Linux, Windows and Termux. `INSTALL.md`
   lists the one-line install command per platform. `README.md` documents
   the platforms.
 - `skills/openmind-harness/SKILL.md` — the starter skill (Agent Skills standard).

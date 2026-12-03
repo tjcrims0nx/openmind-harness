@@ -6,7 +6,7 @@ import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const target=process.argv[2]||process.platform;
-const targets={linux:'linux',darwin:'macos',win32:'windows',android:'termux'};
+const targets={linux:'linux',win32:'windows',android:'termux'};
 if(!targets[target])throw Error('Unknown platform target');
 const work=await mkdtemp(join(tmpdir(),'omh-portable-'));
 const out=join(root,'dist','omh-runtime-'+targets[target]);

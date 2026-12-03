@@ -2,13 +2,12 @@
   "name": "openmind-harness-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "OpenMind Harness desktop shell for Windows, macOS and Linux",
+  "description": "OpenMind Harness desktop shell for Windows and Linux",
   "main": "main.cjs",
   "scripts": {
     "start": "node make-icon.cjs && electron .",
-    "dist": "node make-icon.cjs && electron-builder --publish never",
+    "dist": "node package-desktop.cjs",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
-    "dist:mac": "node make-icon.cjs && electron-builder --mac dmg zip --publish never",
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never"
   },
   "devDependencies": {
@@ -50,13 +49,6 @@
       }
     ],
     "asar": true,
-    "mac": {
-      "target": [
-        "dmg",
-        "zip"
-      ],
-      "category": "public.app-category.developer-tools"
-    },
     "win": {
       "target": [
         "nsis",

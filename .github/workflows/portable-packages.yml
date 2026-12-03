@@ -50,7 +50,6 @@ jobs:
       matrix:
         include:
           - {label: linux-x64, os: ubuntu-24.04, target: linux}
-          - {label: macos-arm64, os: macos-15, target: darwin}
           - {label: windows-x64, os: windows-2022, target: win32}
           - {label: termux-aarch64-scripts, os: ubuntu-24.04, target: android}
     steps:

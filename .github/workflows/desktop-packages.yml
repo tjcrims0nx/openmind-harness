@@ -33,8 +33,6 @@ jobs:
             target: linux
           - os: windows-2022
             target: win
-          - os: macos-15
-            target: mac
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     defaults:

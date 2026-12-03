@@ -1,4 +1,4 @@
-name: Published macOS and Windows desktop beta
+name: Published Windows desktop beta
 on:
   workflow_dispatch:
   pull_request:
@@ -8,47 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  published-dmg:
-    runs-on: macos-26
-    timeout-minutes: 15
-    steps:
-      - name: Install the published arm64 application and exercise two launches
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          sw_vers
-          test "$(uname -m)" = arm64
-          package=OMH-Desktop-0.1.0-mac-arm64.dmg
-          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$package"
-          echo "aa2a78b5b1cc25c0e7ed84a6d57aac61fd82ca76a43bf9ac2979886203437b36  $package" | shasum -a 256 -c -
-          mount=$(mktemp -d)
-          hdiutil attach "$package" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$HOME/Applications/OpenMind Harness.app"
-          test ! -e "$app"
-          mkdir -p "$HOME/Applications"
-          ditto "$mount/OpenMind Harness.app" "$app"
-          hdiutil detach "$mount"
-          trap - EXIT
-          codesign -dv "$app" 2>&1 || true
-          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
-          for launch in first restart; do
-            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/evidence/$launch"
-            "$app/Contents/MacOS/$binary"
-            for size in desktop mobile; do
-              test "$(file -b --mime-type "$OMH_DESKTOP_SCREENSHOT_DIR/omh-chat-$size.png")" = image/png
-            done
-          done
-          rm -r "$app"
-          test ! -e "$app"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: published-macos-beta-screenshots
-          path: ${{ runner.temp }}/evidence
-          if-no-files-found: error
-
   published-exe:
     runs-on: windows-2022
     timeout-minutes: 15

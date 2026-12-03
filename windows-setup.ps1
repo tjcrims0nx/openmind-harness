@@ -1,5 +1,5 @@
 # OpenMind Harness — Windows setup (PowerShell). Installs the SAME harness as
-# the iOS app and the Linux/macOS setups: OpenCode 1.19.6 + the universal
+# the iOS app and the Linux setup: OpenCode 1.19.6 + the universal
 # multi-provider config from opencode.json.
 #
 # Run in PowerShell (as a normal user — no admin rights needed) from a clone
@@ -17,7 +17,7 @@
 #   Unblock-File .\windows-setup.ps1
 #
 # Install method: the official Windows binary zip first (deterministic —
-# the same release the iOS guest, Linux and macOS use, x64 or ARM64).
+# the same release the iOS guest, Linux uses, x64 or ARM64).
 # Node.js 22+ is only needed for the OMH runtime/MCP bridge step; the
 # OpenCode binary itself does not need Node.
 #

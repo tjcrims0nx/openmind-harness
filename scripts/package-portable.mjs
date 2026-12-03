@@ -9,8 +9,8 @@ import {resolve,join,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const target=process.argv[2] || process.platform;
-if(!/^(linux|darwin|win32|android)$/.test(target))throw Error('Unsupported package target: '+target);
-const dest=resolve(root,'dist','omh-runtime-'+({darwin:'macos',win32:'windows',android:'termux',linux:'linux'}[target]));
+if(!/^(linux|win32|android)$/.test(target))throw Error('Unsupported package target: '+target);
+const dest=resolve(root,'dist','omh-runtime-'+({win32:'windows',android:'termux',linux:'linux'}[target]));
 await rm(dest,{recursive:true,force:true});
 await mkdir(join(dest,'bin'),{recursive:true});
 await mkdir(join(dest,'scripts'),{recursive:true});
@@ -33,7 +33,7 @@ await writeFile(join(dest,'README.txt'),[
  'Requires: Node.js 22 or newer installed separately.',
  'This is a portable runnable package, NOT a standalone native executable.',
  'OpenCode and provider credentials are NOT bundled.',
- 'Linux/macOS/Termux: sh bin/omh status',
+ 'Linux/Termux: sh bin/omh status',
  'Windows: bin\\omh.cmd status',
  'Dashboard: sh bin/omh-dashboard (Unix) or bin\\omh-dashboard.cmd (Windows)',
  'Dashboard is local-only on 127.0.0.1; run from a trusted workspace.',
