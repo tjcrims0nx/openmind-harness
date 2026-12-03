@@ -42,6 +42,21 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             server.stdin.write("finish\n")
             server.stdin.flush()
             expect(page.get_by_role("cell", name="Finished")).to_be_visible()
+            page.get_by_role("button", name="+ New").click()
+            composer.fill("Long report")
+            page.get_by_role("button", name="Send ↑").click()
+            report = page.locator(".message.assistant").first
+            expect(report).to_contain_text("Report end.")
+            original = report.inner_text()
+            assert len(original) > 8000
+            composer.fill("Summarize the ending")
+            page.get_by_role("button", name="Send ↑").click()
+            expect(page.get_by_text("Summary delivered.", exact=True)).to_be_visible()
+            assert report.inner_text() == original
+            context = submissions[-1]["messages"][-2]
+            assert context["role"] == "assistant"
+            assert context["content"].startswith("Report start.") and context["content"].endswith("Report end.")
+            assert len(context["content"]) <= 8000
             browser.close()
         finally:
             server.terminate()

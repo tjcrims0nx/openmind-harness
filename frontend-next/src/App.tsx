@@ -2,11 +2,11 @@ import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,typ
 import {MarkDownRenderer} from '@openuidev/react-ui';
 import {Renderer} from '@openuidev/react-lang';
 import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
+import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
 type Provider={id:string;label:string;model:string;available:boolean};
-type ChatMessage={role:'user'|'assistant';content:string};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
 
 function sameOriginChat(){
@@ -126,7 +126,7 @@ export function App(){
   setNotice('Contacting '+selected.label+'…');
   const controller=new AbortController();abort.current=controller;
   try{
-   const result=await api('POST',{provider:requestedProvider,messages:input},controller.signal,text=>{
+   const result=await api('POST',chatRequest(requestedProvider,input),controller.signal,text=>{
     setHistory([...input,{role:'assistant' as const,content:text}].slice(-16));
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
