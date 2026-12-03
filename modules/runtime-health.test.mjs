@@ -23,6 +23,9 @@ test('worker health rejects absent, stale, malformed and future heartbeat values
  assert.equal((await readHeartbeat(file,{now:20000,staleMs:2000})).reason,'stale-heartbeat');
  await writeHeartbeat(file,{pid:123,at:20000});
  assert.equal((await readHeartbeat(file,{now:21000,staleMs:2000})).online,true);
+ await writeFile(file, JSON.stringify({version:1,pid:123,at:1e100}));
+ assert.deepEqual(await readHeartbeat(file), {online:false,reason:'invalid-status'});
+ await assert.rejects(writeHeartbeat(file,{at:1e100}), /Invalid heartbeat/);
  await writeFile(file,'{broken');
  assert.equal((await readHeartbeat(file)).reason,'status-unavailable');
  await clearHeartbeat(file);
