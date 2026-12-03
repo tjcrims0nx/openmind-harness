@@ -19,6 +19,11 @@ for(const path of ['modules','lib','dashboard','plugins/omjb-mcp','LICENSE','ope
  await cp(join(root,path),join(dest,path),{recursive:true});
 for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs'])
  await cp(join(root,'scripts',name),join(dest,'scripts',name),{recursive:true});
+const frontend=join(root,'frontend-next','dist');
+if(process.argv.includes('--with-openui') || await access(join(frontend,'index.html')).then(()=>true,()=>false)){
+ await access(join(frontend,'index.html'));
+ await cp(frontend,join(dest,'frontend-next','dist'),{recursive:true});
+}
 const unix='#!/usr/bin/env sh\nset -eu\nDIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"\nexec node "$DIR/scripts/omh-runtime.mjs" "$@"\n';
 const dashboard='#!/usr/bin/env sh\nset -eu\nDIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"\nexec node "$DIR/scripts/omh-dashboard.mjs" "$@"\n';
 const windows='@echo off\r\nset "OMH_DIR=%~dp0.."\r\nnode "%OMH_DIR%\\scripts\\omh-runtime.mjs" %*\r\nexit /b %ERRORLEVEL%\r\n';

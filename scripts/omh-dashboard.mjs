@@ -52,6 +52,9 @@ async function loadOpenUI() {
   try {
     index = await readFile(new URL('index.html', OPENUI_DIST));
   } catch { return null; }
+  try {
+    entries.set('/OpenUI-LICENSE.txt',{type:'text/plain; charset=utf-8',body:await readFile(new URL('OpenUI-LICENSE.txt',OPENUI_DIST))});
+  } catch { /* older frontend builds omit this asset */ }
   entries.set('/', {type: 'text/html; charset=utf-8', body: index});
   try {
     for (const name of await readdir(new URL('assets/', OPENUI_DIST))) {
@@ -158,6 +161,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const adminEnabled=adminToken!==undefined;
   const csrf = randomBytes(32).toString('hex');
   const openui = await loadOpenUI();
+  const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
   const classic = new Map(await Promise.all(ASSETS.map(async ([route, file, type]) => [
     route, {type, body: await readFile(new URL(`../dashboard/${file}`, import.meta.url))},
   ])));
@@ -206,7 +210,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
        json(data){response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));return this;}
       };
       return handleChat({method:request.method,headers:request.headers,body},adapter,{
-       env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
+       streamResponse:response,systemPrompt,env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
       });
     }
     if(request.method==='GET'&&request.url==='/api/connectors')return send(200,JSON.stringify({providers:connectorStatuses()}),'application/json; charset=utf-8');

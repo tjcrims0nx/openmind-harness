@@ -1,14 +1,27 @@
 import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,type FormEvent,type KeyboardEvent} from 'react';
 import {MarkDownRenderer} from '@openuidev/react-ui';
+import {Renderer} from '@openuidev/react-lang';
+import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
+import {chatRequest,type ChatMessage} from './chatContext';
+import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
+type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type Provider={id:string;label:string;model:string;available:boolean};
-type ChatMessage={role:'user'|'assistant';content:string};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
  return host==='127.0.0.1'||host==='localhost';
+}
+
+function AssistantReply({text,streaming,onCompose}:{text:string;streaming:boolean;onCompose:(value:string)=>void}){
+ const source=text.trimStart().replace(/^`{3}(?:openui(?:-lang)?)?\s*\n/i,'').replace(/\n`{3}\s*$/,'');
+ if(/^root\s*=/.test(source)){
+  return <Renderer response={source} library={openuiLibrary} isStreaming={streaming}
+    onAction={event=>onCompose(event.humanFriendlyMessage||'')}/>;
+ }
+ return <MarkDownRenderer textMarkdown={text}/>;
 }
 
 function Modal({title, onDismiss, children}: {title: string; onDismiss: () => void; children: ReactNode}) {
@@ -32,7 +45,7 @@ export function App(){
  const [providers,setProviders]=useState<Provider[]>([]);
  const [providerId,setProviderId]=useState('');
  const [draft,setDraft]=useState('');
- const [history,setHistory]=useState<ChatMessage[]>([]);
+ const [history,setHistory]=useState<TranscriptMessage[]>([]);
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
@@ -53,12 +66,14 @@ export function App(){
   document.addEventListener('keydown', dismiss);
   return () => document.removeEventListener('keydown', dismiss);
  }, [menu]);
- const thread=useRef<HTMLDivElement>(null);
+ const thread=useRef<HTMLElement>(null);
+ const followReply=useRef(true);
  const abort=useRef<AbortController|null>(null);
  const selected=providers.find(p=>p.id===providerId&&p.available);
 
- const api=useCallback(async (method:'GET'|'POST',body?:unknown,signal?:AbortSignal)=>{
+ const api=useCallback(async (method:'GET'|'POST',body?:unknown,signal?:AbortSignal,update?:(text:string)=>void)=>{
   const headers:Record<string,string>={};
+  if(update)headers.Accept='application/x-ndjson';
   if(!local){
    if(!token)throw new Error('Dashboard access token required.');
    headers.Authorization='Bearer '+token;
@@ -73,57 +88,94 @@ export function App(){
    }
   }
   const response=await fetch('/api/chat',{method,headers,body:body?JSON.stringify(body):undefined,signal});
+  if(response.ok && update && response.headers.get('content-type')?.startsWith('application/x-ndjson'))
+   return await readReply(response,update) as Record<string,unknown>;
   const data=await response.json().catch(()=>({})) as Record<string,unknown>;
   if(!response.ok)throw new Error(typeof data.error==='string'?data.error:'Chat request failed (HTTP '+response.status+')');
   return data;
  },[local,token]);
 
+ const providerLookup=useRef<AbortController|null>(null);
  const refreshProviders=useCallback(async()=>{
+  providerLookup.current?.abort();
+  const lookup=new AbortController();
+  providerLookup.current=lookup;
   try{
-   const data=await api('GET');
-   const list=Array.isArray(data.providers)?data.providers as Provider[]:[];
+   const data=await api('GET',undefined,lookup.signal);
+   if(lookup.signal.aborted)return;
+   if(!Array.isArray(data.providers))throw Error('Invalid provider list.');
+   const list=data.providers as Provider[];
    setProviders(list);
    const first=list.find(p=>p.available);
    setProviderId(current=>list.some(p=>p.id===current&&p.available)?current:'');
-   setNotice(first?'Providers ready. Select the model you want to use.':'No configured model yet. Add a provider API key to your OMH runtime.');
+   setNotice(first?'Providers ready. Select the model you want to use.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
    if(first)setShowConnect(false);
   }catch(error){
+   if(lookup.signal.aborted)return;
+   // Suspend sending until discovery succeeds. Keep the selection for a retry.
    setProviders([]);
-   setProviderId('');
    const message=error instanceof Error?error.message:'Connection failed';
    setNotice(message);
    if(!local)setShowConnect(true);
   }
  },[api,local]);
- useEffect(()=>{void refreshProviders();},[refreshProviders]);
- useEffect(()=>{thread.current?.scrollTo({top:thread.current.scrollHeight,behavior:'smooth'});},[history,busy]);
+ useEffect(()=>{
+  void refreshProviders();
+  return ()=>providerLookup.current?.abort();
+ },[refreshProviders]);
+ useLayoutEffect(()=>{
+  const log=thread.current;
+  if(log && followReply.current)log.scrollTop=log.scrollHeight;
+ },[history,busy,view]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
   if(!content||!selected||busy)return;
+  followReply.current=true;
   const requestedProvider=selected.id;
-  const input:ChatMessage[]=[...history,{role:'user' as const,content}].slice(-16);
+  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
   setBusy(true);
   setDraft('');
   setHistory(input);
   setNotice('Contacting '+selected.label+'…');
   const controller=new AbortController();abort.current=controller;
+  let partialText='';
   try{
-   const result=await api('POST',{provider:requestedProvider,messages:input},controller.signal);
+   const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
+    partialText=text;
+    setHistory([...input,{role:'assistant' as const,content:text}]);
+   });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
-   setHistory([...input,{role:'assistant' as const,content:result.text}].slice(-16));
+   setHistory([...input,{role:'assistant' as const,content:result.text}]);
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
-   setHistory(history); // failed request does not silently enter conversation context
-   setDraft(content);
-   setNotice(error instanceof Error?error.message:'Request failed.');
+   if(partialText && !controller.signal.aborted){
+    setHistory([...history,{role:'user' as const,content,incomplete:true},
+     {role:'assistant' as const,content:partialText,incomplete:true}]);
+   }else{
+    setHistory(history);
+   }
+   setDraft(current=>current || content);
+   setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);abort.current=null;}
  }
 
  function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
   if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}
+ }
+
+ function connectWorkspace(){
+  const nextToken=tokenDraft.trim();
+  if(!local && nextToken!==token){
+   setProviders([]);
+   setProviderId('');
+   setToken(nextToken);
+  }else{
+   void refreshProviders();
+  }
+  setShowConnect(false);
  }
 
  function changeProvider(id:string){setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');}
@@ -156,12 +208,15 @@ export function App(){
      <div className="model-controls"><label htmlFor="chat-provider">Model</label>
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
-        {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{!p.available?' · configure key':''}</option>)}
+        {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
        </select>
        <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
      </div>
     </div>
-    <section className="conversation" ref={thread} role="log" aria-live="polite" aria-label="Conversation">
+    <section className="conversation" ref={thread} onScroll={event=>{
+     const log=event.currentTarget;
+     followReply.current=log.scrollHeight-log.clientHeight-log.scrollTop<=8;
+    }} role="log" aria-live="polite" aria-label="Conversation">
      {history.length===0?<div className="empty-state">
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
@@ -169,7 +224,8 @@ export function App(){
        <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
-       <div>{m.role==='assistant'?<MarkDownRenderer textMarkdown={m.content}/>:<p>{m.content}</p>}</div>
+       {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
+       <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
      {busy&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
     </section>
@@ -178,7 +234,8 @@ export function App(){
      <form className="composer" onSubmit={submit}><label htmlFor="message" className="sr-only">Send a message</label>
        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        <div className="compose-row"><span>{selected?selected.model:'Select a provider to begin'} · Shift+Enter for a new line</span>
-       <button type="submit" disabled={!selected||!draft.trim()||busy}>{busy?'Sending…':'Send ↑'}</button></div>
+        {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
+       <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
     </div>
@@ -192,7 +249,7 @@ export function App(){
       <p>{local?'This local OMH session reads credentials from the server environment.':'Enter your dashboard access token. This is not your provider API key and is kept only in this browser tab.'}</p>
       {!local&&<><label htmlFor="access-token">Dashboard access token</label><input id="access-token" type="password" autoComplete="off" value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste OMH_WEB_ACCESS_TOKEN"/></>}
       <div className="dialog-actions"><button onClick={()=>setShowConnect(false)}>Cancel</button>
-       <button className="primary" onClick={()=>{if(!local)setToken(tokenDraft.trim());else void refreshProviders();setShowConnect(false);}}>{local?'Refresh providers':'Connect'}</button></div>
+       <button className="primary" onClick={connectWorkspace}>{local?'Refresh providers':'Connect'}</button></div>
     </section>
    </Modal>}
   {showSettings&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
@@ -202,7 +259,7 @@ export function App(){
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
       <h3>Providers</h3>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':'Needs API key'}</em></li>)}
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
       </ul>}
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}

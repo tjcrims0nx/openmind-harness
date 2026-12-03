@@ -243,3 +243,32 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 .settings-providers li em{font-style:normal;font-size:11px;color:#e0aaff}
 .settings-providers li em:last-child{color:#c7a8dc}
 .settings-dialog a{color:#e0aaff}
+
+/* Two independent light currents drift across the workspace behind every view. */
+.stage{position:relative;isolation:isolate;overflow:clip;background:#090d1a}
+.stage::before,.stage::after{
+ content:"";position:absolute;inset:-12%;z-index:-1;pointer-events:none;
+}
+.stage::before{
+ background:
+  radial-gradient(ellipse 85% 32% at 12% 64%,transparent 76%,#11bddd38 77%,#168cb61c 80%,transparent 90%),
+  radial-gradient(ellipse 80% 33% at 10% 65%,transparent 81%,#27bdd52c 82%,transparent 84%),
+  radial-gradient(ellipse at 14% 70%,#13406088,transparent 55%);
+}
+.stage::after{
+ background:
+  radial-gradient(ellipse 85% 38% at 92% 30%,transparent 74%,#8b63ee3d 75%,#6c48c624 79%,transparent 86%),
+  radial-gradient(ellipse at 95% 25%,#4e296455,transparent 52%);
+}
+@keyframes omh-current-cyan{
+ from{transform:translate(-4%,-4%) rotate(-4deg)}
+ to{transform:translate(5%,4%) rotate(3deg)}
+}
+@keyframes omh-current-violet{
+ from{transform:translate(4%,3%) rotate(2deg)}
+ to{transform:translate(-4%,-4%) rotate(-4deg)}
+}
+@media(prefers-reduced-motion:no-preference){
+ .stage::before{animation:omh-current-cyan 11s ease-in-out -4s infinite alternate}
+ .stage::after{animation:omh-current-violet 15s ease-in-out -9s infinite alternate}
+}

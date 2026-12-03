@@ -38,6 +38,14 @@ def run(page,width):
     expect(page.get_by_role("heading",name="Chat",exact=True)).to_be_visible()
     expect(page.get_by_role("heading",name="What can I help you build?")).to_be_visible()
     expect(page.locator("#chat-provider")).to_have_value("")
+    # Sample the background itself while the composer is idle.
+    current = "() => getComputedStyle(document.querySelector('.stage'), '::before').transform"
+    page.emulate_media(reduced_motion="no-preference")
+    first = page.evaluate(current)
+    page.wait_for_function("first => (" + current + ")() !== first", arg=first)
+    page.emulate_media(reduced_motion="reduce")
+    assert page.evaluate(current) == "none"
+    page.emulate_media(reduced_motion="no-preference")
     page.locator("#chat-provider").select_option("openai")
     expect(page.get_by_role("button",name="Send ↑")).to_be_disabled()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth+1"),"Horizontal overflow on "+str(width)
