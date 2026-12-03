@@ -45,10 +45,11 @@ const heartbeat=()=>{
  return heartbeatWrite;
 };
 try{
- await heartbeat();
- heartbeatTimer=setInterval(heartbeat,2000);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
  const scheduler=await new Scheduler(join(state,'schedules.json'),queue).load();
+ // Advertise readiness only after both stores have finished recovery.
+ await heartbeat();
+ heartbeatTimer=setInterval(heartbeat,2000);
  while(!shutdown.signal.aborted){
   try{
    await scheduler.tick();

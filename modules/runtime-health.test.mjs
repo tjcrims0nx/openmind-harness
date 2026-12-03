@@ -694,3 +694,46 @@ test('trace journal skips a corrupt audit line instead of failing the read', ()=
  assert.equal(entries[0].fields.id,'a');
  assert.equal(entries[1].fields.id,'b');
 }));
+
+test('daemon publishes its first heartbeat after scheduler recovery', {timeout:15000}, () => dir(async workspace => {
+ const state = join(workspace, '.omh');
+ await mkdir(state);
+ await writeFile(join(state, 'schedules.json'), 'corrupt schedule');
+ const schedulerUrl = new URL('./scheduler.mjs', import.meta.url).href;
+ // Stop at the entry to the actual loader so the ordering check has no timing window.
+ const entry = `
+   import {once} from 'node:events';
+   import {Scheduler} from ${JSON.stringify(schedulerUrl)};
+   const load = Scheduler.prototype.load;
+   Scheduler.prototype.load = async function (...args) {
+     const resumed = once(process, 'message');
+     process.send('loading');
+     await resumed;
+     Scheduler.prototype.load = load;
+     return load.apply(this, args);
+   };
+   await import(${JSON.stringify(new URL('../scripts/omh-daemon.mjs', import.meta.url).href)});
+ `;
+ const worker = spawn(process.execPath, ['--input-type=module', '-e', entry], {
+   cwd: workspace, env: {...process.env, OMH_WORKSPACE:workspace, OMH_STATE_DIR:state},
+   stdio: ['ignore','ignore','ignore','ipc'],
+ });
+ const exited = new Promise(resolve => worker.once('close', resolve));
+ try {
+   const paused = new Promise(resolve => worker.once('message', resolve));
+   assert.equal(await Promise.race([paused, exited]), 'loading');
+   const heartbeat = join(state, 'daemon-health.json');
+   assert.equal((await readHeartbeat(heartbeat)).online, false, 'worker advertised readiness during startup');
+   worker.send('resume');
+   for (let i=0; i<100 && !(await readHeartbeat(heartbeat)).online; i++) await delay(50);
+   assert.equal((await readHeartbeat(heartbeat)).online, true);
+   const copies = (await readdir(state)).filter(name => name.startsWith('schedules.json.corrupt-'));
+   assert.equal(copies.length, 1);
+   assert.equal(await readFile(join(state, copies[0]), 'utf8'), 'corrupt schedule');
+   worker.send({type:'omh-shutdown'});
+   assert.equal(await exited, 0);
+ } finally {
+   if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL');
+   await exited;
+ }
+}));
