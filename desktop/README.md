@@ -73,3 +73,9 @@ The public desktop beta is distributed without publisher verification. The SHA-2
 | Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
 
 Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.
+
+### Local MCP API
+
+Open **Settings → MCP access → List MCP tools** to inspect schemas and run a tool with JSON arguments. The endpoint shown there accepts MCP JSON-RPC over HTTP POST, including initialization, notifications, ping, tool discovery and tool calls. It shares the running dashboard's workspace. Connected evidence plugins contribute their verified read-only tools; registration and enablement use the existing plugin controls.
+
+For another local client, open **Plugin client credentials → Create client token**. The token can be revoked here and expires when the runtime exits. For a persistent operator-managed credential, set `OMH_MCP_TOKEN` to a random secret of at least 32 bytes before starting OMH. Configure the client with the displayed loopback URL and an `Authorization: Bearer` header containing that secret. The dashboard itself uses its same-origin session. The endpoint is stateless and returns JSON responses.

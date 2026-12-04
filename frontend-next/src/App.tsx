@@ -5,6 +5,7 @@ import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
+import {McpSettings} from './McpSettings';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type Provider={id:string;label:string;model:string;available:boolean};
@@ -49,7 +50,7 @@ export function App(){
  const [busy,setBusy]=useState(false);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
- const [showSettings,setShowSettings]=useState(false);
+ const [showSettings,setShowSettings]=useState(()=>local && location.hash === "#mcp");
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
  const menuToggle = useRef<HTMLButtonElement>(null);
@@ -263,6 +264,7 @@ export function App(){
       </ul>}
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
+      {local&&<McpSettings/>}
       <h3>Classic dashboard</h3>
       <p>Prefer the previous interface? <a href="/classic">Open the classic dashboard</a>.</p>
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
