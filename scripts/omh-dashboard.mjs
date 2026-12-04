@@ -161,6 +161,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const discover = createDiscovery('dashboard', discoveryToken);
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
+  let sessionMcpToken;
   const csrf = randomBytes(32).toString('hex');
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
@@ -189,13 +190,21 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
          request.headers['sec-fetch-site'] !== 'none')) {
       return send(403, 'Local dashboard requests only');
     }
+    if (request.url === '/api/mcp/client-token') {
+      if (request.method !== 'POST' && request.method !== 'DELETE') return send(405,'Method not allowed');
+      if (request.headers.origin !== `http://${HOST}:${server.address().port}` ||
+          !safeEqual(request.headers['x-omh-csrf'],csrf)) return send(403,'Dashboard session required');
+      sessionMcpToken = request.method === 'POST' ? randomBytes(32).toString('hex') : undefined;
+      return send(200,JSON.stringify({token:sessionMcpToken ?? null}),'application/json');
+    }
     if (request.url === '/mcp') {
       const origin = request.headers.origin;
       const localOrigin = `http://${HOST}:${server.address().port}`;
       if (origin !== undefined && origin !== localOrigin) return send(403, 'Origin rejected');
       if (request.method !== 'POST') return send(405, '', 'text/plain', {Allow:'POST'});
       const fromDashboard = origin === localOrigin && safeEqual(request.headers['x-omh-csrf'], csrf);
-      const fromClient = typeof mcpToken === 'string' && Buffer.byteLength(mcpToken) >= 32 &&
+      const fromClient = (sessionMcpToken && safeEqual(request.headers.authorization,'Bearer '+sessionMcpToken)) ||
+        typeof mcpToken === 'string' && Buffer.byteLength(mcpToken) >= 32 &&
         safeEqual(request.headers.authorization, 'Bearer ' + mcpToken);
       if (!fromDashboard && !fromClient) return send(401, 'MCP authorization required');
       if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')

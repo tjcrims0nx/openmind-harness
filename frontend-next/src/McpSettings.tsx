@@ -23,6 +23,24 @@ export function McpSettings() {
   const [args,setArgs] = useState('{}');
   const [output,setOutput] = useState('');
   const [busy,setBusy] = useState(false);
+  const [credential,setCredential] = useState('');
+  async function clientToken(create:boolean) {
+    setBusy(true);
+    setCredential('');
+    try {
+      const session=await fetch('/api/session');
+      const {csrf}=await session.json();
+      const response=await fetch('/api/mcp/client-token',{method:create?'POST':'DELETE',headers:{'X-OMH-CSRF':csrf}});
+      if (!response.ok) throw new Error('Could not update the client token.');
+      const data=await response.json();
+      setCredential(data.token ?? '');
+      setOutput(create?'New token is active until revoked or the runtime exits.':'Session client token revoked.');
+    } catch (error) {
+      setOutput(error instanceof Error?error.message:'Client token request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
   const tool = tools.find(item=>item.name===name);
 
   async function act(list:boolean) {
@@ -49,6 +67,13 @@ export function McpSettings() {
   return <section>
     <h3>MCP access</h3>
     <p>Local endpoint <code>{location.origin}/mcp</code></p>
+    <details>
+      <summary>Plugin client credentials</summary>
+      <p>Use this endpoint and a bearer token in your local MCP client. Creating a token replaces the previous session token.</p>
+      <button disabled={busy} onClick={()=>void clientToken(true)}>Create client token</button>
+      <button disabled={busy} onClick={()=>void clientToken(false)}>Revoke client token</button>
+      {credential && <label>Session token<input readOnly type="password" value={credential} onFocus={event=>event.target.select()}/></label>}
+    </details>
     <button disabled={busy} onClick={()=>void act(true)}>{tools.length?'Refresh tools':'List MCP tools'}</button>
     {tool && <>
       <label>Tool<select value={name} disabled={busy} onChange={event=>{

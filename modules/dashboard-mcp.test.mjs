@@ -30,6 +30,13 @@ test('HTTP MCP serves local workspace and connected plugin tools under distinct 
     return fetch(origin+'/mcp',{method:'POST',headers:{'content-type':'application/json',...headers},
       body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
   }
+  const tokenURL=origin+'/api/mcp/client-token';
+  assert.equal((await fetch(tokenURL,{method:'POST'})).status,403);
+  const issued=await (await fetch(tokenURL,{method:'POST',headers:browser})).json();
+  const plugin={authorization:'Bearer '+issued.token};
+  assert.equal((await post('tools/list',{},plugin)).status,200);
+  await fetch(tokenURL,{method:'DELETE',headers:browser});
+  assert.equal((await post('tools/list',{},plugin)).status,401);
   assert.equal((await post('tools/list',{},{})).status,401);
   assert.equal((await post('tools/list',{},{...bearer,origin:'https://foreign.invalid'})).status,403);
   assert.equal((await (await post('initialize')).json()).result.serverInfo.name,'omh-runtime');
