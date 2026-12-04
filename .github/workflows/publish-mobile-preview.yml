@@ -9,16 +9,34 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Verify artifacts and publish pre-release
+      - name: Replace the verified Android preview and checksum
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p bundle
-          gh release download mobile-preview-2026-12-04.2 -R tjcrims0nx/omh-iOS -p OpenMind-Harness-unsigned.ipa -D bundle
-          gh release download mobile-preview-2026-12-04 -R tjcrims0nx/OMH-Droid -p OMH-Android-debug.apk -D bundle
-          cd bundle
-          echo '25eefa7d6db4a3ca2030bd289217375e17cfdf5baa06f5ce9600e9c79e336390  OpenMind-Harness-unsigned.ipa' | sha256sum --check
-          echo '668dc717a6bfca131f787c25cdf6c284cb01c4383ab06d9bed653d0c4b26a850  OMH-Android-debug.apk' | sha256sum --check
-          sha256sum * > SHA256SUMS
-          gh release create mobile-preview-2026-12-04.2 * -R "$GITHUB_REPOSITORY" --target f8830799d42736a11d381d9e341b15be974280cb --prerelease --title 'OMH mobile dashboard preview · December 4, 2026' --notes 'Settings → MCP access is now available on iPhone and iPad. Simulator tests passed (4/4 iPhone, 6/6 iPad). Unsigned iPhone and iPad IPA. Sign and provision it before installing on a device. Android debug APK for phone and tablet. The live dashboard requires a reachable Harness backend.'
+          tag=mobile-preview-2026-12-04.2
+          repo="$GITHUB_REPOSITORY"
+          apk=OMH-Android-debug.apk
+          mkdir backup bundle
+          gh release download "$tag" -R "$repo" -p "$apk" -p SHA256SUMS -p OpenMind-Harness-unsigned.ipa -D backup
+          echo '668dc717a6bfca131f787c25cdf6c284cb01c4383ab06d9bed653d0c4b26a850  backup/OMH-Android-debug.apk' | sha256sum -c -
+          echo 'ca0b7e5dd9ffe6036f5a0ac79ba21e5d12194faca5d75fe7c3922126098096fa  backup/SHA256SUMS' | sha256sum -c -
+          curl --fail --silent --show-error --location https://github.com/tjcrims0nx/OMH-Droid/releases/download/mcp-preview-2026-12-04/OMH-Android-debug.apk -o bundle/OMH-Android-debug.apk
+          cp backup/OpenMind-Harness-unsigned.ipa bundle/
+          echo '25eefa7d6db4a3ca2030bd289217375e17cfdf5baa06f5ce9600e9c79e336390  bundle/OpenMind-Harness-unsigned.ipa' | sha256sum -c -
+          echo '5497f79bf3decea164e5cb624111759fb130fa6fc27f6bf4b246cb9e38c36aa5  bundle/OMH-Android-debug.apk' | sha256sum -c -
+          (cd bundle && sha256sum "$apk" OpenMind-Harness-unsigned.ipa > SHA256SUMS)
+          gh release view "$tag" -R "$repo" --json body --jq .body > previous-notes
+          rollback() {
+            gh release upload "$tag" "backup/$apk" backup/SHA256SUMS -R "$repo" --clobber || true
+            gh release edit "$tag" -R "$repo" --notes-file previous-notes || true
+          }
+          trap rollback ERR
+          gh release upload "$tag" "bundle/$apk" bundle/SHA256SUMS -R "$repo" --clobber
+          gh release download "$tag" -R "$repo" -p "$apk" -p SHA256SUMS -p OpenMind-Harness-unsigned.ipa -D verify
+          cmp bundle/SHA256SUMS verify/SHA256SUMS
+          (cd verify && sha256sum -c SHA256SUMS)
+          cp previous-notes updated-notes
+          printf '\n\n**Android download updated:** OpenUI on React 19, with portrait and landscape verified on phone and tablet emulators (12/12 per device). This debug APK is from Android commit [`f622db5`](https://github.com/tjcrims0nx/OMH-Droid/commit/f622db5465c2d747ae9b0c700a218be1e310f0af), [CI run 47448211478](https://github.com/tjcrims0nx/OMH-Droid/actions/runs/47448211478), not the source archive for this release tag.\n' >> updated-notes
+          gh release edit "$tag" -R "$repo" --notes-file updated-notes
+          trap - ERR
