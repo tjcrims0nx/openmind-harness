@@ -106,6 +106,13 @@ export class EvidenceMcpClient{
    restarts:this.restarts,lastError:this.lastError,lastPingAt:this.lastPingAt,
    tools:[...this.tools],dbPath:this.dbPath,pid:this.pid};
  }
+ toolDefinitions(){
+  return this.connected && !this.stopping ? structuredClone(this.definitions ?? []) : [];
+ }
+ async invokeTool(name,args){
+  if(!this.connected || this.stopping || !EVIDENCE_TOOLS.includes(name))throw Error("Evidence tool unavailable");
+  return this.#request("tools/call",{name,arguments:args});
+ }
  async start(){
   if(this.starting||this.state==='connected')return this.status();
   this.starting=true;
@@ -290,6 +297,7 @@ export class EvidenceMcpClient{
  async #initialize(){
   const init=await this.#request('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'openmind-harness',version:'0.1.0'}});
   if(init?.serverInfo?.name!=='openmind-jailbreak-lab-evidence')throw new Error('Unexpected evidence MCP server identity');
+  const definitions=[];
   const names=new Set();
   const cursors=new Set();
   let cursor;
@@ -300,6 +308,7 @@ export class EvidenceMcpClient{
     if(!EVIDENCE_TOOLS.includes(tool?.name)||names.has(tool.name))
      throw new Error('Evidence MCP offers tools outside the read-only set');
     names.add(tool.name);
+    definitions.push({name:tool.name,description:tool.description,inputSchema:tool.inputSchema});
    }
    cursor=page.nextCursor;
    // Each continuation must make progress. Unique allowlisted names bound
@@ -312,6 +321,7 @@ export class EvidenceMcpClient{
   }while(cursor!==undefined);
   if(names.size!==EVIDENCE_TOOLS.length)throw new Error('Incomplete evidence MCP read-only tool set');
   this.tools=[...names];
+  this.definitions=definitions;
  }
  #startHeartbeat(){
   if(this.pingTimer)clearInterval(this.pingTimer);

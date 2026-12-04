@@ -11,8 +11,8 @@ import {TraceJournal} from '../modules/trace-journal.mjs';
 import {SkillProposalStore} from '../modules/skill-proposals.mjs';
 import {AgentBus} from '../modules/agent-bus.mjs';
 import {diagnose} from '../modules/doctor.mjs';
-const workspace=resolve(process.env.OMH_WORKSPACE||process.cwd());
-const state=resolve(process.env.OMH_STATE_DIR||join(workspace,'.omh'));
+const defaultWorkspace=resolve(process.env.OMH_WORKSPACE||process.cwd());
+const defaultState=resolve(process.env.OMH_STATE_DIR||join(defaultWorkspace,'.omh'));
 const spec=(name,description,properties,required=[])=>({name,description,inputSchema:{type:'object',properties,required,additionalProperties:false}});
 const str={type:'string'};
 const TOOLS=[
@@ -40,8 +40,10 @@ function validateToolArguments(name,args){
   if(property.type==='integer'&&(!Number.isInteger(value)||(property.minimum!==undefined&&value<property.minimum)||(property.maximum!==undefined&&value>property.maximum)))throw new TypeError('Invalid integer: '+key);
  }
 }
-export async function callTool(name,args={}){
+export async function callTool(name,args={},context={}){
  validateToolArguments(name,args);
+ const workspace=context.workspace ?? defaultWorkspace;
+ const state=context.state ?? defaultState;
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
  switch(name){
   case 'omh_status':return {queued:queue.list().filter(x=>x.status==='queued').length,taskCount:queue.list().length};
@@ -66,7 +68,7 @@ export async function callTool(name,args={}){
   default:throw new Error('Unknown or forbidden MCP tool');
  }
 }
-export async function handleRPC(msg){
+export async function handleRPC(msg,context={}){
  if(!msg||msg.jsonrpc!=='2.0'||typeof msg.method!=='string')return null;
  if(!Object.hasOwn(msg,'id'))return null;
  const id=msg.id;
@@ -74,10 +76,13 @@ export async function handleRPC(msg){
   let result;
   if(msg.method==='initialize'){const offered=msg.params?.protocolVersion;const version=['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(offered)?offered:'2025-11-25';result={protocolVersion:version,capabilities:{tools:{listChanged:false}},serverInfo:{name:'omh-runtime',version:'0.1.0'}};}
   else if(msg.method==='ping')result={};
-  else if(msg.method==='tools/list')result={tools:TOOLS};
+  else if(msg.method==='tools/list')result={tools:[...TOOLS,...(context.evidence?.toolDefinitions() ?? [])]};
   else if(msg.method==='tools/call'){
    const {name,arguments:args={}}=msg.params||{};
-   try{const output=await callTool(name,args);result={content:[{type:'text',text:JSON.stringify(output)}],isError:false};}
+   try{if(context.evidence?.toolDefinitions().some(tool=>tool.name===name)){
+    return {jsonrpc:'2.0',id,result:await context.evidence.invokeTool(name,args)};
+   }
+   const output=await callTool(name,args,context);result={content:[{type:'text',text:JSON.stringify(output)}],isError:false};}
    catch(e){result={content:[{type:'text',text:String(e.message)}],isError:true};}
   }else return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
   return {jsonrpc:'2.0',id,result};

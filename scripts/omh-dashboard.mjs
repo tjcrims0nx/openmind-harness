@@ -21,6 +21,8 @@ import {connectorStatuses,verifyConnector} from '../modules/provider-auth.mjs';
 import {handleChat} from '../lib/omh-chat.mjs';
 import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled} from '../modules/omjb-lifecycle.mjs';
 
+import {handleRPC} from './omh-mcp.mjs';
+
 const HOST = '127.0.0.1';
 const JSON_LIMIT = 4096;
 function safeEqual(a,b){if(typeof a!=='string'||typeof b!=='string')return false;const first=Buffer.from(a);const second=Buffer.from(b);return first.length===second.length&&timingSafeEqual(first,second);}
@@ -154,7 +156,7 @@ export async function readState(state,{evidenceMcp}={}) {
   };
 }
 
-export async function createDashboardServer(state,{discoveryToken=process.env.OMH_DISCOVERY_TOKEN,adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
+export async function createDashboardServer(state,{discoveryToken=process.env.OMH_DISCOVERY_TOKEN,adminToken=process.env.OMH_DASHBOARD_ADMIN_TOKEN,mcpToken=process.env.OMH_MCP_TOKEN,workspace=process.env.OMH_WORKSPACE||process.cwd(),chatEnv=process.env,chatFetcher=fetch,chatEndpoints,evidenceMcp}={}) {
   if(adminToken!==undefined&&(typeof adminToken!=='string'||Buffer.byteLength(adminToken)<32))throw new Error('OMH dashboard administrator token must contain at least 32 bytes');
   const discover = createDiscovery('dashboard', discoveryToken);
   const evidence=evidenceMcp??new EvidenceMcpClient({});
@@ -186,6 +188,32 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin' &&
          request.headers['sec-fetch-site'] !== 'none')) {
       return send(403, 'Local dashboard requests only');
+    }
+    if (request.url === '/mcp') {
+      const origin = request.headers.origin;
+      const localOrigin = `http://${HOST}:${server.address().port}`;
+      if (origin !== undefined && origin !== localOrigin) return send(403, 'Origin rejected');
+      if (request.method !== 'POST') return send(405, '', 'text/plain', {Allow:'POST'});
+      const fromDashboard = origin === localOrigin && safeEqual(request.headers['x-omh-csrf'], csrf);
+      const fromClient = typeof mcpToken === 'string' && Buffer.byteLength(mcpToken) >= 32 &&
+        safeEqual(request.headers.authorization, 'Bearer ' + mcpToken);
+      if (!fromDashboard && !fromClient) return send(401, 'MCP authorization required');
+      if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+        return send(415, 'JSON required');
+      let message;
+      try { message = await readJson(request, 65536); }
+      catch { return send(400, 'Invalid MCP request'); }
+      if (message.jsonrpc !== '2.0' || typeof message.method !== 'string' ||
+          ('id' in message && !['string','number'].includes(typeof message.id)))
+        return send(400, 'Invalid JSON-RPC envelope');
+      try {
+        const reply = await handleRPC(message, {workspace, state, evidence});
+        if (!reply) return send(202, '');
+        if (reply.result?.isError) reply.result.content = redact(reply.result.content);
+        return send(200, JSON.stringify(reply), 'application/json');
+      } catch {
+        return send(500, 'MCP request failed');
+      }
     }
     if (request.url.startsWith('/api/v1/')) {
       const json = (status, data, headers) => send(status, JSON.stringify(data), 'application/json; charset=utf-8', headers);
