@@ -40,7 +40,10 @@ def navigate(page, label):
     if page.viewport_size["width"] <= 600:
         page.get_by_role("button", name="Toggle navigation").click()
     page.get_by_role("button", name=label, exact=True).click()
-    expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
+    if label == "Chat":
+        expect(page.locator("#message")).to_be_visible()
+    else:
+        expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
 
 
 def exercise(page, url, mobile):
@@ -52,7 +55,7 @@ def exercise(page, url, mobile):
                            ("Memory","Build conventions"),("Skills","build-review"),("Plugins","trace-index"),
                            ("Logs","memory.updated"),("Workflows","sandbox.exec"),("Schedules","workspace.read")]:
         navigate(page, label)
-        expect(page.locator(".runtime-list")).to_contain_text(content)
+        expect(page.get_by_role("region", name=label+" records", exact=True)).to_contain_text(content)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
     navigate(page, "Chat")
 
