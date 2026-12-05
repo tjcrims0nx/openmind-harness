@@ -62,12 +62,29 @@ def run(page,width):
         expect(page.locator("#workspace-navigation")).to_be_hidden()
         expect(toggle).to_be_focused()
 
+    # Exercise rotation on the same page so draft and provider state must survive.
+    if width == 390:
+        page.locator("#message").fill("Rotation draft")
+        for w, h in [(844,390),(390,844),(390,320),(390,844)]:
+            page.set_viewport_size({"width":w,"height":h})
+            expect(page.locator("#message")).to_have_value("Rotation draft")
+            expect(page.locator("#chat-provider")).to_have_value("openai")
+            assert page.locator(".composer").evaluate("el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight+2}"), f"Composer clipped at {w}x{h}"
+            assert page.locator(".compose-row button").evaluate("el=>{const r=el.getBoundingClientRect();return r.bottom<=innerHeight+2 && r.right<=innerWidth+2}"), f"Send clipped at {w}x{h}"
+            page.get_by_role("button",name="Settings",exact=True).click()
+            expect(page.get_by_role("dialog")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            page.screenshot(path=str(OUT/f"omh-rotation-{w}x{h}.png"),full_page=True)
+        page.locator("#message").fill("")
+
     for label in ["Settings", "Connect"]:
         opener = page.get_by_role("button", name=label, exact=True)
         opener.focus()
         page.keyboard.press("Enter")
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("button", name="Close", exact=True)).to_be_focused()
+        expect(dialog.locator('a[href="/classic"]')).to_have_count(0)
         page.keyboard.press("Tab")
         assert dialog.evaluate("el => el.contains(document.activeElement)")
         page.keyboard.press("Escape")
@@ -93,9 +110,48 @@ def run(page,width):
     expect(page.locator(".evidence-card .runtime-list-title strong")).to_have_text("OpenMind Jailbreak Lab")
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
     expect(page.get_by_text("5 read-only tools")).to_be_visible()
-    page.route("**/api/plugins/omjb/retry",lambda route:route.fulfill(status=200,json=async_state["evidenceMcp"]))
-    page.get_by_role("button",name="Retry connection").click()
+    page.on("dialog",lambda dialog: dialog.accept("fixture-admin-token") if dialog.type=="prompt" else dialog.accept())
+    def retry_evidence(route):
+        assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
+        route.fulfill(status=200,json=async_state["evidenceMcp"])
+    page.route("**/api/plugins/omjb/retry",retry_evidence)
+    with page.expect_response(lambda r:r.url.endswith("/api/plugins/omjb/retry") and r.request.method=="POST") as retry:
+        page.get_by_role("button",name="Retry connection").click()
+    assert retry.value.ok
+    expect(page.get_by_role("button",name="Retry connection")).to_be_enabled()
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
+    # Unified local controls: confirmation, CSRF and per-action admin credentials.
+    async_state["tasks"]=[{"id":"task-queued","kind":"workspace.read","status":"queued","attempts":0}]
+    async_state["schedules"]=[{"id":"schedule-1","kind":"workspace.read","enabled":False}]
+    async_state["adminActionsAvailable"]=True
+    def navigate(label):
+        if width<600:
+            page.get_by_role("button",name="Toggle navigation").click()
+        page.get_by_role("button",name=label,exact=True).click()
+        expect(page.get_by_role("heading",name=label,exact=True)).to_be_visible()
+    def cancel_task(route):
+        assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
+        assert "x-omh-admin-token" not in route.request.headers
+        assert route.request.post_data_json=={"id":"task-queued"}
+        async_state["tasks"][0]["status"]="cancelled"
+        route.fulfill(status=200,json={"status":"cancelled"})
+    page.route("**/api/tasks/cancel",cancel_task)
+    navigate("Tasks")
+    page.get_by_role("button",name="Refresh").click()
+    page.get_by_role("button",name="Cancel queued task",exact=True).click()
+    expect(page.locator(".runtime-status.cancelled")).to_be_visible()
+    expect(page.get_by_role("button",name="Cancel queued task",exact=True)).to_have_count(0)
+    def resume_schedule(route):
+        assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
+        assert route.request.headers.get("x-omh-admin-token")=="fixture-admin-token"
+        assert route.request.post_data_json=={"id":"schedule-1"}
+        async_state["schedules"][0]["enabled"]=True
+        route.fulfill(status=200,json={"enabled":True})
+    page.route("**/api/schedules/resume",resume_schedule)
+    navigate("Schedules")
+    page.get_by_role("button",name="Resume schedule (admin)",exact=True).click()
+    expect(page.get_by_role("button",name="Pause schedule",exact=True)).to_be_visible()
+    assert "fixture-admin-token" not in page.locator("body").inner_text()
     assert not errors,"Browser exceptions: "+str(errors)
 
 with sync_playwright() as pw:

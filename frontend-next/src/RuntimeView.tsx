@@ -29,7 +29,7 @@ type RuntimeState={
   evidenceMcp?:EvidenceMcp|null;
   adminActionsAvailable?:boolean;
 };
-type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs';
+type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs'|'Schedules'|'Skills';
 type Props={view:View; token:string; local:boolean; onConnect:()=>void};
 
 const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string}>={
@@ -39,6 +39,8 @@ const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string
  Memory:{key:'memory',heading:'Memory',description:'Scoped notes and context metadata'},
  Workflows:{key:'workflowSteps',heading:'Workflows',description:'Dependent task steps and execution'},
  Plugins:{key:'plugins',heading:'Plugins',description:'Registered OMH capabilities'},
+ Schedules:{key:'schedules',heading:'Schedules',description:'Manage scheduled work'},
+ Skills:{key:'skills',heading:'Skills',description:'Review skill proposals'},
  Logs:{key:'traces',heading:'Logs',description:'Recent redacted runtime events'}
 };
 function field(value:unknown){
@@ -53,7 +55,7 @@ function normalizedStatus(value:unknown){
  return ['queued','running','completed','failed','cancelled','enabled','disabled'].includes(status)?status:'unknown';
 }
 function cardTitle(item:RecordLike,view:View){
- const choices=view==='Agents'?['name']:view==='Memory'?['title','id']:view==='Plugins'?['name']:view==='Logs'?['type','kind']:['kind','name','id'];
+ const choices=view==='Agents'?['name']:view==='Memory'?['title','id']:(view==='Plugins'||view==='Skills')?['name']:view==='Logs'?['type','kind']:['kind','name','id'];
  return field(pick(item,choices));
 }
 function secondary(item:RecordLike){
@@ -80,14 +82,16 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  },[local,token]);
  useEffect(()=>{void refresh();},[refresh]);
  const evidenceAction=useCallback(async(action:'enable'|'disable'|'retry')=>{
-  if(!local)return;
+  if(!local||!window.confirm(action==='enable'?'Enable read-only evidence MCP?':action==='disable'?'Disable evidence MCP?':'Retry evidence MCP connection?'))return;
+  const adminToken=action==='enable'?window.prompt('Enter the local dashboard administrator token:'):null;
+  if(action==='enable'&&!adminToken)return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
    if(!session.ok)throw Error('Local session is not available.');
    const payload=await session.json() as {csrf:string};
    const response=await fetch('/api/plugins/omjb/'+action,{method:'POST',
-    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf},
+    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf,...(adminToken?{'X-OMH-Admin-Token':adminToken}:{})},
     body:'{}',signal:AbortSignal.timeout(12000)});
    if(!response.ok){
     const text=await response.text().catch(()=> '');
@@ -101,6 +105,47 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
  },[local,refresh]);
+ const recordAction=async(action:{label:string;endpoint:string;body:RecordLike;admin?:boolean})=>{
+  if(!local||busy||!window.confirm(action.label+'?'))return;
+  const adminToken=action.admin?window.prompt('Enter the local dashboard administrator token:'):null;
+  if(action.admin&&!adminToken)return;
+  setBusy(true);setActionError('');
+  try{
+   const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
+   if(!session.ok)throw Error('Local session is not available.');
+   const payload=await session.json() as {csrf:string};
+   const headers:Record<string,string>={'Content-Type':'application/json','X-OMH-CSRF':payload.csrf};
+   if(adminToken)headers['X-OMH-Admin-Token']=adminToken;
+   const response=await fetch(action.endpoint,{method:'POST',headers,body:JSON.stringify(action.body),signal:AbortSignal.timeout(12000)});
+   if(!response.ok)throw Error('Runtime action rejected (HTTP '+response.status+').');
+   await refresh();
+  }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
+  finally{setBusy(false);}
+ };
+ function actionsFor(item:RecordLike){
+  const actions:{label:string;endpoint:string;body:RecordLike;admin?:boolean}[]=[];
+  if(!local)return actions;
+  const add=(label:string,endpoint:string,body:RecordLike,admin=false)=>{
+   if(!admin||state?.adminActionsAvailable)actions.push({label,endpoint,body,admin});
+  };
+  if(view==='Tasks'&&typeof item.id==='string'){
+   if(item.status==='queued')add('Cancel queued task','/api/tasks/cancel',{id:item.id});
+   if(item.status==='failed'&&item.kind==='workspace.read'&&typeof item.attempts==='number'&&item.attempts<3)add('Retry read','/api/tasks/retry',{id:item.id});
+  }
+  if(view==='Schedules'&&typeof item.id==='string'){
+   if(item.enabled===true)add('Pause schedule','/api/schedules/pause',{id:item.id});
+   if(item.enabled===false)add('Resume schedule (admin)','/api/schedules/resume',{id:item.id},true);
+  }
+  if(view==='Plugins'&&typeof item.name==='string'){
+   if(item.enabled===true)add('Disable plugin','/api/plugins/disable',{name:item.name});
+   if(item.enabled===false)add('Enable plugin (admin)','/api/plugins/enable',{name:item.name},true);
+  }
+  if(view==='Skills'&&typeof item.id==='string'&&item.status==='pending'){
+   add('Reject proposal','/api/skills/reject',{id:item.id});
+   add('Accept proposal (admin)','/api/skills/accept',{id:item.id},true);
+  }
+  return actions;
+ }
  const info=DATA[view];
  const entries=state?.[info.key];
  const list=Array.isArray(entries)?entries:[];
@@ -122,6 +167,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
    <span>These views require an OMH runtime. The model chat API is configured separately.</span>
   </div>:null}
+  {actionError&&<p role="alert">{actionError}</p>}
   {state&&<>{state.recovery?.warning&&<div className="runtime-offline" role="alert"><strong>State recovered</strong><p>{state.recovery.warning}</p></div>}
    {view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
    {['queued','running','completed','failed','cancelled'].map(status=><div key={status} className="runtime-metric"><span>{status}</span><strong>{state.counts?.[status]??0}</strong></div>)}
@@ -132,7 +178,6 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.name||'OpenMind Jailbreak Lab'}</strong>
       <p>{evidenceDetail}</p>
       {evidence.lastError&&<p>Last error: {evidence.lastError}</p>}
-      {actionError&&<p role="alert">{actionError}</p>}
       {!evidence.dbPath&&<p>Not registered. Enable it with the installer: OMJB_DB_PATH=&lt;path&gt; node scripts/install-omh-runtime.mjs --enable-omjb-evidence</p>}
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
@@ -140,7 +185,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
     {local&&<div className="evidence-actions">
      {evidence.enabled
       ?<button disabled={busy} onClick={()=>void evidenceAction('disable')}>Disable</button>
-      :<button disabled={busy||!evidence.dbPath} onClick={()=>void evidenceAction('enable')}>Enable</button>}
+      :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
     </div>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
@@ -154,6 +199,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      return <article className="runtime-record" key={field(item.id??item.name??index)}>
       <div><strong>{cardTitle(item,view)}</strong><p>{secondary(item)}</p></div>
       {status!=null&&<span className={'runtime-status '+normalizedStatus(status)}>{field(status)}</span>}
+      {actionsFor(item).length>0&&<div className="evidence-actions">{actionsFor(item).map(action=><button key={action.endpoint} disabled={busy||loading} onClick={()=>void recordAction(action)}>{action.label}</button>)}</div>}
      </article>;
     })}
    </section></>}
