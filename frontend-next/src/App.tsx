@@ -263,8 +263,6 @@ export function App(){
       </ul>}
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
-      <h3>Classic dashboard</h3>
-      <p>Prefer the previous interface? <a href="/classic">Open the classic dashboard</a>.</p>
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
    </Modal>}
