@@ -81,6 +81,24 @@ function createWindow(){
      const screenshot=await windowRef.webContents.capturePage();
      await writeFile(join(folder,'omh-chat-'+name+'.png'),screenshot.toPNG());
     }
+    if(process.env.OMH_DESKTOP_MCP_ACCEPTANCE==='1'){
+     const assert=require('node:assert/strict');
+     const status=async()=>await fetch(dashboardURL+'/api/plugins/omjb').then(r=>{assert.equal(r.status,200);return r.json();});
+     const before=await status();
+     assert.equal(before.connected,true);
+     assert.equal(before.state,'connected');
+     assert.deepEqual([...before.tools].sort(),['omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status']);
+     assert.ok(Number.isInteger(before.pid)&&before.pid>0);
+     assert.equal((await fetch(dashboardURL+'/classic')).status,404);
+     const session=await fetch(dashboardURL+'/api/session').then(r=>r.json());
+     const retry=await fetch(dashboardURL+'/api/plugins/omjb/retry',{method:'POST',headers:{'Content-Type':'application/json','X-OMH-CSRF':session.csrf},body:'{}'});
+     assert.equal(retry.status,200);
+     const after=await status();
+     assert.equal(after.connected,true);
+     assert.notEqual(after.pid,before.pid);
+     assert.throws(()=>process.kill(before.pid,0),{code:'ESRCH'});
+     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({connected:true,tools:after.tools,initialPid:before.pid,reconnectedPid:after.pid,legacyRoute:404}));
+    }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
    }catch(error){console.error('OMH screenshot capture failed:',error);app.exit(1);}
