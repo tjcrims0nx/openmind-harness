@@ -198,7 +198,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      return <article className="runtime-record" key={field(item.id??item.name??index)}>
       <div><strong>{cardTitle(item,view)}</strong><p>{secondary(item)}</p></div>
       {status!=null&&<span className={'runtime-status '+normalizedStatus(status)}>{field(status)}</span>}
-      {actionsFor(item).length>0&&<div className="evidence-actions">{actionsFor(item).map(action=><button key={action.endpoint} disabled={busy||loading} onClick={()=>void recordAction(action)}>{action.label}</button>)}</div>
+      {actionsFor(item).length>0&&<div className="evidence-actions">{actionsFor(item).map(action=><button key={action.endpoint} disabled={busy||loading} onClick={()=>void recordAction(action)}>{action.label}</button>)}</div>}
      </article>;
     })}
    </section></>}
