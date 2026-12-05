@@ -62,6 +62,22 @@ def run(page,width):
         expect(page.locator("#workspace-navigation")).to_be_hidden()
         expect(toggle).to_be_focused()
 
+    # Exercise rotation on the same page so draft and provider state must survive.
+    if width == 390:
+        page.locator("#message").fill("Rotation draft")
+        for w, h in [(844,390),(390,844),(390,320),(390,844)]:
+            page.set_viewport_size({"width":w,"height":h})
+            expect(page.locator("#message")).to_have_value("Rotation draft")
+            expect(page.locator("#chat-provider")).to_have_value("openai")
+            assert page.locator(".composer").evaluate("el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight+2}"), f"Composer clipped at {w}x{h}"
+            assert page.locator(".compose-row button").evaluate("el=>{const r=el.getBoundingClientRect();return r.bottom<=innerHeight+2 && r.right<=innerWidth+2}"), f"Send clipped at {w}x{h}"
+            page.get_by_role("button",name="Settings",exact=True).click()
+            expect(page.get_by_role("dialog")).to_be_visible()
+            page.keyboard.press("Escape")
+            expect(page.get_by_role("dialog")).to_have_count(0)
+            page.screenshot(path=str(OUT/f"omh-rotation-{w}x{h}.png"),full_page=True)
+        page.locator("#message").fill("")
+
     for label in ["Settings", "Connect"]:
         opener = page.get_by_role("button", name=label, exact=True)
         opener.focus()
