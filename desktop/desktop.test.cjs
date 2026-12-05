@@ -14,7 +14,10 @@ test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.match(main,/127\\\.0\\\.0\\\.1/);
  assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/modules'));
  assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/lib'));
- assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/dashboard'));
+ assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/plugins/omjb-mcp'));
+ assert.ok(!config.build.extraResources.some(x=>x.to==='omh-runtime/dashboard'));
+ assert.ok(existsSync(join(root,'plugins','omjb-mcp','server.mjs')));
+ assert.ok(existsSync(join(root,'plugins','omjb-mcp','query.py')));
  assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/scripts'));
 });
 test('renderer uses isolated sandbox and restricts navigations',()=>{
