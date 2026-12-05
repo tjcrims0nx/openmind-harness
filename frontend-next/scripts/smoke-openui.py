@@ -110,8 +110,15 @@ def run(page,width):
     expect(page.locator(".evidence-card .runtime-list-title strong")).to_have_text("OpenMind Jailbreak Lab")
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
     expect(page.get_by_text("5 read-only tools")).to_be_visible()
-    page.route("**/api/plugins/omjb/retry",lambda route:route.fulfill(status=200,json=async_state["evidenceMcp"]))
-    page.get_by_role("button",name="Retry connection").click()
+    page.on("dialog",lambda dialog: dialog.accept("fixture-admin-token") if dialog.type=="prompt" else dialog.accept())
+    def retry_evidence(route):
+        assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
+        route.fulfill(status=200,json=async_state["evidenceMcp"])
+    page.route("**/api/plugins/omjb/retry",retry_evidence)
+    with page.expect_response(lambda r:r.url.endswith("/api/plugins/omjb/retry") and r.request.method=="POST") as retry:
+        page.get_by_role("button",name="Retry connection").click()
+    assert retry.value.ok
+    expect(page.get_by_role("button",name="Retry connection")).to_be_enabled()
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
     # Unified local controls: confirmation, CSRF and per-action admin credentials.
     async_state["tasks"]=[{"id":"task-queued","kind":"workspace.read","status":"queued","attempts":0}]
@@ -122,7 +129,6 @@ def run(page,width):
             page.get_by_role("button",name="Toggle navigation").click()
         page.get_by_role("button",name=label,exact=True).click()
         expect(page.get_by_role("heading",name=label,exact=True)).to_be_visible()
-    page.on("dialog",lambda dialog: dialog.accept("fixture-admin-token") if dialog.type=="prompt" else dialog.accept())
     def cancel_task(route):
         assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
         assert "x-omh-admin-token" not in route.request.headers
@@ -131,6 +137,7 @@ def run(page,width):
         route.fulfill(status=200,json={"status":"cancelled"})
     page.route("**/api/tasks/cancel",cancel_task)
     navigate("Tasks")
+    page.get_by_role("button",name="Refresh").click()
     page.get_by_role("button",name="Cancel queued task",exact=True).click()
     expect(page.locator(".runtime-status.cancelled")).to_be_visible()
     expect(page.get_by_role("button",name="Cancel queued task",exact=True)).to_have_count(0)
