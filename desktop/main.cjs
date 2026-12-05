@@ -91,13 +91,23 @@ function createWindow(){
      assert.ok(Number.isInteger(before.pid)&&before.pid>0);
      assert.equal((await fetch(dashboardURL+'/classic')).status,404);
      const session=await fetch(dashboardURL+'/api/session').then(r=>r.json());
-     const retry=await fetch(dashboardURL+'/api/plugins/omjb/retry',{method:'POST',headers:{'Content-Type':'application/json','X-OMH-CSRF':session.csrf},body:'{}'});
+     const retry=await fetch(dashboardURL+'/api/plugins/omjb/retry',{method:'POST',headers:{'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf},body:'{}'});
      assert.equal(retry.status,200);
      const after=await status();
      assert.equal(after.connected,true);
      assert.notEqual(after.pid,before.pid);
      assert.throws(()=>process.kill(before.pid,0),{code:'ESRCH'});
-     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({connected:true,tools:after.tools,initialPid:before.pid,reconnectedPid:after.pid,legacyRoute:404}));
+     const action=async(name,admin)=>await fetch(dashboardURL+'/api/plugins/omjb/'+name,{method:'POST',headers:{'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf,...(admin?{'X-OMH-Admin-Token':admin}:{})},body:'{}'});
+     assert.equal((await action('disable')).status,200);
+     assert.equal((await status()).connected,false);
+     assert.equal((await action('enable')).status,403);
+     assert.equal((await status()).connected,false);
+     assert.equal((await action('enable',process.env.OMH_DASHBOARD_ADMIN_TOKEN)).status,200);
+     const enabled=await status();
+     assert.equal(enabled.connected,true);
+     assert.notEqual(enabled.pid,after.pid);
+     assert.throws(()=>process.kill(after.pid,0),{code:'ESRCH'});
+     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({connected:true,tools:after.tools,initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,unauthorizedEnable:403,legacyRoute:404}));
     }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
