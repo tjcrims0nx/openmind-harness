@@ -82,14 +82,16 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  },[local,token]);
  useEffect(()=>{void refresh();},[refresh]);
  const evidenceAction=useCallback(async(action:'enable'|'disable'|'retry')=>{
-  if(!local)return;
+  if(!local||!window.confirm(action==='enable'?'Enable read-only evidence MCP?':action==='disable'?'Disable evidence MCP?':'Retry evidence MCP connection?'))return;
+  const adminToken=action==='enable'?window.prompt('Enter the local dashboard administrator token:'):null;
+  if(action==='enable'&&!adminToken)return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
    if(!session.ok)throw Error('Local session is not available.');
    const payload=await session.json() as {csrf:string};
    const response=await fetch('/api/plugins/omjb/'+action,{method:'POST',
-    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf},
+    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf,...(adminToken?{'X-OMH-Admin-Token':adminToken}:{})},
     body:'{}',signal:AbortSignal.timeout(12000)});
    if(!response.ok){
     const text=await response.text().catch(()=> '');
@@ -176,7 +178,6 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.name||'OpenMind Jailbreak Lab'}</strong>
       <p>{evidenceDetail}</p>
       {evidence.lastError&&<p>Last error: {evidence.lastError}</p>}
-      {actionError&&<p role="alert">{actionError}</p>}
       {!evidence.dbPath&&<p>Not registered. Enable it with the installer: OMJB_DB_PATH=&lt;path&gt; node scripts/install-omh-runtime.mjs --enable-omjb-evidence</p>}
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
@@ -184,7 +185,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
     {local&&<div className="evidence-actions">
      {evidence.enabled
       ?<button disabled={busy} onClick={()=>void evidenceAction('disable')}>Disable</button>
-      :<button disabled={busy||!evidence.dbPath} onClick={()=>void evidenceAction('enable')}>Enable</button>}
+      :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
     </div>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
