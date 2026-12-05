@@ -112,7 +112,7 @@ jobs:
       - name: Build unified OpenUI for installed runtime
         working-directory: frontend-next
         run: |
-          npm ci --no-audit --no-fund
+          npm install --no-audit --no-fund
           npm run build
       - name: Exercise the installed dashboard
         timeout-minutes: 5
