@@ -113,7 +113,7 @@ export class EvidenceMcpClient{
    this.stopping=false;
    const {entry,managed}=await readEvidenceRegistration(this.configPath);
    this.entry=entry;
-   if(!entry||entry.enabled!==true){this.enabled=false;this.state='disabled';this.dbPath=null;return this.status();}
+   if(!entry||entry.enabled!==true){this.enabled=false;this.state='disabled';this.dbPath=managed?entry.environment?.OMJB_DB_PATH??null:null;return this.status();}
    if(!managed){this.enabled=true;this.state='failed';this.lastError='Existing omjb-evidence registration is not installer-managed; review it manually';return this.status();}
    this.enabled=true;
    this.dbPath=entry.environment?.OMJB_DB_PATH??null;
