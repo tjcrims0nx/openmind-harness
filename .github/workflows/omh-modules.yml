@@ -91,7 +91,7 @@ jobs:
         browser: [chromium, webkit]
     runs-on: ubuntu-24.04
     # WebKit also downloads Ubuntu packages, which can be slow on hosted mirrors.
-    timeout-minutes: ${{ matrix.browser == 'webkit' && 15 || 6 }}
+    timeout-minutes: ${{ matrix.browser == 'webkit' && 25 || 15 }}
     permissions:
       contents: read
     steps:
@@ -109,8 +109,13 @@ jobs:
       - name: Install WebKit and its system libraries
         if: matrix.browser == 'webkit'
         run: python -m playwright install --with-deps webkit
+      - name: Build unified OpenUI for installed runtime
+        working-directory: frontend-next
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
       - name: Exercise the installed dashboard
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           OMH_SMOKE_BROWSER: ${{ matrix.browser }}
         run: |
