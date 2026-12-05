@@ -28,8 +28,8 @@
     ],
     "extraResources": [
       {
-        "from": "../dashboard",
-        "to": "omh-runtime/dashboard"
+        "from": "../plugins/omjb-mcp",
+        "to": "omh-runtime/plugins/omjb-mcp"
       },
       {
         "from": "../frontend-next/dist",
