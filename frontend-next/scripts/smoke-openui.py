@@ -68,6 +68,7 @@ def run(page,width):
         page.keyboard.press("Enter")
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("button", name="Close", exact=True)).to_be_focused()
+        expect(dialog.locator('a[href="/classic"]')).to_have_count(0)
         page.keyboard.press("Tab")
         assert dialog.evaluate("el => el.contains(document.activeElement)")
         page.keyboard.press("Escape")
