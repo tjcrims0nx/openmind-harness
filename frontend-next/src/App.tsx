@@ -8,7 +8,7 @@ import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type Provider={id:string;label:string;model:string;available:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
@@ -188,7 +188,7 @@ export function App(){
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
     {MENU.map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
-      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋'][index]}</span>{item}
+      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
    <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
