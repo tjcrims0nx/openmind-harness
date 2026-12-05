@@ -32,18 +32,7 @@ async function readJson(request,limit=JSON_LIMIT){
  return value;
 }
 
-const ASSETS = [
-  ['/', 'index.html', 'text/html; charset=utf-8'],
-  ['/dashboard.css', 'dashboard.css', 'text/css; charset=utf-8'],
-  ['/app-icon.webp', 'app-icon.webp', 'image/webp'],
-  ['/orbit.webp', 'orbit.webp', 'image/webp'],
-  ['/orbitron.ttf', 'orbitron.ttf', 'font/ttf'],
-  ['/icons.svg', 'icons.svg', 'image/svg+xml'],
-  ['/dashboard.js', 'dashboard.js', 'text/javascript; charset=utf-8'],
-];
-// OpenUI is the primary interface; the classic dashboard stays at /classic.
-// The built OpenUI (frontend-next/dist) is read at startup when present; if
-// it is absent (not built yet) the classic dashboard remains the home page.
+// OpenUI is the only served workspace. API-only installations remain supported.
 const OPENUI_DIST = new URL('../frontend-next/dist/', import.meta.url);
 const OPENUI_TYPES = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.json':'application/json; charset=utf-8'};
 async function loadOpenUI() {
@@ -162,21 +151,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const csrf = randomBytes(32).toString('hex');
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
-  const classic = new Map(await Promise.all(ASSETS.map(async ([route, file, type]) => [
-    route, {type, body: await readFile(new URL(`../dashboard/${file}`, import.meta.url))},
-  ])));
-  // The classic dashboard is always available at /classic (and its assets
-  // keep their root paths so its absolute references still resolve).
-  // OpenUI is primary when built; without a built frontend the classic
-  // dashboard remains the home page.
-  const assets = new Map(classic);
-  assets.set('/classic', classic.get('/'));
-  for (const [route, entry] of classic) {
-    if (route !== '/') assets.set(`/classic${route}`, entry);
-  }
-  if (openui) {
-    for (const [route, entry] of openui) assets.set(route, entry);
-  }
+  const assets = openui || new Map();
   const server = createServer(async (request, response) => {
     function send(status, body, type = 'text/plain; charset=utf-8', headers = {}) {
       response.writeHead(status, {...HEADERS, ...headers, 'Content-Type': type});
@@ -331,13 +306,15 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         return send(500, 'Runtime state could not be read.');
       }
     }
-    const asset = assets.get(request.url);
+    const path = request.url.split('?')[0];
+    if (path === '/classic' || path.startsWith('/classic/')) return send(404, 'Not found');
+    if (path === '/' && !openui) return send(503, 'OpenUI frontend not built. Build frontend-next and reinstall the runtime.');
+    const asset = assets.get(path);
     if (asset) return send(200, asset.body, asset.type);
     // Single-page-app fallback: extensionless non-API paths render the
     // OpenUI shell so its client-side routing can take over. Paths with an
     // extension (missing assets) and /api/* still 404 so a browser never
     // gets HTML for a script or a mistyped API route.
-    const path = request.url.split('?')[0];
     if (openui && !path.startsWith('/api/') && !extname(path)) {
       return send(200, openui.get('/').body, 'text/html; charset=utf-8');
     }
