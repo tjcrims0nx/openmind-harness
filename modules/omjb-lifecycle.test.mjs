@@ -76,6 +76,20 @@ test('lifecycle stays disabled without an enabled registration',async t=>{
  assert.equal(entry,null);
 });
 
+test('disabled registered evidence retains database metadata and can be explicitly enabled',async t=>{
+ const {client,cleanup,configPath,db}=await fixture();
+ t.after(cleanup);
+ await setEvidenceEnabled(false,configPath);
+ const c=client();
+ const disabled=await c.start();
+ assert.equal(disabled.state,'disabled');
+ assert.equal(disabled.dbPath,db);
+ assert.equal(disabled.pid,null);
+ await setEvidenceEnabled(true,configPath);
+ assert.equal((await c.start()).state,'connected');
+ await c.stop();
+});
+
 test('lifecycle refuses a registration it does not manage',async t=>{
  const {client,cleanup}=await fixture({managed:false});
  t.after(cleanup);
