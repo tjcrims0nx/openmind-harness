@@ -69,9 +69,43 @@ jobs:
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
           $app = Join-Path $target 'OpenMind Harness.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP 'omh-mcp-fixture'
+          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+          $env:XDG_CONFIG_HOME = Join-Path $fixture 'config'
+          $env:OMH_WORKSPACE = Join-Path $fixture 'workspace'
+          $env:OMH_STATE_DIR = Join-Path $fixture 'state'
+          $env:OMJB_DB_PATH = Join-Path $fixture 'evidence.db'
+          $env:OMJB_PYTHON = (Get-Command python -ErrorAction Stop).Source
+          @'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
+          $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
+          $configDir = Join-Path $env:XDG_CONFIG_HOME 'opencode'
+          New-Item -ItemType Directory -Path $configDir -ErrorAction Stop | Out-Null
+          '{}' | Set-Content -Encoding utf8NoBOM (Join-Path $configDir 'opencode.json')
+          node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed' }
+          node ../scripts/install-omh-runtime.mjs --check
+          if ($LASTEXITCODE -ne 0) { throw 'MCP registration check failed' }
+          $bytes = New-Object byte[] 32
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $token = [Convert]::ToHexString($bytes)
+          Write-Output "::add-mask::$token"
+          $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
-            $gui = Start-Process $app -PassThru
+            New-Item -ItemType Directory -Path $env:OMH_DESKTOP_SCREENSHOT_DIR -Force | Out-Null
+            $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
             if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
             $recovery = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'openui-recovery.json') -Raw | ConvertFrom-Json
             if (-not $recovery.rendererCrash -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
@@ -80,6 +114,20 @@ jobs:
               if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
             }
           }
+            # Acceptance must produce evidence for each installed launch.
+          foreach ($launch in 'first', 'restart') {
+            $path = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch/mcp-acceptance.json"
+            if (-not (Test-Path $path)) { throw "Missing MCP acceptance evidence on $launch" }
+            $e = Get-Content $path -Raw | ConvertFrom-Json
+            $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
+            if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
+            if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
+          }
+          if ((Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash -ne $dbHash) { throw 'Evidence database changed' }
+          & $env:OMJB_PYTHON -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1].replace(chr(92),'/')+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'" $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence integrity check failed' }
+          Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
