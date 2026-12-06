@@ -69,6 +69,12 @@ jobs:
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
           $app = Join-Path $target 'OpenMind Harness.exe'
+          $bytes = New-Object byte[] 32
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $token = [Convert]::ToHexString($bytes)
+          Write-Output "::add-mask::$token"
+          $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
             $gui = Start-Process $app -PassThru
@@ -78,6 +84,17 @@ jobs:
               if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
             }
           }
+            # Acceptance must produce evidence for each installed launch.
+          foreach ($launch in 'first', 'restart') {
+            $path = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch/mcp-acceptance.json"
+            if (-not (Test-Path $path)) { throw "Missing MCP acceptance evidence on $launch" }
+            $e = Get-Content $path -Raw | ConvertFrom-Json
+            $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
+            if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
+            if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
+          }
+          Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
