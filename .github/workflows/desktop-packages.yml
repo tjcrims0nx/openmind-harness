@@ -89,6 +89,9 @@ jobs:
           '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
           if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
           $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
+          $configDir = Join-Path $env:XDG_CONFIG_HOME 'opencode'
+          New-Item -ItemType Directory -Path $configDir -ErrorAction Stop | Out-Null
+          '{}' | Set-Content -Encoding utf8NoBOM (Join-Path $configDir 'opencode.json')
           node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
           if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed' }
           node ../scripts/install-omh-runtime.mjs --check
