@@ -144,7 +144,7 @@ jobs:
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
           sudo apt-get install -y "${packages[0]}"
-          app=$(dpkg-deb -c "${packages[0]}" | awk '/\/opt\/.*\/openmind-harness-desktop$/ {sub(/^.* \.\//,"/"); print; exit}')
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           fixture=$(mktemp -d)
           export XDG_CONFIG_HOME="$fixture/config" OMH_WORKSPACE="$fixture/workspace" OMH_STATE_DIR="$fixture/state" OMJB_DB_PATH="$fixture/evidence.db"
