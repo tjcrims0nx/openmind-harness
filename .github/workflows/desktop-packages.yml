@@ -69,15 +69,63 @@ jobs:
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
           $app = Join-Path $target 'OpenMind Harness.exe'
+          $fixture = Join-Path $env:RUNNER_TEMP 'omh-mcp-fixture'
+          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+          $env:XDG_CONFIG_HOME = Join-Path $fixture 'config'
+          $env:OMH_WORKSPACE = Join-Path $fixture 'workspace'
+          $env:OMH_STATE_DIR = Join-Path $fixture 'state'
+          $env:OMJB_DB_PATH = Join-Path $fixture 'evidence.db'
+          $env:OMJB_PYTHON = (Get-Command python -ErrorAction Stop).Source
+          @'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
+          $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
+          $configDir = Join-Path $env:XDG_CONFIG_HOME 'opencode'
+          New-Item -ItemType Directory -Path $configDir -ErrorAction Stop | Out-Null
+          '{}' | Set-Content -Encoding utf8NoBOM (Join-Path $configDir 'opencode.json')
+          node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
+          if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed' }
+          node ../scripts/install-omh-runtime.mjs --check
+          if ($LASTEXITCODE -ne 0) { throw 'MCP registration check failed' }
+          $bytes = New-Object byte[] 32
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $token = [Convert]::ToHexString($bytes)
+          Write-Output "::add-mask::$token"
+          $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
-            $gui = Start-Process $app -PassThru
+            New-Item -ItemType Directory -Path $env:OMH_DESKTOP_SCREENSHOT_DIR -Force | Out-Null
+            $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
             if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
             foreach ($size in 'desktop', 'mobile') {
               $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
               if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
             }
           }
+            # Acceptance must produce evidence for each installed launch.
+          foreach ($launch in 'first', 'restart') {
+            $path = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch/mcp-acceptance.json"
+            if (-not (Test-Path $path)) { throw "Missing MCP acceptance evidence on $launch" }
+            $e = Get-Content $path -Raw | ConvertFrom-Json
+            $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
+            if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
+            if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
+          }
+          if ((Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash -ne $dbHash) { throw 'Evidence database changed' }
+          & $env:OMJB_PYTHON -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1].replace(chr(92),'/')+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'" $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence integrity check failed' }
+          Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
       - uses: actions/upload-artifact@v4
@@ -85,6 +133,64 @@ jobs:
         with:
           name: windows-installed-gui
           path: ${{ runner.temp }}/omh-installed-evidence/
+          if-no-files-found: warn
+      - name: Install and verify Linux DEB MCP lifecycle
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          packages=(../dist/desktop/*.deb)
+          test "${#packages[@]}" -eq 1
+          sudo apt-get install -y "${packages[0]}"
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
+          test -x "$app"
+          fixture=$(mktemp -d)
+          export XDG_CONFIG_HOME="$fixture/config" OMH_WORKSPACE="$fixture/workspace" OMH_STATE_DIR="$fixture/state" OMJB_DB_PATH="$fixture/evidence.db"
+          export OMJB_PYTHON=$(command -v python3)
+          python3 - "$OMJB_DB_PATH" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);""")
+          PY
+          hash=$(sha256sum "$OMJB_DB_PATH")
+          mkdir -p "$XDG_CONFIG_HOME/opencode"
+          echo '{}' > "$XDG_CONFIG_HOME/opencode/opencode.json"
+          node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
+          node ../scripts/install-omh-runtime.mjs --check
+          export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          for launch in first restart; do
+            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
+            mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
+            timeout 90 xvfb-run -a "$app" --disable-gpu
+            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              e=json.load(f)
+          assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
+          assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
+          assert all(p>0 for p in pids) and len(set(pids))==3
+          PY
+          done
+          test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
+          python3 - "$OMJB_DB_PATH" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
+              assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+          PY
+      - uses: actions/upload-artifact@v4
+        if: matrix.target == 'linux' && always()
+        with:
+          name: linux-installed-mcp
+          path: ${{ runner.temp }}/omh-linux-evidence/
           if-no-files-found: warn
       - name: Upload unsigned desktop installers
         uses: actions/upload-artifact@v4
