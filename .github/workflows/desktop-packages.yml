@@ -108,7 +108,7 @@ jobs:
             $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
             if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
             $recovery = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'openui-recovery.json') -Raw | ConvertFrom-Json
-            if (-not $recovery.rendererCrash -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
+            if (-not $recovery.rendererCrash -or -not $recovery.replacedWindow -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
             foreach ($size in 'desktop', 'mobile') {
               $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
               if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
@@ -176,7 +176,7 @@ jobs:
           import json, sys
           with open(sys.argv[1]) as f:
               e=json.load(f)
-          assert all(e[k] is True for k in ("rendererCrash","recoveryPage","retry","sameRuntime")) and e["legacyRoute"] == 404
+          assert all(e[k] is True for k in ("rendererCrash","replacedWindow","recoveryPage","retry","sameRuntime")) and e["legacyRoute"] == 404
           PY
             python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
           import json, sys
