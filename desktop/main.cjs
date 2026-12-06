@@ -4,7 +4,7 @@
 const {app,BrowserWindow,Menu,shell,dialog,nativeImage}=require('electron');
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
-const {mkdirSync,existsSync}=require('node:fs');
+const {mkdirSync,existsSync,rmSync}=require('node:fs');
 const {writeFile}=require('node:fs/promises');
 const {createInterface}=require('node:readline');
 
@@ -68,6 +68,9 @@ function createWindow(){
    try{
     const folder=resolve(process.env.OMH_DESKTOP_SCREENSHOT_DIR);
     mkdirSync(folder,{recursive:true});
+    // Clear stale acceptance evidence before this launch: a previous run's
+    // mcp-acceptance.json must never be mistaken for this launch's result.
+    rmSync(join(folder,'mcp-acceptance.json'),{force:true});
     await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
      const deadline=Date.now()+5000;
      const timer=setInterval(()=>{
@@ -107,7 +110,21 @@ function createWindow(){
      assert.equal(enabled.connected,true);
      assert.notEqual(enabled.pid,after.pid);
      assert.throws(()=>process.kill(after.pid,0),{code:'ESRCH'});
-     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({connected:true,tools:after.tools,initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,unauthorizedEnable:403,legacyRoute:404}));
+     // Reached only after both process.kill(pid,0) ESRCH assertions above,
+     // so both superseded MCP processes are proven terminated, not merely
+     // replaced. commitSha/packageSha256 associate this evidence with the
+     // exact candidate and installer; they are null when the launcher did
+     // not supply them (Electron-from-source runs have no package hash).
+     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({
+      connected:true,
+      tools:[...after.tools].sort(),
+      initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,
+      pidsPositiveDistinct:Number.isInteger(before.pid)&&before.pid>0&&Number.isInteger(after.pid)&&after.pid>0&&Number.isInteger(enabled.pid)&&enabled.pid>0&&before.pid!==after.pid&&after.pid!==enabled.pid&&before.pid!==enabled.pid,
+      oldPidsTerminated:true,
+      unauthorizedEnable:403,legacyRoute:404,
+      commitSha:process.env.GITHUB_SHA||process.env.OMH_DESKTOP_ACCEPTANCE_COMMIT_SHA||null,
+      packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256||null
+     }));
     }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
