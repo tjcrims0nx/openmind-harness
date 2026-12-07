@@ -74,10 +74,12 @@ with open(sys.argv[1]) as file:
 primary = config["model"].split("/", 1)[1]
 # Live CI must test the real pinned default, never silently swap to another
 # candidate after a timeout. A fallback would disguise a broken installation.
-models = [primary]
-for model in models:
+import time
+
+# Retry transient provider failures only; preserve the exact pinned model.
+for attempt in range(3):
     url = "https://generativelanguage.googleapis.com/v1beta/models/"
-    url += urllib.parse.quote(model, safe="") + ":generateContent"
+    url += urllib.parse.quote(primary, safe="") + ":generateContent"
     request = urllib.request.Request(
         url,
         data=json.dumps({"contents": [{"parts": [{"text": "Reply with OK."}]}],
@@ -85,26 +87,24 @@ for model in models:
         headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"], "Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(request, timeout=25) as response:
+        with urllib.request.urlopen(request, timeout=15) as response:
             if not json.load(response).get("candidates"):
-                sys.exit(f"Gemini returned no generation candidates for {model}")
+                sys.exit(f"Gemini returned no generation candidates for {primary}")
     except urllib.error.HTTPError as error:
-        print(f"Gemini generation preflight for {model} failed (HTTP {error.code}).", flush=True)
-        if error.code in (429, 503):
-            continue
-        raise SystemExit(1)
+        print(f"Gemini generation preflight attempt {attempt + 1}/3 failed (HTTP {error.code}).", flush=True)
+        if error.code not in (429, 500, 502, 503, 504):
+            raise SystemExit(1)
     except (TimeoutError, urllib.error.URLError) as error:
-        print(f"Gemini generation preflight for {model} failed ({type(error).__name__}).", flush=True)
-        continue
+        print(f"Gemini generation preflight attempt {attempt + 1}/3 failed ({type(error).__name__}).", flush=True)
     except (OSError, ValueError) as error:
         sys.exit(f"Gemini generation preflight failed ({type(error).__name__})")
-    config["model"] = config["small_model"] = f"google/{model}"
-    with open(sys.argv[1], "w") as file:
-        json.dump(config, file)
-    print(f"Pinned default Gemini generated a response with {model}.", flush=True)
-    break
+    else:
+        print(f"Pinned default Gemini generated a response with {primary}.", flush=True)
+        break
+    if attempt < 2:
+        time.sleep(5 * (2 ** attempt))
 else:
-    sys.exit(f"Pinned default Gemini model {primary} was unavailable for generation.")
+    sys.exit(f"Pinned default Gemini model {primary} was unavailable after three attempts.")
 PY
 fi
 
