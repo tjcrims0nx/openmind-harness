@@ -298,7 +298,10 @@ function createWindow({recovery=false}={}){
      assert.equal((await status()).connected,false);
      assert.equal((await action('enable')).status,403);
      assert.equal((await status()).connected,false);
-     const wrongAdmin=admin==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
+     // Use a distinct random credential, not the audit chain's zero genesis hash.
+     let wrongAdmin;
+     do { wrongAdmin=require('node:crypto').randomBytes(32).toString('hex'); }
+     while(wrongAdmin===admin||wrongAdmin==='0'.repeat(64));
      assert.equal((await action('enable',wrongAdmin)).status,403,'Invalid administrator token must be rejected');
      assert.equal((await status()).connected,false,'Invalid administrator token must not enable MCP');
      console.log('OMH CI MCP authorization matrix and administrator credential non-disclosure passed');
