@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,writeFile,readFile,rm,lstat} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,lstat,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -40,7 +40,7 @@ try{
  const native=JSON.parse(nativeBytes.toString('utf8')).mcp['omjb-evidence'];
  assert.equal(native.enabled,false);
  assert.deepEqual(native.command,[process.execPath,join(dest,'plugins','omjb-mcp','server.mjs')]);
- assert.equal(native.environment.OMJB_DB_PATH,db);
+ assert.equal(native.environment.OMJB_DB_PATH,await realpath(db));
  run(process.execPath,[provision,db],{fail:true});
  assert.deepEqual(await readFile(nativePath),nativeBytes);
  run(process.execPath,[migrate],{fail:true});
