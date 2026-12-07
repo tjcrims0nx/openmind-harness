@@ -393,7 +393,9 @@ function createWindow({recovery=false}={}){
      assert.deepEqual(newEvents.map(e=>e.phase),['attempted','denied',...calls.flatMap(()=>['attempted','permitted','completed'])]);
      assert.equal(auditState.count-priorCount,17);
      assert.ok(newEvents.every(e=>/^[a-f0-9]{64}$/.test(e.args_digest)));
-     assert.ok(!rawAudit.includes(admin)&&!rawAudit.includes(wrongAdmin)&&!rawAudit.includes('unexpected'));
+     assert.ok(!rawAudit.includes(admin),'Audit contains valid administrator token');
+     assert.ok(!rawAudit.includes(wrongAdmin),'Audit contains rejected administrator token');
+     assert.ok(!rawAudit.includes('unexpected'),'Audit contains unexpected argument marker');
      assert.equal((await status()).pid,uiEnabled.pid,'Evidence calls must not create a second server');
      console.log('OMH CI installed audited MCP tool acceptance passed (five real read-only tools)');
 
