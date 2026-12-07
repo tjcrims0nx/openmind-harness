@@ -562,3 +562,37 @@ test('repeated heartbeat timeouts stop at the configured retry limit',async t=>{
  assert.equal(c.status().state,'failed');
  await c.stop();
 });
+
+test('real supervised MCP calls enforce per-call permission, audit integrity and read-only evidence',async t=>{
+ const {client,cleanup,root,configPath,db}=await fixture();
+ t.after(cleanup);
+ let python;
+ for(const candidate of ['python3','python']){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python is required for this real evidence integration test');
+ const config=JSON.parse(await readFile(configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(configPath,JSON.stringify(config));
+ execFileSync(python,['-c',
+  "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('CREATE TABLE runs(id INTEGER PRIMARY KEY); CREATE TABLE results(id INTEGER PRIMARY KEY); INSERT INTO runs VALUES(1); INSERT INTO results VALUES(1);'); c.close()",db],{timeout:5000});
+ const original=await readFile(db);
+ const c=client();
+ assert.equal((await c.start()).connected,true);
+ const pid=c.status().pid;
+ const auditPath=join(root,'opencode','omh-evidence-audit','calls.jsonl');
+ const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>false}),{code:'EVIDENCE_DENIED'});
+ await assert.rejects(c.callEvidence('omjb_status',{extra:1},{authorize:()=>true}),{code:'EVIDENCE_INVALID'});
+ await assert.rejects(c.callEvidence('unknown_tool',{}, {authorize:()=>true}),{code:'EVIDENCE_INVALID'});
+ const value=await c.callEvidence('omjb_status',{}, {authorize:()=>true});
+ assert.deepEqual(value,{configured:true,runs:1,observations:1,read_only:true});
+ assert.equal(c.status().pid,pid);
+ const raw=await readFile(auditPath,'utf8');
+ assert.equal(verifyJournal(raw).count,9);
+ assert.deepEqual(raw.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),['attempted','denied','attempted','denied','attempted','denied','attempted','permitted','completed']);
+ assert.ok(!raw.includes('extra')&&!raw.includes('unknown_tool'));
+ await writeFile(auditPath,raw.replace('"attempted"','"completed"'));
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/Audit integrity failure/);
+ assert.deepEqual(await readFile(db),original);
+});

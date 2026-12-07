@@ -170,7 +170,7 @@ export class EvidenceMcpClient{
   return runAuthorizedEvidence({configPath:this.configPath,database:this.dbPath,name,args,authorize,
    dispatch:async(tool,snapshot)=>{
     const {entry,managed}=await readEvidenceRegistration(this.configPath);
-    if(!managed||entry?.enabled!==true||this.child!==child||!this.connected||this.stopping)
+    if(!managed||entry?.enabled!==true||JSON.stringify(entry.command)!==JSON.stringify(this.entry?.command)||entry.environment?.OMJB_DB_PATH!==this.dbPath||this.child!==child||!this.connected||this.stopping)
      throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
     return this.#request('tools/call',{name:tool,arguments:snapshot});
    }});

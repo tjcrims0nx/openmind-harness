@@ -121,6 +121,7 @@ jobs:
             $e = Get-Content $path -Raw | ConvertFrom-Json
             $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
             if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            if ($e.auditedEvidenceCalls -ne 5 -or $e.auditEventsAdded -ne 17 -or -not $e.invalidArgumentsDenied -or -not $e.unauthorizedCallsDenied) { throw "Audited MCP tool acceptance failed on $launch" }
             $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
             if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
           }
@@ -184,6 +185,7 @@ jobs:
               e=json.load(f)
           assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
           assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
           pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
           assert all(p>0 for p in pids) and len(set(pids))==3
           PY
