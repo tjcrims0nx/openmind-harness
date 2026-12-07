@@ -1,7 +1,7 @@
 'use strict';
 // OpenMind Harness — cross-platform desktop shell.
 // Only the bundled 127.0.0.1 dashboard is loaded into the renderer.
-const {app,BrowserWindow,Menu,shell,dialog,nativeImage}=require('electron');
+const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
 const {mkdirSync,existsSync}=require('node:fs');
@@ -13,8 +13,61 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
+// Deliberately process-memory only: no transcript files, tokens or provider
+// credentials are stored. The snapshot is discarded on application exit.
+let chatCheckpoint=null;
+function isWorkspaceSender(event){
+ const target=windowRef;
+ if(quitting||!dashboardURL||!target||target.isDestroyed()||event.sender!==target.webContents)return false;
+ const sender=event.senderFrame;
+ const main=target.webContents.mainFrame;
+ // WebFrameMain wrappers are not guaranteed to preserve JS object identity.
+ // Compare the native frame identity, and independently require the exact
+ // committed local workspace URL on both frames. No subframe or recovery
+ // document may access the checkpoint.
+ return Boolean(sender&&main&&Number.isInteger(sender.processId)&&
+  Number.isInteger(sender.routingId)&&sender.processId===main.processId&&
+  sender.routingId===main.routingId&&sender.parent===null&&
+  sender.url===dashboardURL+'/'&&main.url===dashboardURL+'/');
+}
+function validatedChatCheckpoint(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||
+    Object.keys(value).sort().join(',')!=='draft,history,providerId'||
+    typeof value.draft!=='string'||value.draft.length>8000||
+    typeof value.providerId!=='string'||value.providerId.length>128||
+    !Array.isArray(value.history)||value.history.length>256)return null;
+ const history=[];
+ let length=value.draft.length;
+ for(const message of value.history){
+  if(!message||typeof message!=='object'||Array.isArray(message)||
+     Object.keys(message).some(k=>!['role','content','incomplete'].includes(k))||
+     !['user','assistant'].includes(message.role)||typeof message.content!=='string'||
+     message.content.length>128000||
+     (message.incomplete!==undefined&&typeof message.incomplete!=='boolean'))return null;
+  length+=message.content.length;
+  if(length>1000000)return null;
+  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{})});
+ }
+ return {providerId:value.providerId,draft:value.draft,history};
+}
+ipcMain.on('omh:chat-checkpoint:read',event=>{
+ event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
+});
+ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
+ // Setting returnValue sends the synchronous IPC response immediately.
+ // Decide authorization and validation before replying, exactly once.
+ let accepted=false;
+ if(isWorkspaceSender(event)){
+  const snapshot=validatedChatCheckpoint(value);
+  if(snapshot!==null){
+   chatCheckpoint=snapshot;
+   accepted=true;
+  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
+ }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
+ event.returnValue=accepted;
+});
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
- '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. Unsaved conversation text may be lost.</p></main>'
+ '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. The last stable chat checkpoint can be restored; in-progress replies may be lost.</p></main>'
 );
 function showRendererRecovery(target){
  if(quitting||!target||target.isDestroyed())return;
@@ -92,6 +145,7 @@ function createWindow({recovery=false}={}){
   show:false,autoHideMenuBar:process.platform!=='darwin',
   webPreferences:{
    nodeIntegration:false,contextIsolation:true,sandbox:true,
+   preload:join(__dirname,'chat-preload.cjs'),
    webSecurity:true,allowRunningInsecureContent:false,
    devTools:process.env.OMH_DESKTOP_DEVTOOLS==='1'
   }
@@ -168,6 +222,27 @@ function createWindow({recovery=false}={}){
     };
     const beforeURL=dashboardURL;
     const beforeRuntime=runtime.pid;
+    // Synthetic transcript is checkpoint test data, not a simulated MCP
+    // result or provider invocation. Exercise real React rendering and input.
+    const fixture={providerId:'',draft:'',history:[
+     {role:'user',content:'Checkpoint fixture question'},
+     {role:'assistant',content:'Checkpoint fixture answer'}
+    ]};
+    assert.equal(await windowRef.webContents.executeJavaScript(
+     'window.omhDesktopChat.write('+JSON.stringify(fixture)+')'),true,'Valid top-level checkpoint must be accepted');
+    assert.equal(await windowRef.webContents.executeJavaScript(
+     'window.omhDesktopChat.write({...'+JSON.stringify(fixture)+',token:"not-a-real-secret"})'),false);
+    await windowRef.loadURL(beforeURL);
+    await waitFor(()=>windowRef.webContents.executeJavaScript(
+     "document.querySelector('.message.user')?.textContent.includes('Checkpoint fixture question') && document.querySelector('.message.assistant')?.textContent.includes('Checkpoint fixture answer')"),
+     'Stored transcript did not render');
+    await windowRef.webContents.executeJavaScript(`(()=>{
+     const field=document.querySelector('#message');
+     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Unsaved checkpoint draft');
+     field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await waitFor(()=>windowRef.webContents.executeJavaScript(
+     "window.omhDesktopChat.read()?.draft === 'Unsaved checkpoint draft'"),'React draft checkpoint missing');
     const crashedWindow=windowRef;
     const beforeCrashCount=rendererCrashCount;
     const rendererPid=crashedWindow.webContents.getOSProcessId();
@@ -183,6 +258,8 @@ function createWindow({recovery=false}={}){
      windowRef.webContents.executeJavaScript("document.querySelector('h1')?.textContent === 'OpenUI unavailable' && !document.querySelector('.composer')"),
      'Renderer crash did not display OpenUI recovery');
     assert.notEqual(windowRef.webContents.getOSProcessId(),rendererPid,'Recovery must use a fresh renderer');
+    assert.equal(await windowRef.webContents.executeJavaScript('window.omhDesktopChat.read()'),null);
+    assert.equal(await windowRef.webContents.executeJavaScript('window.omhDesktopChat.write('+JSON.stringify({providerId:'',draft:'unauthorized',history:[]})+')'),false);
     const recoveryFrame=await windowRef.webContents.capturePage();
     await writeFile(join(folder,'omh-openui-recovery.png'),recoveryFrame.toPNG());
     const retryMenu=Menu.getApplicationMenu().getMenuItemById('retry-openui');
@@ -191,9 +268,12 @@ function createWindow({recovery=false}={}){
     await waitFor(()=>windowRef.webContents.getURL()===beforeURL+'/'&&
      windowRef.webContents.executeJavaScript("!!document.querySelector('#root .composer')"),
      'Retry did not restore OpenUI');
+    await waitFor(()=>windowRef.webContents.executeJavaScript(
+     "document.querySelector('#message')?.value === 'Unsaved checkpoint draft' && document.querySelector('.message.user')?.textContent.includes('Checkpoint fixture question') && document.querySelector('.message.assistant')?.textContent.includes('Checkpoint fixture answer')"),
+     'Recovered chat or draft missing');
     assert.equal(runtime.pid,beforeRuntime,'Recovery must not restart runtime');
     assert.equal((await fetch(beforeURL+'/classic')).status,404);
-    await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,legacyRoute:404}));
+    await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,chatRestored:true,draftRestored:true,recoveryAccessDenied:true,legacyRoute:404}));
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
    }catch(error){console.error('OMH screenshot capture failed:',error);app.exit(1);}

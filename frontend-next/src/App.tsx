@@ -7,6 +7,15 @@ import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
+type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
+type DesktopCheckpoint={read:()=>DesktopSnapshot|null;write:(snapshot:DesktopSnapshot)=>boolean};
+function desktopCheckpoint():DesktopCheckpoint|undefined{
+ return (window as Window & {omhDesktopChat?:DesktopCheckpoint}).omhDesktopChat;
+}
+function restoreDesktopChat():DesktopSnapshot|null{
+ try{return desktopCheckpoint()?.read()??null;}catch{return null;}
+}
+
 type Provider={id:string;label:string;model:string;available:boolean};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
@@ -40,13 +49,23 @@ function Modal({title, onDismiss, children}: {title: string; onDismiss: () => vo
 
 export function App(){
  const local=sameOriginChat();
+ const [restored]=useState(restoreDesktopChat);
+ const [checkpointError,setCheckpointError]=useState(false);
  const [token,setToken]=useState('');
  const [tokenDraft,setTokenDraft]=useState('');
  const [providers,setProviders]=useState<Provider[]>([]);
- const [providerId,setProviderId]=useState('');
- const [draft,setDraft]=useState('');
- const [history,setHistory]=useState<TranscriptMessage[]>([]);
+ const [providerId,setProviderId]=useState(restored?.providerId??'');
+ const [draft,setDraft]=useState(restored?.draft??'');
+ const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ useLayoutEffect(()=>{
+  const checkpoint=desktopCheckpoint();
+  // Keep the last stable transcript and pre-send draft during an in-flight
+  // request. A renderer restart never resubmits a provider request.
+  if(!checkpoint||busy)return;
+  try{setCheckpointError(!checkpoint.write({providerId,draft,history}));}
+  catch{setCheckpointError(true);}
+ },[providerId,draft,history,busy]);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
@@ -238,6 +257,7 @@ export function App(){
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
+     {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
