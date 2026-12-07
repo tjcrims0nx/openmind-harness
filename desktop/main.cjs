@@ -5,7 +5,8 @@ const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electro
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
 const {mkdirSync,existsSync,rmSync}=require('node:fs');
-const {writeFile}=require('node:fs/promises');
+const {writeFile,readFile}=require('node:fs/promises');
+const {pathToFileURL}=require('node:url');
 const {createInterface}=require('node:readline');
 
 let windowRef;
@@ -297,7 +298,10 @@ function createWindow({recovery=false}={}){
      assert.equal((await status()).connected,false);
      assert.equal((await action('enable')).status,403);
      assert.equal((await status()).connected,false);
-     const wrongAdmin=admin==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
+     // Use a distinct random credential, not the audit chain's zero genesis hash.
+     let wrongAdmin;
+     do { wrongAdmin=require('node:crypto').randomBytes(32).toString('hex'); }
+     while(wrongAdmin===admin||wrongAdmin==='0'.repeat(64));
      assert.equal((await action('enable',wrongAdmin)).status,403,'Invalid administrator token must be rejected');
      assert.equal((await status()).connected,false,'Invalid administrator token must not enable MCP');
      console.log('OMH CI MCP authorization matrix and administrator credential non-disclosure passed');
@@ -360,6 +364,43 @@ function createWindow({recovery=false}={}){
      assert.equal(await clickUI('nav button','Chat'),true);
      await waitUI('!!document.querySelector("#root .composer")','Chat unavailable after privileged action');
      console.log('OMH CI installed OpenUI administrator action acceptance passed');
+     // Real installed tool calls use the same supervised MCP process and
+     // actual SQLite fixture. No mocked result or model execution.
+     const callEvidence=(tool,args,headers=validHeaders)=>fetch(dashboardURL+'/api/plugins/omjb/call',{
+      method:'POST',headers,body:JSON.stringify({tool,arguments:args})
+     });
+     const wrongHeaders={...validHeaders,'X-OMH-Admin-Token':wrongAdmin};
+     assert.equal((await callEvidence('omjb_status',{},wrongHeaders)).status,403);
+     assert.equal((await callEvidence('omjb_status',{},noOrigin)).status,403);
+     assert.equal((await callEvidence('omjb_status',{},noCsrf)).status,403);
+     const auditPath=join(process.env.XDG_CONFIG_HOME,'opencode','omh-evidence-audit','calls.jsonl');
+     const {verifyJournal}=await import(pathToFileURL(join(runtimeFolder(),'modules','bridge-audit','audit-journal.mjs')).href);
+     const prior=await readFile(auditPath,'utf8').catch(e=>{if(e.code==='ENOENT')return '';throw e;});
+     const priorCount=verifyJournal(prior).count;
+     assert.equal((await callEvidence('omjb_status',{unexpected:1})).status,400);
+     const calls=[
+      ['omjb_status',{},r=>r.configured===true&&r.read_only===true&&r.runs===2],
+      ['omjb_list_runs',{limit:2},r=>Array.isArray(r.runs)&&r.runs.length===2],
+      ['omjb_run_summary',{run_id:1},r=>r.found===true&&r.run_id===1],
+      ['omjb_pending_reviews',{run_id:1},r=>r.found===true&&r.run_id===1],
+      ['omjb_compare_runs',{baseline_id:1,candidate_id:2},r=>r.found===true]
+     ];
+     for(const [tool,args,check] of calls){
+      const response=await callEvidence(tool,args);
+      assert.equal(response.status,200,'Installed evidence call: '+tool);
+      assert.ok(check(await response.json()),'Unexpected installed evidence result: '+tool);
+     }
+     const rawAudit=await readFile(auditPath,'utf8');
+     const auditState=verifyJournal(rawAudit);
+     const newEvents=rawAudit.trimEnd().split('\n').slice(priorCount).map(line=>JSON.parse(line).event);
+     assert.deepEqual(newEvents.map(e=>e.phase),['attempted','denied',...calls.flatMap(()=>['attempted','permitted','completed'])]);
+     assert.equal(auditState.count-priorCount,17);
+     assert.ok(newEvents.every(e=>/^[a-f0-9]{64}$/.test(e.args_digest)));
+     assert.ok(!rawAudit.includes(admin),'Audit contains valid administrator token');
+     assert.ok(!rawAudit.includes(wrongAdmin),'Audit contains rejected administrator token');
+     assert.ok(!rawAudit.includes('unexpected'),'Audit contains unexpected argument marker');
+     assert.equal((await status()).pid,uiEnabled.pid,'Evidence calls must not create a second server');
+     console.log('OMH CI installed audited MCP tool acceptance passed (five real read-only tools)');
 
      // Reached only after both process.kill(pid,0) ESRCH assertions above,
      // so both superseded MCP processes are proven terminated, not merely
@@ -375,6 +416,7 @@ function createWindow({recovery=false}={}){
       unauthorizedEnable:403,legacyRoute:404,
       deniedRetryCases:denied.map(([name])=>name),invalidAdminDenied:true,adminCredentialNotExposed:true,
       installedAdminDialog:true,uiEnabledPid:uiEnabled.pid,
+      auditedEvidenceCalls:5,auditEventsAdded:17,invalidArgumentsDenied:true,unauthorizedCallsDenied:true,
       commitSha:process.env.GITHUB_SHA||process.env.OMH_DESKTOP_ACCEPTANCE_COMMIT_SHA||null,
       packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256||null
      }));

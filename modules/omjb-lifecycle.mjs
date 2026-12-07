@@ -15,6 +15,7 @@ import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join,resolve,dirname} from 'node:path';
 import {homedir} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
+import {runAuthorizedEvidence} from './omjb-authorized.mjs';
 
 export const EVIDENCE_TOOLS=['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'];
 export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
@@ -160,6 +161,19 @@ export class EvidenceMcpClient{
    }
    return this.status();
   }finally{this.starting=false;}
+ }
+ // Trusted host only: this is not a model-facing tool. Keep the existing
+ // process lifecycle and dispatch through its one connected child.
+ async callEvidence(name,args,{authorize}={}){
+  const child=this.child;
+  if(!child||!this.connected||this.stopping)throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
+  return runAuthorizedEvidence({configPath:this.configPath,database:this.dbPath,name,args,authorize,
+   dispatch:async(tool,snapshot)=>{
+    const {entry,managed}=await readEvidenceRegistration(this.configPath);
+    if(!managed||entry?.enabled!==true||JSON.stringify(entry.command)!==JSON.stringify(this.entry?.command)||entry.environment?.OMJB_DB_PATH!==this.dbPath||this.child!==child||!this.connected||this.stopping)
+     throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
+    return this.#request('tools/call',{name:tool,arguments:snapshot});
+   }});
  }
  async retry(){
   this.restarts=0;
