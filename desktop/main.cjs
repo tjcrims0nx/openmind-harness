@@ -18,10 +18,17 @@ let rendererCrashCount=0;
 let chatCheckpoint=null;
 function isWorkspaceSender(event){
  const target=windowRef;
- return Boolean(!quitting&&dashboardURL&&target&&!target.isDestroyed()&&
-  event.sender===target.webContents&&event.senderFrame&&
-  event.senderFrame===target.webContents.mainFrame&&
-  event.senderFrame.url===dashboardURL+'/');
+ if(quitting||!dashboardURL||!target||target.isDestroyed()||event.sender!==target.webContents)return false;
+ const sender=event.senderFrame;
+ const main=target.webContents.mainFrame;
+ // WebFrameMain wrappers are not guaranteed to preserve JS object identity.
+ // Compare the native frame identity, and independently require the exact
+ // committed local workspace URL on both frames. No subframe or recovery
+ // document may access the checkpoint.
+ return Boolean(sender&&main&&Number.isInteger(sender.processId)&&
+  Number.isInteger(sender.routingId)&&sender.processId===main.processId&&
+  sender.routingId===main.routingId&&sender.parent===null&&
+  sender.url===dashboardURL+'/'&&main.url===dashboardURL+'/');
 }
 function validatedChatCheckpoint(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||
@@ -217,7 +224,7 @@ function createWindow({recovery=false}={}){
      {role:'assistant',content:'Checkpoint fixture answer'}
     ]};
     assert.equal(await windowRef.webContents.executeJavaScript(
-     'window.omhDesktopChat.write('+JSON.stringify(fixture)+')'),true);
+     'window.omhDesktopChat.write('+JSON.stringify(fixture)+')'),true,'Valid top-level checkpoint must be accepted');
     assert.equal(await windowRef.webContents.executeJavaScript(
      'window.omhDesktopChat.write({...'+JSON.stringify(fixture)+',token:"not-a-real-secret"})'),false);
     await windowRef.loadURL(beforeURL);
