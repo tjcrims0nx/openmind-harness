@@ -106,14 +106,29 @@ def run(root):
                 page.set_viewport_size({"width":width,"height":800})
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), width
             page.set_viewport_size({"width":1280,"height":720})
-            page.on("dialog",lambda dialog: dialog.accept("test-only-admin-token-00000000000000000000") if dialog.type=="prompt" else dialog.accept())
-            def action(label, endpoint, record=None):
+            # Browser-native prompt/confirm are unsupported in Electron. The
+            # real OpenUI controls must use the same in-app dialog everywhere.
+            unexpected_dialogs=[]
+            def reject_native_dialog(dialog):
+                unexpected_dialogs.append(dialog.type)
+                dialog.dismiss()
+            page.on("dialog",reject_native_dialog)
+            def action(label, endpoint, record=None, token=None, expected=200):
                 scope=record if record is not None else page
                 button=scope.get_by_role("button",name=label,exact=True)
                 expect(button).to_be_visible()
+                button.click()
+                dialog=page.get_by_role("dialog")
+                expect(dialog).to_be_visible()
+                if "(admin)" in label:
+                    field=dialog.get_by_label("Local administrator token")
+                    expect(field).to_have_attribute("type","password")
+                    field.fill(token if token is not None else "test-only-admin-token-00000000000000000000")
                 with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method=="POST") as response:
-                    button.click()
-                assert response.value.ok, response.value.status
+                    dialog.get_by_role("button",name="Confirm action").click()
+                assert response.value.status == expected, response.value.status
+                expect(dialog).to_have_count(0)
+                assert not unexpected_dialogs
             navigate(page,"Tasks")
             failed=next(t for t in cli("task:list") if t["status"]=="failed")
             record=page.locator(".runtime-record").filter(has_text=failed["id"])
@@ -122,6 +137,14 @@ def run(root):
             assert next(t for t in cli("task:list") if t["id"]==failed["id"])["status"]=="cancelled"
             navigate(page,"Schedules")
             action("Pause schedule","/api/schedules/pause")
+            assert cli("schedule:list")[0]["enabled"] is False
+            page.get_by_role("button",name="Resume schedule (admin)",exact=True).click()
+            dialog=page.get_by_role("dialog")
+            dialog.get_by_label("Local administrator token").fill("synthetic-cancelled-token")
+            dialog.get_by_role("button",name="Cancel").click()
+            expect(dialog).to_have_count(0)
+            assert cli("schedule:list")[0]["enabled"] is False
+            action("Resume schedule (admin)","/api/schedules/resume",token="invalid-test-admin-token",expected=403)
             assert cli("schedule:list")[0]["enabled"] is False
             action("Resume schedule (admin)","/api/schedules/resume")
             assert cli("schedule:list")[0]["enabled"] is True

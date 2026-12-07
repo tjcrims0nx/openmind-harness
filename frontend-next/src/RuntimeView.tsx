@@ -1,6 +1,33 @@
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 
 type RecordLike=Record<string,unknown>;
+type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean};
+type PendingAction={kind:'evidence';action:'enable'|'disable'|'retry';label:string;admin:boolean}|{kind:'record';action:RecordAction;label:string;admin:boolean};
+function ActionDialog({action,onDismiss,onConfirm}:{action:PendingAction;onDismiss:()=>void;onConfirm:(token:string)=>void}){
+ const ref=useRef<HTMLDialogElement>(null);
+ useLayoutEffect(()=>{
+  const dialog=ref.current!;
+  dialog.showModal();
+  return ()=>dialog.close();
+ },[]);
+ return <dialog ref={ref} className="dialog-cover" aria-labelledby="runtime-action-title"
+  onCancel={event=>{event.preventDefault();onDismiss();}}>
+  <form className="connect-dialog" onSubmit={event=>{
+   event.preventDefault();
+   const form=event.currentTarget;
+   const value=action.admin?new FormData(form).get('admin-token'):'';
+   if(action.admin&&(typeof value!=='string'||!value))return;
+   form.reset();
+   onConfirm(typeof value==='string'?value:'');
+  }}>
+   <h2 id="runtime-action-title">{action.label}?</h2>
+   {action.admin&&<><label htmlFor="runtime-admin-token">Local administrator token</label>
+    <input id="runtime-admin-token" name="admin-token" type="password" autoComplete="off" spellCheck={false} required/></>}
+   <div className="dialog-actions"><button type="button" onClick={onDismiss}>Cancel</button>
+    <button type="submit" className="primary">Confirm action</button></div>
+  </form>
+ </dialog>;
+}
 type EvidenceMcp={
   name?:string;
   enabled?:boolean;
@@ -69,6 +96,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
+ const [pendingAction,setPendingAction]=useState<PendingAction|null>(null);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
   try{
@@ -81,10 +109,8 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   finally{setLoading(false);}
  },[local,token]);
  useEffect(()=>{void refresh();},[refresh]);
- const evidenceAction=useCallback(async(action:'enable'|'disable'|'retry')=>{
-  if(!local||!window.confirm(action==='enable'?'Enable read-only evidence MCP?':action==='disable'?'Disable evidence MCP?':'Retry evidence MCP connection?'))return;
-  const adminToken=action==='enable'?window.prompt('Enter the local dashboard administrator token:'):null;
-  if(action==='enable'&&!adminToken)return;
+ const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry',adminToken:string)=>{
+  if(!local||(action==='enable'&&!adminToken))return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
@@ -105,10 +131,8 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
  },[local,refresh]);
- const recordAction=async(action:{label:string;endpoint:string;body:RecordLike;admin?:boolean})=>{
-  if(!local||busy||!window.confirm(action.label+'?'))return;
-  const adminToken=action.admin?window.prompt('Enter the local dashboard administrator token:'):null;
-  if(action.admin&&!adminToken)return;
+ const executeRecordAction=async(action:RecordAction,adminToken:string)=>{
+  if(!local||busy||(action.admin&&!adminToken))return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
@@ -122,6 +146,23 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
   finally{setBusy(false);}
  };
+ function evidenceAction(action:'enable'|'disable'|'retry'){
+  if(!local||busy||pendingAction)return;
+  setActionError('');
+  setPendingAction({kind:'evidence',action,label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':'Retry evidence MCP connection',admin:action==='enable'});
+ }
+ function recordAction(action:RecordAction){
+  if(!local||busy||pendingAction)return;
+  setActionError('');
+  setPendingAction({kind:'record',action,label:action.label,admin:!!action.admin});
+ }
+ function confirmAction(adminToken:string){
+  const action=pendingAction;
+  if(!action||busy||!local)return;
+  setPendingAction(null);
+  if(action.kind==='evidence')void executeEvidenceAction(action.action,adminToken);
+  else void executeRecordAction(action.action,adminToken);
+ }
  function actionsFor(item:RecordLike){
   const actions:{label:string;endpoint:string;body:RecordLike;admin?:boolean}[]=[];
   if(!local)return actions;
@@ -203,5 +244,6 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      </article>;
     })}
    </section></>}
+  {pendingAction&&<ActionDialog action={pendingAction} onDismiss={()=>setPendingAction(null)} onConfirm={confirmAction}/>}
  </main>;
 }
