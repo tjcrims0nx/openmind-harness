@@ -139,13 +139,15 @@ def run(root):
             # process. No intercepted HTTP responses or fabricated decisions.
             approval_region=page.get_by_role("region",name="Native read approvals")
             admin=env["OMH_DASHBOARD_ADMIN_TOKEN"]
-            def approval_action(label, endpoint, token=admin, expected=200, cancel=False):
+            def approval_action(label, endpoint, token=admin, expected=200, cancel=False, exact_contents=None):
                 approval_region.get_by_role("button",name=label,exact=True).click()
                 dialog=page.get_by_role("dialog")
                 field=dialog.get_by_label("Local administrator token")
                 expect(field).to_have_attribute("type","password")
                 expect(field).to_have_value("")
                 field.fill(token)
+                if exact_contents is not None:
+                    expect(dialog.get_by_label("Exact proposed file contents")).to_have_text(exact_contents)
                 if cancel:
                     dialog.get_by_role("button",name="Cancel",exact=True).click()
                 else:
@@ -153,7 +155,7 @@ def run(root):
                         dialog.get_by_role("button",name="Confirm",exact=True).click()
                     assert result.value.status==expected,result.value.status
                 expect(dialog).to_have_count(0)
-                expect(page.locator("#native-admin-token")).to_have_count(0)
+                expect(page.locator("#native-admin-token, #native-create-admin-token")).to_have_count(0)
             worker_code = """
 import {pathToFileURL} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -183,6 +185,33 @@ console.log(JSON.stringify(await result));
                     assert worker.returncode==0,stderr
                     assert json.loads(output.strip()) is decision
                     expect(approval_region).to_contain_text("No pending native read approvals.")
+                    assert not unexpected_dialogs
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.communicate(timeout=10)
+            approval_region=page.get_by_role("region",name="Native file creation approvals")
+            create_worker_code = worker_code.replace("NativeReadApprovals","NativeCreateApprovals").replace(
+                "{agent:'reviewer',name:'workspace_read',args:{path:'notes.txt'}}",
+                r"{agent:'implementer',name:'workspace_create',args:{path:'new.txt',content:'first\n\u202e<example>\n'}}")
+            exact_contents=json.dumps("first\n\u202e<example>\n",ensure_ascii=True)
+            for decision,button in [(True,"Allow creation once"),(False,"Deny creation")]:
+                worker=subprocess.Popen(["node","--input-type=module","-e",create_worker_code,
+                    str(scripts.parent/"modules/native-read-approvals.mjs"),env["OMH_STATE_DIR"]],
+                    env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                try:
+                    assert worker.stdout.readline().strip()=="READY"
+                    approval_action("Review pending file creations","/api/native/create-approvals/list",token="wrong-token",expected=403)
+                    expect(approval_region.get_by_role("alert")).to_contain_text("Administrator authorization required")
+                    approval_action("Review pending file creations","/api/native/create-approvals/list")
+                    expect(approval_region).to_contain_text("new.txt")
+                    approval_action(button,"/api/native/create-approvals/decide",cancel=True,exact_contents=exact_contents)
+                    assert worker.poll() is None
+                    approval_action(button,"/api/native/create-approvals/decide",exact_contents=exact_contents)
+                    output,stderr=worker.communicate(timeout=10)
+                    assert worker.returncode==0,stderr
+                    assert json.loads(output.strip()) is decision
+                    expect(approval_region).to_contain_text("No pending native file creations.")
                     assert not unexpected_dialogs
                 finally:
                     if worker.poll() is None:
