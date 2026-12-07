@@ -255,6 +255,37 @@ function createWindow({recovery=false}={}){
      assert.ok(Number.isInteger(before.pid)&&before.pid>0);
      assert.equal((await fetch(dashboardURL+'/classic')).status,404);
      const session=await fetch(dashboardURL+'/api/session').then(r=>r.json());
+     // Real installed runtime: prove denied requests cannot restart the
+     // connected evidence process, even with an otherwise valid admin token.
+     const admin=process.env.OMH_DASHBOARD_ADMIN_TOKEN;
+     assert.ok(typeof admin==='string'&&admin.length>=32,'Missing CI administrator token');
+     const requestAction=(name,headers)=>fetch(dashboardURL+'/api/plugins/omjb/'+name,{
+      method:'POST',headers,body:'{}'
+     });
+     const validHeaders={'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf,'X-OMH-Admin-Token':admin};
+     const noOrigin={...validHeaders};delete noOrigin.Origin;
+     const noCsrf={...validHeaders};delete noCsrf['X-OMH-CSRF'];
+     const denied=[
+      ['missing-origin',noOrigin],
+      ['foreign-origin',{...validHeaders,Origin:'https://example.invalid'}],
+      ['missing-csrf',noCsrf],
+      ['invalid-csrf',{...validHeaders,'X-OMH-CSRF':'invalid'}],
+      ['cross-site',{...validHeaders,'Sec-Fetch-Site':'cross-site'}],
+      ['non-json',{...validHeaders,'Content-Type':'text/plain'}]
+     ];
+     for(const [label,headers] of denied){
+      assert.equal((await requestAction('retry',headers)).status,403,'MCP retry: '+label);
+      const unchanged=await status();
+      assert.ok(unchanged.connected&&unchanged.pid===before.pid,'Denied request changed MCP process: '+label);
+     }
+     // Do not include credential values or response bodies in assertions/logs.
+     for(const path of ['/api/session','/api/state','/api/plugins/omjb','/api/chat','/api/connectors']){
+      const response=await fetch(dashboardURL+path);
+      assert.equal(response.status,200,'Expected read-only endpoint: '+path);
+      const body=await response.text();
+      assert.ok(!body.includes(admin),'Administrator credential exposed by '+path);
+     }
+
      const retry=await fetch(dashboardURL+'/api/plugins/omjb/retry',{method:'POST',headers:{'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf},body:'{}'});
      assert.equal(retry.status,200);
      const after=await status();
@@ -266,6 +297,11 @@ function createWindow({recovery=false}={}){
      assert.equal((await status()).connected,false);
      assert.equal((await action('enable')).status,403);
      assert.equal((await status()).connected,false);
+     const wrongAdmin=admin==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
+     assert.equal((await action('enable',wrongAdmin)).status,403,'Invalid administrator token must be rejected');
+     assert.equal((await status()).connected,false,'Invalid administrator token must not enable MCP');
+     console.log('OMH CI MCP authorization matrix and administrator credential non-disclosure passed');
+
      assert.equal((await action('enable',process.env.OMH_DASHBOARD_ADMIN_TOKEN)).status,200);
      const enabled=await status();
      assert.equal(enabled.connected,true);
@@ -283,6 +319,7 @@ function createWindow({recovery=false}={}){
       pidsPositiveDistinct:Number.isInteger(before.pid)&&before.pid>0&&Number.isInteger(after.pid)&&after.pid>0&&Number.isInteger(enabled.pid)&&enabled.pid>0&&before.pid!==after.pid&&after.pid!==enabled.pid&&before.pid!==enabled.pid,
       oldPidsTerminated:true,
       unauthorizedEnable:403,legacyRoute:404,
+      deniedRetryCases:denied.map(([name])=>name),invalidAdminDenied:true,adminCredentialNotExposed:true,
       commitSha:process.env.GITHUB_SHA||process.env.OMH_DESKTOP_ACCEPTANCE_COMMIT_SHA||null,
       packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256||null
      }));
