@@ -1,7 +1,10 @@
-/** One-time native read approvals shared by trusted local worker and dashboard.
+/** One-time native operation approvals shared by trusted local worker and dashboard.
  * State directory is operator-owned. This is not protection against a
  * malicious process running as the same OS user. No provider or renderer
- * credentials, file contents, or prompts are stored here.
+ * credentials or prompts are stored by the read store. The separate, opt-in
+ * create store temporarily contains the exact proposed text for operator review;
+ * it is owner-only local state, not encrypted, and expired crash leftovers
+ * are removed on the next transaction.
  */
 import {readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -19,17 +22,24 @@ function validPath(path){
    segment!=='.'&&segment!=='..'&&!segment.endsWith('.')&&
    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment));
 }
-const binding=r=>createHash('sha256').update(JSON.stringify([r.id,r.agent,r.name,r.path,r.expiresAt])).digest('hex');
-function validRecord(r){
- return r&&UUID.test(r.id)&&ROLES.has(r.agent)&&r.name==='workspace_read'&&validPath(r.path)&&
-  Number.isSafeInteger(r.expiresAt)&&HASH.test(r.binding)&&r.binding===binding(r)&&
+const validContent=content=>typeof content==='string'&&Buffer.byteLength(content)<=32000&&
+ Buffer.from(content,'utf8').toString('utf8')===content;
+const binding=r=>createHash('sha256').update(JSON.stringify([r.id,r.agent,r.name,r.path,r.expiresAt,
+ ...(r.name==='workspace_create'?[r.content]:[])])).digest('hex');
+function validRecord(r,kind){
+ return r&&typeof r.id==='string'&&UUID.test(r.id)&&validPath(r.path)&&
+  (kind==='read'?ROLES.has(r.agent)&&r.name==='workspace_read'&&!Object.hasOwn(r,'content'):
+   r.agent==='implementer'&&r.name==='workspace_create'&&validContent(r.content))&&
+  Number.isSafeInteger(r.expiresAt)&&typeof r.binding==='string'&&HASH.test(r.binding)&&r.binding===binding(r)&&
   ['pending','allow','deny'].includes(r.decision);
 }
-export class NativeReadApprovals{
- constructor(stateDir,{ttlMs=60000,pollMs=250}={}){
+class NativeOperationApprovals{
+ constructor(stateDir,{ttlMs=60000,pollMs=250}={},kind){
   if(typeof stateDir!=='string'||!stateDir||!Number.isInteger(ttlMs)||ttlMs<1000||ttlMs>120000||
      !Number.isInteger(pollMs)||pollMs<10||pollMs>1000)throw new TypeError('Invalid native approval configuration');
-  this.file=join(stateDir,'native-read-approvals.json');
+  if(!['read','create'].includes(kind))throw new TypeError('Invalid approval kind');
+  this.kind=kind;
+  this.file=join(stateDir,'native-'+kind+'-approvals.json');
   this.ttlMs=ttlMs;this.pollMs=pollMs;
  }
  async #transaction(work){
@@ -38,7 +48,7 @@ export class NativeReadApprovals{
    try{
     const parsed=JSON.parse(await readFile(this.file,'utf8'));
     if(parsed.version!==1||!Array.isArray(parsed.records)||parsed.records.length>MAX_PENDING||
-      !parsed.records.every(validRecord)||new Set(parsed.records.map(r=>r.id)).size!==parsed.records.length)
+      !parsed.records.every(record=>validRecord(record,this.kind))||new Set(parsed.records.map(r=>r.id)).size!==parsed.records.length)
      throw new Error('Invalid native approval store');
     records=parsed.records;
    }catch(error){
@@ -69,12 +79,15 @@ export class NativeReadApprovals{
   });
  }
  async authorize(request,{signal}={}){
-  if(!request||!ROLES.has(request.agent)||request.name!=='workspace_read'||
-     !request.args||Object.keys(request.args).length!==1||!Object.hasOwn(request.args,'path')||
-     !validPath(request.args.path))return false;
+  if(!request||!request.args||!Object.hasOwn(request.args,'path')||!validPath(request.args.path))return false;
+  const create=this.kind==='create';
+  if(create?
+    request.agent!=='implementer'||request.name!=='workspace_create'||Object.keys(request.args).length!==2||
+      !Object.hasOwn(request.args,'content')||!validContent(request.args.content):
+    !ROLES.has(request.agent)||request.name!=='workspace_read'||Object.keys(request.args).length!==1)return false;
   signal?.throwIfAborted();
   const record={id:randomUUID(),agent:request.agent,name:request.name,path:request.args.path,
-   expiresAt:Date.now()+this.ttlMs,decision:'pending'};
+   ...(create?{content:request.args.content}:{}),expiresAt:Date.now()+this.ttlMs,decision:'pending'};
   record.binding=binding(record);
   try{
    await this.#transaction(records=>{
@@ -108,4 +121,13 @@ export class NativeReadApprovals{
    }).catch(()=>{});
   }
  }
+}
+
+export class NativeReadApprovals extends NativeOperationApprovals{
+ constructor(stateDir,options){super(stateDir,options,'read');}
+}
+// Separate store and approval domain. Not wired to the production queue or
+// dashboard until the exact-content review UI and effect attribution land.
+export class NativeCreateApprovals extends NativeOperationApprovals{
+ constructor(stateDir,options){super(stateDir,options,'create');}
 }
