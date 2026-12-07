@@ -5,7 +5,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFile, readdir} from 'node:fs/promises';
 import {join, resolve, extname} from 'node:path';
 import {isMainModule} from '../modules/main-module.mjs';
-import {OMH_AGENTS} from '../modules/agent-runner.mjs';
+import {OMH_AGENTS} from '../modules/agent-roles.mjs';
 import {PluginRegistry} from '../modules/plugin-registry.mjs';
 import {SkillProposalStore} from '../modules/skill-proposals.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
