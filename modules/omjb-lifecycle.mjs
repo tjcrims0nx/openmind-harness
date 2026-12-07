@@ -69,6 +69,32 @@ export function disabledEvidenceStatus(){
  return {name:EVIDENCE_NAME,enabled:false,connected:false,state:'disabled',restarts:0,lastError:null,lastPingAt:null,tools:[...EVIDENCE_TOOLS],dbPath:null,pid:null};
 }
 
+// Pass only the process-launch settings and evidence configuration required
+// by the bundled read-only server. Registration cannot override launch flags
+// or supply arbitrary environment variables. Windows keys are case-insensitive.
+const EVIDENCE_LAUNCH_ENV=['PATH','SYSTEMROOT','WINDIR','PATHEXT','TEMP','TMP','TMPDIR'];
+export function evidenceChildEnvironment(parent=process.env,registration={},platform=process.platform){
+ const lookup=(object,name)=>{
+  if(!object||typeof object!=='object')return undefined;
+  if(platform!=='win32')return Object.hasOwn(object,name)?object[name]:undefined;
+  const key=Object.keys(object).find(key=>key.toUpperCase()===name);
+  return key===undefined?undefined:object[key];
+ };
+ const result={};
+ for(const name of EVIDENCE_LAUNCH_ENV){
+  const value=lookup(parent,name);
+  if(typeof value==='string')result[name]=value;
+ }
+ // The packaged runtime uses the Electron executable as Node.
+ if(lookup(parent,'ELECTRON_RUN_AS_NODE')==='1')result.ELECTRON_RUN_AS_NODE='1';
+ for(const name of ['OMJB_DB_PATH','OMJB_PYTHON']){
+  const configured=lookup(registration,name);
+  const value=configured===undefined?lookup(parent,name):configured;
+  if(typeof value==='string')result[name]=value;
+ }
+ return result;
+}
+
 export class EvidenceMcpClient{
  constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console}={}){
   this.configPath=configPath;
@@ -237,7 +263,7 @@ export class EvidenceMcpClient{
   const [node,entry]=this.entry.command;
   // Carry this profile's owner id on the live process itself, so a later
   // start can verify ownership from the process before signalling it.
-  this.child=spawn(node,[entry,`${EVIDENCE_OWNER_ARG}=${this.ownerId}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,...(this.entry.environment||{})},windowsHide:true});
+  this.child=spawn(node,[entry,`${EVIDENCE_OWNER_ARG}=${this.ownerId}`],{stdio:['pipe','pipe','pipe'],env:evidenceChildEnvironment(process.env,this.entry.environment),windowsHide:true});
   this.pid=this.child.pid??null;
   // Record the profile that owns this server alongside its pid, so a
   // later start can prove ownership before sending a termination signal.
