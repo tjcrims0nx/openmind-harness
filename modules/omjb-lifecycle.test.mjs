@@ -596,3 +596,40 @@ test('real supervised MCP calls enforce per-call permission, audit integrity and
  await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/Audit integrity failure/);
  assert.deepEqual(await readFile(db),original);
 });
+
+
+test('explicit evidence preference survives complete client recreation without modifying unrelated configuration',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const original=JSON.parse(await readFile(f.configPath,'utf8'));
+ original.mcp['unrelated-server']={type:'remote',url:'https://example.invalid/mcp',enabled:false};
+ await writeFile(f.configPath,JSON.stringify(original));
+ const evidenceBefore=await readFile(f.db);
+ const first=f.client();
+ const initial=await first.start();
+ assert.equal(initial.connected,true);
+ assert.deepEqual(initial.tools,EVIDENCE_TOOLS);
+ await setEvidenceEnabled(false,f.configPath);
+ await first.stop();
+ assert.equal(isAlive(initial.pid),false);
+ const disabledBytes=await readFile(f.configPath);
+ const second=f.client();
+ const disabled=await second.start();
+ assert.equal(disabled.enabled,false);
+ assert.equal(disabled.connected,false);
+ assert.equal(disabled.pid,null);
+ await second.stop();
+ assert.deepEqual(await readFile(f.configPath),disabledBytes);
+ await setEvidenceEnabled(true,f.configPath);
+ const enabledBytes=await readFile(f.configPath);
+ const third=f.client();
+ const restarted=await third.start();
+ assert.equal(restarted.connected,true);
+ assert.deepEqual(restarted.tools,EVIDENCE_TOOLS);
+ assert.equal(restarted.dbPath,f.db);
+ await third.stop();
+ assert.equal(isAlive(restarted.pid),false);
+ assert.deepEqual(await readFile(f.configPath),enabledBytes);
+ assert.deepEqual(JSON.parse(enabledBytes.toString('utf8')),original);
+ assert.deepEqual(await readFile(f.db),evidenceBefore);
+});
