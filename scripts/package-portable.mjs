@@ -17,8 +17,10 @@ await mkdir(join(dest,'scripts'),{recursive:true});
 await mkdir(join(dest,'plugins'),{recursive:true});
 // The legacy dashboard/ assets are not shipped: the server returns 404
 // for /classic and /dashboard.js, and desktop packages already reject a
-// packaged dashboard/. The app icon and font licence used by OpenUI are
-// already in frontend-next/dist via copy-assets.mjs.
+// packaged dashboard/. The app icon used by OpenUI is already in
+// frontend-next/dist via copy-assets.mjs (from assets/brand/app-icon.webp);
+// the OpenUI licence is bundled there as OpenUI-LICENSE.txt. The Orbitron
+// font is legacy-only and is not used by OpenUI.
 for(const path of ['modules','lib','plugins/omjb-mcp','LICENSE','opencode.json'])
  await cp(join(root,path),join(dest,path),{recursive:true});
 for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs'])

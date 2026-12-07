@@ -53,7 +53,7 @@ async function loadOpenUI() {
   } catch { /* assets dir optional */ }
   try {
     entries.set('/app-icon.webp', {type: 'image/webp', body: await readFile(new URL('app-icon.webp', OPENUI_DIST))});
-  } catch { /* fall back to the dashboard icon below */ }
+  } catch { /* no fallback: the icon is served only from the built frontend (copy-assets.mjs, from assets/brand/app-icon.webp) */ }
   return entries;
 }
 const LIMIT = 50;
