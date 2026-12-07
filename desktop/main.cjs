@@ -139,7 +139,7 @@ function recoverRenderer(contents,details,source){
 app.on('render-process-gone',(_event,contents,details)=>recoverRenderer(contents,details,'app'));
 function createWindow({recovery=false}={}){
  windowRef=new BrowserWindow({
-  width:1320,height:870,minWidth:390,minHeight:600,
+  width:1320,height:870,minWidth:390,minHeight:390,
   backgroundColor:'#06051a',title:'OpenMind Harness',
   icon:join(__dirname,'icon.png'),
   show:false,autoHideMenuBar:process.platform!=='darwin',
@@ -183,6 +183,68 @@ function createWindow({recovery=false}={}){
      const screenshot=await windowRef.webContents.capturePage();
      await writeFile(join(folder,'omh-chat-'+name+'.png'),screenshot.toPNG());
     }
+    // Use actual Electron content dimensions, not a browser-only viewport.
+    // Resizing must leave the complete composer, heading and unsent draft usable.
+    const layoutAssert=require('node:assert/strict');
+    const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
+     const visible=(selector,clipSelector)=>{
+      const el=document.querySelector(selector);
+      if(!el)return false;
+      const r=el.getBoundingClientRect();
+      const clip=clipSelector?document.querySelector(clipSelector)?.getBoundingClientRect():null;
+      const style=getComputedStyle(el);
+      return style.visibility==='visible'&&style.display!=='none'&&r.width>0&&r.height>0&&
+       r.left>=-1&&r.top>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&
+       (!clipSelector||!!clip&&r.top>=clip.top-1&&r.bottom<=clip.bottom+1);
+     };
+     return {width:innerWidth,height:innerHeight,heading:visible('.empty-state h2','.conversation'),
+      composer:visible('.composer'),textarea:visible('#message'),
+      send:visible('.compose-row button[type=submit]'),draft:document.querySelector('#message')?.value};
+    })()`);
+    const setLayoutDraft=value=>windowRef.webContents.executeJavaScript(
+     '(()=>{const field=document.querySelector("#message");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,'+
+     JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}));})()');
+    const originalDraft=(await readLayout()).draft;
+    layoutAssert.equal(typeof originalDraft,'string');
+    const layoutDraft='Unsent layout verification draft';
+    await setLayoutDraft(layoutDraft);
+    const layouts=[];
+    for(const [name,width,height] of [['portrait',420,880],['landscape',844,390],['short-wide',1440,550],['portrait-return',420,880]]){
+     windowRef.setContentSize(width,height);
+     let state;
+     const deadline=Date.now()+6000;
+     do{
+      await new Promise(resolve=>setTimeout(resolve,100));
+      state=await readLayout();
+      if(state.width===width&&state.height===height&&state.heading&&state.composer&&state.textarea&&state.send&&state.draft===layoutDraft)break;
+     }while(Date.now()<deadline);
+     layoutAssert.deepEqual(state,{width,height,heading:true,composer:true,textarea:true,send:true,draft:layoutDraft},'Installed OpenUI layout: '+name);
+     const frame=await windowRef.webContents.capturePage();
+     await writeFile(join(folder,'omh-layout-'+name+'.png'),frame.toPNG());
+     layouts.push({name,width,height,heading:true,composer:true,textarea:true,send:true,draftPreserved:true});
+     console.log('OMH CI layout '+name+' '+width+'x'+height+' passed');
+    }
+    await setLayoutDraft(originalDraft);
+    const readMotion=()=>windowRef.webContents.executeJavaScript(`(()=>{
+     const stage=document.querySelector('.stage');
+     const cyan=getComputedStyle(stage,'::before'),violet=getComputedStyle(stage,'::after');
+     return {reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+      cyanName:cyan.animationName,violetName:violet.animationName,cyan:cyan.transform,violet:violet.transform};
+    })()`);
+    const motionBefore=await readMotion();
+    await new Promise(resolve=>setTimeout(resolve,400));
+    const motionAfter=await readMotion();
+    if(motionBefore.reduced){
+     layoutAssert.equal(motionBefore.cyanName,'none');
+     layoutAssert.equal(motionBefore.violetName,'none');
+    }else{
+     layoutAssert.equal(motionBefore.cyanName,'omh-current-cyan');
+     layoutAssert.equal(motionBefore.violetName,'omh-current-violet');
+     layoutAssert.notEqual(motionBefore.cyan,motionAfter.cyan,'Cyan current must animate');
+     layoutAssert.notEqual(motionBefore.violet,motionAfter.violet,'Violet current must animate');
+    }
+    await writeFile(join(folder,'openui-layout.json'),JSON.stringify({layouts,motion:motionBefore.reduced?'reduced-motion-respected':'both-currents-animated'}));
+    console.log('OMH CI layout and motion acceptance passed');
     if(process.env.OMH_DESKTOP_MCP_ACCEPTANCE==='1'){
      const assert=require('node:assert/strict');
      const status=async()=>await fetch(dashboardURL+'/api/plugins/omjb').then(r=>{assert.equal(r.status,200);return r.json();});
