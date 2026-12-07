@@ -232,6 +232,31 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  .compose-row button:not(:disabled):hover{transform:none}
 }
 
+/* Short screens: shrink the empty state so its heading and composer both
+   stay visible without the hero being clipped at the top of the scroll area.
+   At 390px height the conversation area is only ~180px tall, so the
+   default 90px hero + gaps cannot fit. */
+@media(max-height:600px){
+ .empty-state{min-height:0;justify-content:flex-start;gap:6px;padding:4px}
+ .hero-logo{width:48px;height:48px}
+ .empty-state h2{font-size:19px}
+ .empty-state p{font-size:12px}
+ .suggestions{gap:6px;margin-top:4px}
+ .conversation{padding:8px}
+ .chat-layout{padding:12px 16px 10px;gap:8px}
+ .chat-top h1{font-size:24px}
+}
+
+/* Very short screens (e.g. 390px landscape): the conversation area is
+   only ~80px tall, so hide the decorative hero and suggestion chips and
+   keep just the heading and intro visible without scrolling. */
+@media(max-height:450px){
+ .hero-logo{display:none}
+ .empty-state h2{font-size:17px}
+ .suggestions{display:none}
+ .empty-state{gap:4px}
+}
+
 /* Unified purple settings */
 .settings-gear{padding:8px 10px;font-size:15px;line-height:1}
 .settings-dialog h3{margin:14px 0 6px;font-size:13px;color:#f5f2ff}
