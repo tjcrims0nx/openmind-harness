@@ -633,3 +633,49 @@ test('explicit evidence preference survives complete client recreation without m
  assert.deepEqual(JSON.parse(enabledBytes.toString('utf8')),original);
  assert.deepEqual(await readFile(f.db),evidenceBefore);
 });
+
+
+test('offline audit directory relocation preserves Blackfrost journal chain and argument salt',async t=>{
+ const {rename}=await import('node:fs/promises');
+ const {openAuditJournal,verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldRoot=join(f.root,'opencode','omh-evidence-audit');
+ const newProfile=join(f.root,'openmind-harness');
+ const newRoot=join(newProfile,'omh-evidence-audit');
+ await mkdir(oldRoot,{mode:0o700});
+ await mkdir(newProfile,{mode:0o700});
+ const oldPath=join(oldRoot,'calls.jsonl');
+ const id=randomUUID();
+ let argsDigest;
+ const original=await openAuditJournal(oldPath);
+ try{
+  argsDigest=original.digestArgs({run_id:1});
+  for(const phase of ['attempted','denied'])await original.append({id,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+  await assert.rejects(openAuditJournal(oldPath),{code:'EEXIST'});
+ }finally{await original.close();}
+ const raw=await readFile(oldPath,'utf8');
+ const salt=await readFile(oldPath+'.salt');
+ const head=verifyJournal(raw);
+ assert.equal(head.count,2);
+ await assert.rejects(stat(oldPath+'.writer.lock'),{code:'ENOENT'});
+ // Model a strictly offline, same-filesystem relocation; production
+ // path selection and migration orchestration are deliberately unchanged.
+ await rename(oldRoot,newRoot);
+ const newPath=join(newRoot,'calls.jsonl');
+ assert.equal(await readFile(newPath,'utf8'),raw);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ const reopened=await openAuditJournal(newPath);
+ try{
+  assert.equal(reopened.digestArgs({run_id:1}),argsDigest);
+  const nextId=randomUUID();
+  for(const phase of ['attempted','permitted','completed'])await reopened.append({id:nextId,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+ }finally{await reopened.close();}
+ const extended=await readFile(newPath,'utf8');
+ assert.ok(extended.startsWith(raw));
+ assert.equal(verifyJournal(extended).count,5);
+ assert.equal(JSON.parse(extended.split('\n')[2]).previous,head.previous);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ await assert.rejects(stat(oldRoot),{code:'ENOENT'});
+});
