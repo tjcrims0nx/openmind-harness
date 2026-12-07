@@ -741,7 +741,10 @@ test('native profile selection refuses activation while legacy audit history rem
   process.env.OMH_NATIVE_EVIDENCE_PROFILE='1';
   const native=join(f.root,'openmind-harness','evidence.json');
   assert.equal(evidenceConfigPath(),native);
-  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root}),f.configPath);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root}),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root,OMH_NATIVE_EVIDENCE_PROFILE:'0'}),native,'no legacy fallback');
+  delete process.env.OMH_NATIVE_EVIDENCE_PROFILE;
+  assert.equal(evidenceConfigPath(),native);
   await mkdir(join(f.root,'opencode','omh-evidence-audit'),{mode:0o700});
   await assert.rejects(readEvidenceRegistration(),/Legacy evidence audit remains/);
   await rm(join(f.root,'opencode','omh-evidence-audit'),{recursive:true});
