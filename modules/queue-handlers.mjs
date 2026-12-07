@@ -29,7 +29,7 @@ async function prepareSandboxWorkspace(root, workspaceId) {
  }
  return directory;
 }
-export function makeHandlers(workspace,{stateDir}={}){
+export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
  if(typeof workspace!=='string')throw new TypeError('Workspace required');
  const root=resolve(workspace);
  const configuredState=stateDir&&resolve(stateDir);
@@ -68,6 +68,25 @@ export function makeHandlers(workspace,{stateDir}={}){
   },{cancellable:true}),
   'agent.run':Object.assign(async (input,{signal}={})=>{
    policy.require('agent.run',{approved:input.approved});
+   if(input.engine==='native'){
+    // The host supplies the authorization callback; task data cannot grant it.
+    // Until durable effect reporting is implemented, only read-only roles
+    // are admitted to the production queue. Never fall back to OpenCode.
+    if(typeof nativeAgentHost?.authorize!=='function')throw Error('Native agent host authorization unavailable');
+    const {runNativeReadOnlyAgent}=await import('./native-readonly-agent.mjs');
+    const {configs,safeModel}=await import('../lib/provider-config.mjs');
+    const env=nativeAgentHost.env??process.env;
+    const model=safeModel(env,configs.find(c=>c.id==='gemini'));
+    if(input.routing!==undefined|| (input.model!==undefined&&input.model!=='google/'+model&&input.model!=='gemini/'+model))
+     throw Error('Native agent model or routing unsupported');
+    const result=await runNativeReadOnlyAgent({agent:input.agent,prompt:input.prompt,workspace:root,
+     stateDir:configuredState,useMemory:input.useMemory??false,memoryScope:input.memoryScope??'project',approved:true},
+     {authorize:nativeAgentHost.authorize,env,signal,timeoutMs:input.timeoutMs??90000,fetchImpl:nativeAgentHost.fetchImpl});
+    const stdout=JSON.stringify({type:'text',part:{type:'text',text:result.text}})+'\n';
+    return {engine:'native',agent:result.agent,model:result.model,toolCalls:result.toolCalls,
+     exitCode:0,signal:null,stdout,stderr:'',timedOut:false,outputTruncated:false,events:summarizeAgentEvents(stdout)};
+   }
+   if(input.engine!==undefined&&input.engine!=='opencode')throw Error('Unknown agent engine');
    const args=await prepareAgentTask(input,{workspace:root,stateDir});
    const result=await runAgent(args,{signal});
    requireSuccessfulAgentRun(result);
