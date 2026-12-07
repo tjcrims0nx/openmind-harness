@@ -95,7 +95,18 @@ jobs:
           $env:ELECTRON_RUN_AS_NODE = '1'
           try {
             $script = Join-Path $runtime 'scripts/provision-native-evidence.mjs'
-            $provision = Start-Process -FilePath $app -ArgumentList @('\"' + $script + '\"', '\"' + $env:OMJB_DB_PATH + '\"') -Wait -PassThru -NoNewWindow
+            $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+            $startInfo.FileName = $app
+            $startInfo.UseShellExecute = $false
+            $startInfo.ArgumentList.Add($script)
+            $startInfo.ArgumentList.Add($env:OMJB_DB_PATH)
+            $provision = [System.Diagnostics.Process]::Start($startInfo)
+            if ($null -eq $provision) { throw 'Native MCP provisioning process did not start' }
+            if (-not $provision.WaitForExit(60000)) {
+              $provision.Kill($true)
+              $provision.WaitForExit()
+              throw 'Native MCP provisioning timed out'
+            }
             if ($provision.ExitCode -ne 0) { throw "Native MCP provisioning failed: $($provision.ExitCode)" }
           } finally {
             Remove-Item Env:ELECTRON_RUN_AS_NODE
