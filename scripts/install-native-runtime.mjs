@@ -2,7 +2,7 @@
 /** Install the native, single-workspace portable runtime into a new per-user directory.
  * Existing installations, user state and external provider configuration are never overwritten.
  */
-import {access,cp,lstat,mkdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {access,cp,lstat,mkdir,readFile,writeFile,rm,readdir} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 import {join,resolve,isAbsolute,dirname} from 'node:path';
 import {homedir} from 'node:os';
@@ -42,7 +42,10 @@ else if(args.includes('--check')){
  await mkdir(dirname(dest),{recursive:true,mode:0o700});
  await mkdir(dest,{mode:0o700});
  try{
-  await cp(source,dest,{recursive:true,force:false,errorOnExist:true});
+  // Reserve the destination exclusively, then copy its children without overwriting.
+  for(const entry of await readdir(source)){
+   await cp(join(source,entry),join(dest,entry),{recursive:true,force:false,errorOnExist:true});
+  }
   await verify(dest);
   await writeFile(marker,JSON.stringify({schema:'omh.native-install.v1',platform})+'\n',{flag:'wx',mode:0o600});
  }catch(error){
