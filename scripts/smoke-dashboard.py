@@ -135,6 +135,59 @@ def run(root):
             action("Retry read","/api/tasks/retry",record)
             action("Cancel queued task","/api/tasks/cancel",record)
             assert next(t for t in cli("task:list") if t["id"]==failed["id"])["status"]=="cancelled"
+            # Exercise the real installed approval store from another Node
+            # process. No intercepted HTTP responses or fabricated decisions.
+            approval_region=page.get_by_role("region",name="Native read approvals")
+            admin=env["OMH_DASHBOARD_ADMIN_TOKEN"]
+            def approval_action(label, endpoint, token=admin, expected=200, cancel=False):
+                approval_region.get_by_role("button",name=label,exact=True).click()
+                dialog=page.get_by_role("dialog")
+                field=dialog.get_by_label("Local administrator token")
+                expect(field).to_have_attribute("type","password")
+                expect(field).to_have_value("")
+                field.fill(token)
+                if cancel:
+                    dialog.get_by_role("button",name="Cancel",exact=True).click()
+                else:
+                    with page.expect_response(lambda response: response.url.endswith(endpoint) and response.request.method=="POST") as result:
+                        dialog.get_by_role("button",name="Confirm",exact=True).click()
+                    assert result.value.status==expected,result.value.status
+                expect(dialog).to_have_count(0)
+                expect(page.locator("#native-admin-token")).to_have_count(0)
+            worker_code = """
+import {pathToFileURL} from 'node:url';
+import {setTimeout as delay} from 'node:timers/promises';
+const {NativeReadApprovals}=await import(pathToFileURL(process.argv[1]).href);
+const store=new NativeReadApprovals(process.argv[2],{ttlMs:60000,pollMs:50});
+const result=store.authorize({agent:'reviewer',name:'workspace_read',args:{path:'notes.txt'}});
+for(let i=0;i<100;i++){
+ if((await store.list()).length){console.log('READY');break;}
+ await delay(50);
+}
+console.log(JSON.stringify(await result));
+"""
+            for decision, button in [(True,"Allow read once"),(False,"Deny read")]:
+                worker=subprocess.Popen(["node","--input-type=module","-e",worker_code,
+                    str(scripts.parent/"modules/native-read-approvals.mjs"),env["OMH_STATE_DIR"]],
+                    env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                try:
+                    assert worker.stdout.readline().strip()=="READY"
+                    approval_action("Review pending approvals","/api/native/approvals/list",token="wrong-token",expected=403)
+                    expect(approval_region.get_by_role("alert")).to_contain_text("Administrator authorization required")
+                    approval_action("Review pending approvals","/api/native/approvals/list")
+                    expect(approval_region).to_contain_text("notes.txt")
+                    approval_action(button,"/api/native/approvals/decide",cancel=True)
+                    assert worker.poll() is None
+                    approval_action(button,"/api/native/approvals/decide")
+                    output,stderr=worker.communicate(timeout=10)
+                    assert worker.returncode==0,stderr
+                    assert json.loads(output.strip()) is decision
+                    expect(approval_region).to_contain_text("No pending native read approvals.")
+                    assert not unexpected_dialogs
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.communicate(timeout=10)
             navigate(page,"Schedules")
             action("Pause schedule","/api/schedules/pause")
             assert cli("schedule:list")[0]["enabled"] is False
