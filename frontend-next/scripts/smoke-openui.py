@@ -110,14 +110,44 @@ def run(page,width):
     expect(page.locator(".evidence-card .runtime-list-title strong")).to_have_text("OpenMind Jailbreak Lab")
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
     expect(page.get_by_text("5 read-only tools")).to_be_visible()
-    page.on("dialog",lambda dialog: dialog.accept("fixture-admin-token") if dialog.type=="prompt" else dialog.accept())
+    unexpected_dialogs=[]
+    def reject_native_dialog(dialog):
+        unexpected_dialogs.append(dialog.type)
+        dialog.dismiss()
+    page.on("dialog",reject_native_dialog)
+    def open_action(label, heading, admin=False):
+        page.get_by_role("button",name=label,exact=True).click()
+        dialog=page.get_by_role("dialog")
+        expect(dialog).to_be_visible()
+        expect(dialog.get_by_role("heading",name=heading,exact=True)).to_be_visible()
+        field=dialog.locator("#runtime-admin-token")
+        if admin:
+            expect(field).to_have_attribute("type","password")
+            expect(field).to_have_value("")
+        else:
+            expect(field).to_have_count(0)
+        return dialog
+    def confirm_action(dialog, endpoint):
+        with page.expect_response(lambda r:r.url.endswith(endpoint) and r.request.method=="POST") as response:
+            dialog.get_by_role("button",name="Confirm action",exact=True).click()
+        expect(dialog).to_have_count(0)
+        return response.value
+    retry_requests=[]
     def retry_evidence(route):
+        retry_requests.append(route.request.method)
+        assert route.request.method=="POST"
+        assert "x-omh-admin-token" not in route.request.headers
+        assert route.request.post_data_json=={}
         assert route.request.headers.get("x-omh-csrf")=="mock-session-token"
         route.fulfill(status=200,json=async_state["evidenceMcp"])
     page.route("**/api/plugins/omjb/retry",retry_evidence)
-    with page.expect_response(lambda r:r.url.endswith("/api/plugins/omjb/retry") and r.request.method=="POST") as retry:
-        page.get_by_role("button",name="Retry connection").click()
-    assert retry.value.ok
+    dialog=open_action("Retry connection","Retry evidence MCP connection?")
+    dialog.get_by_role("button",name="Cancel",exact=True).click()
+    expect(dialog).to_have_count(0)
+    assert not retry_requests
+    dialog=open_action("Retry connection","Retry evidence MCP connection?")
+    assert confirm_action(dialog,"/api/plugins/omjb/retry").ok
+    assert len(retry_requests)==1
     expect(page.get_by_role("button",name="Retry connection")).to_be_enabled()
     expect(page.locator(".evidence-card .runtime-status.connected")).to_have_text("connected")
     # Unified local controls: confirmation, CSRF and per-action admin credentials.
@@ -138,7 +168,12 @@ def run(page,width):
     page.route("**/api/tasks/cancel",cancel_task)
     navigate("Tasks")
     page.get_by_role("button",name="Refresh").click()
-    page.get_by_role("button",name="Cancel queued task",exact=True).click()
+    dialog=open_action("Cancel queued task","Cancel queued task?")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    assert async_state["tasks"][0]["status"]=="queued"
+    dialog=open_action("Cancel queued task","Cancel queued task?")
+    assert confirm_action(dialog,"/api/tasks/cancel").ok
     expect(page.locator(".runtime-status.cancelled")).to_be_visible()
     expect(page.get_by_role("button",name="Cancel queued task",exact=True)).to_have_count(0)
     def resume_schedule(route):
@@ -149,8 +184,17 @@ def run(page,width):
         route.fulfill(status=200,json={"enabled":True})
     page.route("**/api/schedules/resume",resume_schedule)
     navigate("Schedules")
-    page.get_by_role("button",name="Resume schedule (admin)",exact=True).click()
+    dialog=open_action("Resume schedule (admin)","Resume schedule (admin)?",admin=True)
+    dialog.get_by_label("Local administrator token").fill("fixture-cancelled-token")
+    dialog.get_by_role("button",name="Cancel",exact=True).click()
+    expect(dialog).to_have_count(0)
+    assert not async_state["schedules"][0]["enabled"]
+    dialog=open_action("Resume schedule (admin)","Resume schedule (admin)?",admin=True)
+    dialog.get_by_label("Local administrator token").fill("fixture-admin-token")
+    assert confirm_action(dialog,"/api/schedules/resume").ok
     expect(page.get_by_role("button",name="Pause schedule",exact=True)).to_be_visible()
+    expect(page.locator("#runtime-admin-token")).to_have_count(0)
+    assert not unexpected_dialogs,"Unexpected native dialog: "+str(unexpected_dialogs)
     assert "fixture-admin-token" not in page.locator("body").inner_text()
     assert not errors,"Browser exceptions: "+str(errors)
 
