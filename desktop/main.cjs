@@ -373,7 +373,8 @@ function createWindow({recovery=false}={}){
      assert.equal((await callEvidence('omjb_status',{},wrongHeaders)).status,403);
      assert.equal((await callEvidence('omjb_status',{},noOrigin)).status,403);
      assert.equal((await callEvidence('omjb_status',{},noCsrf)).status,403);
-     const auditPath=join(process.env.XDG_CONFIG_HOME,'opencode','omh-evidence-audit','calls.jsonl');
+     const {evidenceConfigPath}=await import(pathToFileURL(join(runtimeFolder(),'modules','omjb-lifecycle.mjs')).href);
+     const auditPath=join(require('node:path').dirname(evidenceConfigPath()),'omh-evidence-audit','calls.jsonl');
      const {verifyJournal}=await import(pathToFileURL(join(runtimeFolder(),'modules','bridge-audit','audit-journal.mjs')).href);
      const prior=await readFile(auditPath,'utf8').catch(e=>{if(e.code==='ENOENT')return '';throw e;});
      const priorCount=verifyJournal(prior).count;
