@@ -759,3 +759,37 @@ test('native profile selection refuses activation while legacy audit history rem
   }
  }
 });
+
+
+test('native evidence provisioning is explicit, disabled by default and never overwrites registrations',async t=>{
+ const {provisionNativeEvidence}=await import('../scripts/provision-native-evidence.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldConfig=await readFile(f.configPath);
+ const oldDb=await readFile(f.db);
+ const legacyAudit=join(f.root,'opencode','omh-evidence-audit');
+ await mkdir(legacyAudit,{mode:0o700});
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),/Legacy evidence audit remains/);
+ await rm(legacyAudit,{recursive:true});
+ await assert.rejects(provisionNativeEvidence(f.root,f.root),/regular file/);
+ await assert.rejects(provisionNativeEvidence(f.root,join(f.root,'missing.db')),{code:'ENOENT'});
+ const path=await provisionNativeEvidence(f.root,f.db);
+ const config=await readFile(path);
+ const registration=await readEvidenceRegistration(path);
+ assert.equal(registration.managed,true);
+ assert.equal(registration.entry.enabled,false);
+ assert.deepEqual(registration.entry.command,[process.execPath,serverPath]);
+ const c=f.client({configPath:path});
+ assert.equal((await c.start()).connected,false);
+ assert.equal(c.status().pid,null);
+ await setEvidenceEnabled(true,path);
+ assert.equal((await c.start()).connected,true);
+ assert.deepEqual(c.status().tools,EVIDENCE_TOOLS);
+ await c.stop();
+ const enabled=await readFile(path);
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),{code:'EEXIST'});
+ assert.deepEqual(await readFile(path),enabled);
+ assert.notDeepEqual(enabled,config);
+ assert.deepEqual(await readFile(f.configPath),oldConfig);
+ assert.deepEqual(await readFile(f.db),oldDb);
+});
