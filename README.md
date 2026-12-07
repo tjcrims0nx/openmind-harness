@@ -162,7 +162,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 
 ### 🖥️ Desktop application
 
-**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; the classic fallback remains at `/classic`. No mandatory OpenAI login or default provider in OpenUI.
+**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; there is no classic fallback — `/classic` returns 404. No mandatory OpenAI login or default provider in OpenUI.
 
 - 🖥️ Native window with sandboxed, isolated renderer; local dashboard bound to `127.0.0.1`.
 - 💬 Authenticated multi-provider chat through the local dashboard; configure API keys securely in the desktop process environment.

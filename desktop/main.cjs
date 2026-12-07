@@ -4,7 +4,7 @@
 const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
-const {mkdirSync,existsSync}=require('node:fs');
+const {mkdirSync,existsSync,rmSync}=require('node:fs');
 const {writeFile}=require('node:fs/promises');
 const {createInterface}=require('node:readline');
 
@@ -139,7 +139,7 @@ function recoverRenderer(contents,details,source){
 app.on('render-process-gone',(_event,contents,details)=>recoverRenderer(contents,details,'app'));
 function createWindow({recovery=false}={}){
  windowRef=new BrowserWindow({
-  width:1320,height:870,minWidth:390,minHeight:600,
+  width:1320,height:870,minWidth:390,minHeight:390,
   backgroundColor:'#06051a',title:'OpenMind Harness',
   icon:join(__dirname,'icon.png'),
   show:false,autoHideMenuBar:process.platform!=='darwin',
@@ -167,6 +167,9 @@ function createWindow({recovery=false}={}){
    try{
     const folder=resolve(process.env.OMH_DESKTOP_SCREENSHOT_DIR);
     mkdirSync(folder,{recursive:true});
+    // Clear stale acceptance evidence before this launch: a previous run's
+    // mcp-acceptance.json must never be mistaken for this launch's result.
+    rmSync(join(folder,'mcp-acceptance.json'),{force:true});
     await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
      const deadline=Date.now()+5000;
      const timer=setInterval(()=>{
@@ -180,6 +183,68 @@ function createWindow({recovery=false}={}){
      const screenshot=await windowRef.webContents.capturePage();
      await writeFile(join(folder,'omh-chat-'+name+'.png'),screenshot.toPNG());
     }
+    // Use actual Electron content dimensions, not a browser-only viewport.
+    // Resizing must leave the complete composer, heading and unsent draft usable.
+    const layoutAssert=require('node:assert/strict');
+    const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
+     const visible=(selector,clipSelector)=>{
+      const el=document.querySelector(selector);
+      if(!el)return false;
+      const r=el.getBoundingClientRect();
+      const clip=clipSelector?document.querySelector(clipSelector)?.getBoundingClientRect():null;
+      const style=getComputedStyle(el);
+      return style.visibility==='visible'&&style.display!=='none'&&r.width>0&&r.height>0&&
+       r.left>=-1&&r.top>=-1&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&
+       (!clipSelector||!!clip&&r.top>=clip.top-1&&r.bottom<=clip.bottom+1);
+     };
+     return {width:innerWidth,height:innerHeight,heading:visible('.empty-state h2','.conversation'),
+      composer:visible('.composer'),textarea:visible('#message'),
+      send:visible('.compose-row button[type=submit]'),draft:document.querySelector('#message')?.value};
+    })()`);
+    const setLayoutDraft=value=>windowRef.webContents.executeJavaScript(
+     '(()=>{const field=document.querySelector("#message");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,'+
+     JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}));})()');
+    const originalDraft=(await readLayout()).draft;
+    layoutAssert.equal(typeof originalDraft,'string');
+    const layoutDraft='Unsent layout verification draft';
+    await setLayoutDraft(layoutDraft);
+    const layouts=[];
+    for(const [name,width,height] of [['portrait',420,880],['landscape',844,390],['short-wide',1440,550],['portrait-return',420,880]]){
+     windowRef.setContentSize(width,height);
+     let state;
+     const deadline=Date.now()+6000;
+     do{
+      await new Promise(resolve=>setTimeout(resolve,100));
+      state=await readLayout();
+      if(state.width===width&&state.height===height&&state.heading&&state.composer&&state.textarea&&state.send&&state.draft===layoutDraft)break;
+     }while(Date.now()<deadline);
+     layoutAssert.deepEqual(state,{width,height,heading:true,composer:true,textarea:true,send:true,draft:layoutDraft},'Installed OpenUI layout: '+name);
+     const frame=await windowRef.webContents.capturePage();
+     await writeFile(join(folder,'omh-layout-'+name+'.png'),frame.toPNG());
+     layouts.push({name,width,height,heading:true,composer:true,textarea:true,send:true,draftPreserved:true});
+     console.log('OMH CI layout '+name+' '+width+'x'+height+' passed');
+    }
+    await setLayoutDraft(originalDraft);
+    const readMotion=()=>windowRef.webContents.executeJavaScript(`(()=>{
+     const stage=document.querySelector('.stage');
+     const cyan=getComputedStyle(stage,'::before'),violet=getComputedStyle(stage,'::after');
+     return {reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,
+      cyanName:cyan.animationName,violetName:violet.animationName,cyan:cyan.transform,violet:violet.transform};
+    })()`);
+    const motionBefore=await readMotion();
+    await new Promise(resolve=>setTimeout(resolve,400));
+    const motionAfter=await readMotion();
+    if(motionBefore.reduced){
+     layoutAssert.equal(motionBefore.cyanName,'none');
+     layoutAssert.equal(motionBefore.violetName,'none');
+    }else{
+     layoutAssert.equal(motionBefore.cyanName,'omh-current-cyan');
+     layoutAssert.equal(motionBefore.violetName,'omh-current-violet');
+     layoutAssert.notEqual(motionBefore.cyan,motionAfter.cyan,'Cyan current must animate');
+     layoutAssert.notEqual(motionBefore.violet,motionAfter.violet,'Violet current must animate');
+    }
+    await writeFile(join(folder,'openui-layout.json'),JSON.stringify({layouts,motion:motionBefore.reduced?'reduced-motion-respected':'both-currents-animated'}));
+    console.log('OMH CI layout and motion acceptance passed');
     if(process.env.OMH_DESKTOP_MCP_ACCEPTANCE==='1'){
      const assert=require('node:assert/strict');
      const status=async()=>await fetch(dashboardURL+'/api/plugins/omjb').then(r=>{assert.equal(r.status,200);return r.json();});
@@ -190,6 +255,37 @@ function createWindow({recovery=false}={}){
      assert.ok(Number.isInteger(before.pid)&&before.pid>0);
      assert.equal((await fetch(dashboardURL+'/classic')).status,404);
      const session=await fetch(dashboardURL+'/api/session').then(r=>r.json());
+     // Real installed runtime: prove denied requests cannot restart the
+     // connected evidence process, even with an otherwise valid admin token.
+     const admin=process.env.OMH_DASHBOARD_ADMIN_TOKEN;
+     assert.ok(typeof admin==='string'&&admin.length>=32,'Missing CI administrator token');
+     const requestAction=(name,headers)=>fetch(dashboardURL+'/api/plugins/omjb/'+name,{
+      method:'POST',headers,body:'{}'
+     });
+     const validHeaders={'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf,'X-OMH-Admin-Token':admin};
+     const noOrigin={...validHeaders};delete noOrigin.Origin;
+     const noCsrf={...validHeaders};delete noCsrf['X-OMH-CSRF'];
+     const denied=[
+      ['missing-origin',noOrigin],
+      ['foreign-origin',{...validHeaders,Origin:'https://example.invalid'}],
+      ['missing-csrf',noCsrf],
+      ['invalid-csrf',{...validHeaders,'X-OMH-CSRF':'invalid'}],
+      ['cross-site',{...validHeaders,'Sec-Fetch-Site':'cross-site'}],
+      ['non-json',{...validHeaders,'Content-Type':'text/plain'}]
+     ];
+     for(const [label,headers] of denied){
+      assert.equal((await requestAction('retry',headers)).status,403,'MCP retry: '+label);
+      const unchanged=await status();
+      assert.ok(unchanged.connected&&unchanged.pid===before.pid,'Denied request changed MCP process: '+label);
+     }
+     // Do not include credential values or response bodies in assertions/logs.
+     for(const path of ['/api/session','/api/state','/api/plugins/omjb','/api/chat','/api/connectors']){
+      const response=await fetch(dashboardURL+path);
+      assert.equal(response.status,200,'Expected read-only endpoint: '+path);
+      const body=await response.text();
+      assert.ok(!body.includes(admin),'Administrator credential exposed by '+path);
+     }
+
      const retry=await fetch(dashboardURL+'/api/plugins/omjb/retry',{method:'POST',headers:{'Origin':dashboardURL,'Content-Type':'application/json','X-OMH-CSRF':session.csrf},body:'{}'});
      assert.equal(retry.status,200);
      const after=await status();
@@ -201,12 +297,32 @@ function createWindow({recovery=false}={}){
      assert.equal((await status()).connected,false);
      assert.equal((await action('enable')).status,403);
      assert.equal((await status()).connected,false);
+     const wrongAdmin=admin==='0'.repeat(64)?'1'.repeat(64):'0'.repeat(64);
+     assert.equal((await action('enable',wrongAdmin)).status,403,'Invalid administrator token must be rejected');
+     assert.equal((await status()).connected,false,'Invalid administrator token must not enable MCP');
+     console.log('OMH CI MCP authorization matrix and administrator credential non-disclosure passed');
+
      assert.equal((await action('enable',process.env.OMH_DASHBOARD_ADMIN_TOKEN)).status,200);
      const enabled=await status();
      assert.equal(enabled.connected,true);
      assert.notEqual(enabled.pid,after.pid);
      assert.throws(()=>process.kill(after.pid,0),{code:'ESRCH'});
-     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({connected:true,tools:after.tools,initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,unauthorizedEnable:403,legacyRoute:404}));
+     // Reached only after both process.kill(pid,0) ESRCH assertions above,
+     // so both superseded MCP processes are proven terminated, not merely
+     // replaced. commitSha/packageSha256 associate this evidence with the
+     // exact candidate and installer; they are null when the launcher did
+     // not supply them (Electron-from-source runs have no package hash).
+     await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({
+      connected:true,
+      tools:[...after.tools].sort(),
+      initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,
+      pidsPositiveDistinct:Number.isInteger(before.pid)&&before.pid>0&&Number.isInteger(after.pid)&&after.pid>0&&Number.isInteger(enabled.pid)&&enabled.pid>0&&before.pid!==after.pid&&after.pid!==enabled.pid&&before.pid!==enabled.pid,
+      oldPidsTerminated:true,
+      unauthorizedEnable:403,legacyRoute:404,
+      deniedRetryCases:denied.map(([name])=>name),invalidAdminDenied:true,adminCredentialNotExposed:true,
+      commitSha:process.env.GITHUB_SHA||process.env.OMH_DESKTOP_ACCEPTANCE_COMMIT_SHA||null,
+      packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256||null
+     }));
     }
     // Installed-app regression: actually terminate Chromium, require the
     // recovery-only page, invoke the same native menu action as the operator,

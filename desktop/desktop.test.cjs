@@ -37,15 +37,20 @@ test('build output includes branded installers on Windows and Linux',()=>{
  assert.equal(config.build.mac,undefined);
  assert.equal(config.scripts['dist:mac'],undefined);
  assert.deepEqual(config.build.linux.target,['AppImage','deb']);
- assert.match(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/app-icon\.webp/);
- assert.ok(existsSync(join(root,'dashboard','app-icon.webp')));
+ assert.match(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/'assets','brand','app-icon\.webp/);
+ assert.doesNotMatch(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/dashboard/);
+ assert.ok(existsSync(join(root,'assets','brand','app-icon.webp')));
 });
 test('chat is the default dashboard screen with provider selection',()=>{
- const html=readFileSync(join(root,'dashboard','index.html'),'utf8');
- const js=readFileSync(join(root,'dashboard','dashboard.js'),'utf8');
- assert.match(html,/id="chat-provider"/);
- assert.match(html,/id="chat-form"/);
- assert.match(js,/let active = 'chat'/);
- assert.match(js,/runtimeFetch\('\/api\/chat'/);
- assert.match(js,/X-OMH-CSRF/);
+ // OpenUI coverage (replaces the former legacy-dashboard assertions):
+ // the single served workspace is the OpenUI chat in frontend-next/src/App.tsx.
+ const app=readFileSync(join(root,'frontend-next','src','App.tsx'),'utf8');
+ assert.match(app,/id="chat-provider"/);
+ assert.match(app,/id="message"/);
+ assert.match(app,/className="composer"/);
+ assert.match(app,/\/api\/chat/);
+ assert.match(app,/X-OMH-CSRF/);
+ // No legacy dashboard may be served or packaged.
+ assert.ok(!existsSync(join(root,'dashboard','index.html')),'legacy dashboard/index.html must not exist');
+ assert.ok(!existsSync(join(root,'dashboard','dashboard.js')),'legacy dashboard/dashboard.js must not exist');
 });
