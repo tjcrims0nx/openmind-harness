@@ -5,7 +5,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
+import {EvidenceMcpClient,evidenceChildEnvironment,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
 const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
 
@@ -63,6 +63,50 @@ test('lifecycle starts the registered server and reports the five read-only tool
  assert.equal(c.status().state,'stopped');
  assert.equal(c.status().connected,false);
  assert.equal(isAlive(status.pid),false);
+});
+
+test('evidence environment allowlist excludes unrelated credentials and registration launch overrides',()=>{
+ const parent={PATH:'/bin',SYSTEMROOT:'system',ELECTRON_RUN_AS_NODE:'1',OMJB_PYTHON:'python3',
+  OMH_DASHBOARD_ADMIN_TOKEN:'synthetic-admin',OPENAI_API_KEY:'synthetic-provider',
+  ANTHROPIC_API_KEY:'synthetic-provider',NODE_OPTIONS:'synthetic-option',UNKNOWN_SECRET:'synthetic'};
+ const registration={OMJB_DB_PATH:'fixture.db',PATH:'untrusted-path',NODE_OPTIONS:'untrusted-option',
+  ELECTRON_RUN_AS_NODE:'0',GEMINI_API_KEY:'synthetic-provider'};
+ assert.deepEqual(evidenceChildEnvironment(parent,registration,'linux'),{
+  PATH:'/bin',SYSTEMROOT:'system',ELECTRON_RUN_AS_NODE:'1',OMJB_DB_PATH:'fixture.db',OMJB_PYTHON:'python3'
+ });
+ assert.deepEqual(evidenceChildEnvironment({Path:'windows-path',SystemRoot:'windows-root',Temp:'temp',Omh_Dashboard_Admin_Token:'synthetic'},
+  {Omjb_Db_Path:'fixture.db',Omjb_Python:'python.exe',Path:'untrusted-path'},'win32'),
+  {PATH:'windows-path',SYSTEMROOT:'windows-root',TEMP:'temp',OMJB_DB_PATH:'fixture.db',OMJB_PYTHON:'python.exe'});
+ assert.deepEqual(evidenceChildEnvironment({}, {OMJB_DB_PATH:42,NODE_OPTIONS:'untrusted'},'linux'),{});
+});
+
+test('real evidence server does not inherit synthetic credentials from parent or registration', {skip:process.platform!=='linux'?'Linux procfs environment inspection':false}, async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const parentKeys=['OMH_DASHBOARD_ADMIN_TOKEN','OPENAI_API_KEY','ANTHROPIC_API_KEY','OMH_TEST_UNRELATED_SECRET'];
+ const old=Object.fromEntries(parentKeys.map(key=>[key,process.env[key]]));
+ try{
+  for(const key of parentKeys)process.env[key]='synthetic-isolation-test';
+  const config=JSON.parse(await readFile(f.configPath,'utf8'));
+  const entry=config.mcp['omjb-evidence'];
+  entry.environment.GEMINI_API_KEY='synthetic-registration-test';
+  entry.environment.OMH_TEST_CONFIG_SECRET='synthetic-registration-test';
+  await writeFile(f.configPath,JSON.stringify(config));
+  const c=f.client();
+  const status=await c.start();
+  assert.equal(status.state,'connected');
+  assert.deepEqual(status.tools,EVIDENCE_TOOLS);
+  // Only inspect variable names and the known temporary fixture path; never
+  // include environment values in assertion output or logs.
+  const env=(await readFile('/proc/'+status.pid+'/environ','utf8')).split('\0');
+  const keys=new Set(env.map(item=>item.split('=',1)[0]));
+  for(const key of [...parentKeys,'GEMINI_API_KEY','OMH_TEST_CONFIG_SECRET'])
+   assert.equal(keys.has(key),false,'Unexpected credential variable: '+key);
+  assert.equal(env.includes('OMJB_DB_PATH='+f.db),true,'Evidence configuration must survive isolation');
+  await c.stop();
+ }finally{
+  for(const key of parentKeys){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];}
+ }
 });
 
 test('lifecycle stays disabled without an enabled registration',async t=>{
