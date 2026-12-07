@@ -1,8 +1,7 @@
 /** Approved built-in task handlers. No arbitrary host process execution. */
 import {runSandbox} from './sandbox.mjs';
-import {requireSuccessfulAgentRun,runAgent} from './agent-runner.mjs';
 import {ToolPolicy} from './tool-policy.mjs';
-import {prepareAgentTask,summarizeAgentEvents} from './agent-integration.mjs';
+import {summarizeAgentEvents} from './agent-integration.mjs';
 import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
 import {resolve,dirname,basename,sep,join} from 'node:path';
 const SENSITIVE = /^(?:\.omh|\.git|\.env(?:\..*)?|\.ssh|\.gnupg|\.npmrc|auth\.json|credentials(?:\..*)?|id_[^/]+)$/i;
@@ -29,7 +28,7 @@ async function prepareSandboxWorkspace(root, workspaceId) {
  }
  return directory;
 }
-export function makeHandlers(workspace,{stateDir}={}){
+export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
  if(typeof workspace!=='string')throw new TypeError('Workspace required');
  const root=resolve(workspace);
  const configuredState=stateDir&&resolve(stateDir);
@@ -66,12 +65,37 @@ export function makeHandlers(workspace,{stateDir}={}){
    if(result.exitCode!==0)throw new Error(`Sandbox exited with code ${result.exitCode}`);
    return result;
   },{cancellable:true}),
-  'agent.run':Object.assign(async (input,{signal}={})=>{
+  'agent.run':Object.assign(async (input,{signal,task,recordEffect}={})=>{
    policy.require('agent.run',{approved:input.approved});
-   const args=await prepareAgentTask(input,{workspace:root,stateDir});
-   const result=await runAgent(args,{signal});
-   requireSuccessfulAgentRun(result);
-   return {...result,events:summarizeAgentEvents(result.stdout)};
+   if(input.engine==='native'){
+    // The host supplies the authorization callback; task data cannot grant it.
+    // Create capability is a separate trusted host grant. Never fall back to OpenCode.
+    if(typeof nativeAgentHost?.authorize!=='function')throw Error('Native agent host authorization unavailable');
+    const {runNativeReadOnlyAgent}=await import('./native-readonly-agent.mjs');
+    const {configs,safeModel}=await import('../lib/provider-config.mjs');
+    const env=nativeAgentHost.env??process.env;
+    const model=safeModel(env,configs.find(c=>c.id==='gemini'));
+    if(input.routing!==undefined|| (input.model!==undefined&&input.model!=='google/'+model&&input.model!=='gemini/'+model))
+     throw Error('Native agent model or routing unsupported');
+    const options={authorize:nativeAgentHost.authorize,env,signal,timeoutMs:input.timeoutMs??90000,fetchImpl:nativeAgentHost.fetchImpl};
+    let result;
+    if(input.agent==='implementer'&&typeof nativeAgentHost.authorizeCreate==='function'){
+     if(!task||typeof recordEffect!=='function')throw Error('Native write requires durable queue attribution');
+     if(input.useMemory===true||(input.memoryScope!==undefined&&input.memoryScope!=='project'))throw Error('Native implementer memory unsupported');
+     const {runNativeImplementer}=await import('./native-implementer.mjs');
+     result=await runNativeImplementer({prompt:input.prompt,workspace:root,stateDir:configuredState,approved:true},
+      {...options,task,recordEffect,authorize:(request,context)=>request.name==='workspace_create'?
+       nativeAgentHost.authorizeCreate(request,context):nativeAgentHost.authorize(request,context)});
+    }else result=await runNativeReadOnlyAgent({agent:input.agent,prompt:input.prompt,workspace:root,
+     stateDir:configuredState,useMemory:input.useMemory??false,memoryScope:input.memoryScope??'project',approved:true},options);
+    const stdout=JSON.stringify({type:'text',part:{type:'text',text:result.text}})+'\n';
+    return {engine:'native',agent:result.agent,model:result.model,toolCalls:result.toolCalls,
+     ...(result.effectIds?{effectIds:result.effectIds,created:result.created}:{}),
+     exitCode:0,signal:null,stdout,stderr:'',timedOut:false,outputTruncated:false,events:summarizeAgentEvents(stdout)};
+   }
+   if(input.engine!==undefined&&input.engine!=='opencode')throw Error('Unknown agent engine');
+   // Persisted legacy tasks are never silently converted or executed.
+   throw Error('Legacy agent engine retired; submit a new task with engine native and fresh approval');
   },{cancellable:true})
  };
 }

@@ -1,4 +1,5 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {NativeApprovals} from './NativeApprovals';
 
 type RecordLike=Record<string,unknown>;
 type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean};
@@ -213,6 +214,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
    {['queued','running','completed','failed','cancelled'].map(status=><div key={status} className="runtime-metric"><span>{status}</span><strong>{state.counts?.[status]??0}</strong></div>)}
    </section>}
+   {view==='Tasks'&&local&&<><NativeApprovals available={state.adminActionsAvailable===true}/><NativeApprovals create available={state.adminActionsAvailable===true}/></>}
    {view==='Plugins'&&evidence&&<section className="runtime-list evidence-card" aria-label="OpenMind Jailbreak Lab evidence plugin">
     <div className="runtime-list-title"><strong>OpenMind Jailbreak Lab</strong><span>Evidence MCP · read-only</span></div>
     <article className="runtime-record">
