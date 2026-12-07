@@ -2,7 +2,7 @@
 /** OMH runtime CLI: persistent tasks, workflows, memory, skills and audit. */
 import {resolve,join} from 'node:path';
 import {TaskQueue} from '../modules/task-queue.mjs';
-import {NativeReadApprovals} from '../modules/native-read-approvals.mjs';
+import {NativeReadApprovals,NativeCreateApprovals} from '../modules/native-read-approvals.mjs';
 import {NativeCreateEffects} from '../modules/native-create-effects.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
@@ -20,7 +20,7 @@ import {readHeartbeat} from '../modules/runtime-health.mjs';
 const [action,raw='{}']=process.argv.slice(2);
 const workspace=resolve(process.env.OMH_WORKSPACE||process.cwd());
 const state=resolve(process.env.OMH_STATE_DIR||join(workspace,'.omh'));
-const handlers=makeHandlers(workspace,{stateDir:state,nativeAgentHost:{authorize:(request,options)=>new NativeReadApprovals(state).authorize(request,options)}});
+const handlers=makeHandlers(workspace,{stateDir:state,nativeAgentHost:{authorize:(request,options)=>new NativeReadApprovals(state).authorize(request,options),authorizeCreate:(request,options)=>new NativeCreateApprovals(state).authorize(request,options)}});
 const queue=await new TaskQueue(join(state,'tasks.json'),handlers).load();
 const memory=await new MemoryStore(join(state,'memory.json')).load();
 const scheduler=await new Scheduler(join(state,'schedules.json'),queue).load();
