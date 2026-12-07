@@ -1,7 +1,7 @@
 'use strict';
 // OpenMind Harness — cross-platform desktop shell.
 // Only the bundled 127.0.0.1 dashboard is loaded into the renderer.
-const {app,BrowserWindow,Menu,shell,dialog,nativeImage}=require('electron');
+const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
 const {mkdirSync,existsSync}=require('node:fs');
@@ -13,6 +13,47 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
+// Deliberately process-memory only: no transcript files, tokens or provider
+// credentials are stored. The snapshot is discarded on application exit.
+let chatCheckpoint=null;
+function isWorkspaceSender(event){
+ const target=windowRef;
+ return Boolean(!quitting&&dashboardURL&&target&&!target.isDestroyed()&&
+  event.sender===target.webContents&&event.senderFrame&&
+  event.senderFrame===target.webContents.mainFrame&&
+  event.senderFrame.url===dashboardURL+'/');
+}
+function validatedChatCheckpoint(value){
+ if(!value||typeof value!=='object'||Array.isArray(value)||
+    Object.keys(value).sort().join(',')!=='draft,history,providerId'||
+    typeof value.draft!=='string'||value.draft.length>8000||
+    typeof value.providerId!=='string'||value.providerId.length>128||
+    !Array.isArray(value.history)||value.history.length>256)return null;
+ const history=[];
+ let length=value.draft.length;
+ for(const message of value.history){
+  if(!message||typeof message!=='object'||Array.isArray(message)||
+     Object.keys(message).some(k=>!['role','content','incomplete'].includes(k))||
+     !['user','assistant'].includes(message.role)||typeof message.content!=='string'||
+     message.content.length>128000||
+     (message.incomplete!==undefined&&typeof message.incomplete!=='boolean'))return null;
+  length+=message.content.length;
+  if(length>1000000)return null;
+  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{})});
+ }
+ return {providerId:value.providerId,draft:value.draft,history};
+}
+ipcMain.on('omh:chat-checkpoint:read',event=>{
+ event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
+});
+ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
+ event.returnValue=false;
+ if(!isWorkspaceSender(event))return;
+ const snapshot=validatedChatCheckpoint(value);
+ if(snapshot===null)return;
+ chatCheckpoint=snapshot;
+ event.returnValue=true;
+});
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
  '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. Unsaved conversation text may be lost.</p></main>'
 );
@@ -92,6 +133,7 @@ function createWindow({recovery=false}={}){
   show:false,autoHideMenuBar:process.platform!=='darwin',
   webPreferences:{
    nodeIntegration:false,contextIsolation:true,sandbox:true,
+   preload:join(__dirname,'chat-preload.cjs'),
    webSecurity:true,allowRunningInsecureContent:false,
    devTools:process.env.OMH_DESKTOP_DEVTOOLS==='1'
   }
