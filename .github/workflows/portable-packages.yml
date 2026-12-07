@@ -35,7 +35,10 @@ jobs:
           bash -n termux-setup.sh
       - name: Validate dashboard and runtime syntax
         run: |
-          node --check dashboard/dashboard.js
+          test ! -e dashboard/dashboard.js
+          node --check desktop/main.cjs
+          node --check desktop/chat-preload.cjs
+          node --check scripts/omh-mcp.mjs
           node --check lib/omh-chat.mjs
           node --check scripts/omh-runtime.mjs
           node --check scripts/omh-dashboard.mjs
