@@ -1,7 +1,7 @@
 /** Approved built-in task handlers. No arbitrary host process execution. */
 import {runSandbox} from './sandbox.mjs';
 import {ToolPolicy} from './tool-policy.mjs';
-import {prepareAgentTask,summarizeAgentEvents} from './agent-integration.mjs';
+import {summarizeAgentEvents} from './agent-integration.mjs';
 import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
 import {resolve,dirname,basename,sep,join} from 'node:path';
 const SENSITIVE = /^(?:\.omh|\.git|\.env(?:\..*)?|\.ssh|\.gnupg|\.npmrc|auth\.json|credentials(?:\..*)?|id_[^/]+)$/i;
@@ -94,16 +94,8 @@ export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
      exitCode:0,signal:null,stdout,stderr:'',timedOut:false,outputTruncated:false,events:summarizeAgentEvents(stdout)};
    }
    if(input.engine!==undefined&&input.engine!=='opencode')throw Error('Unknown agent engine');
-   // Runtime worker/CLI hosts must not start the retired subprocess engine.
-   // Old queued tasks keep their original engine semantics and require
-   // explicit resubmission, never an implicit provider or privilege change.
-   if(nativeAgentHost)throw Error('Legacy agent engine retired; submit a new task with engine native and fresh approval');
-   // Transitional source-only compatibility for the old fixture suite.
-   const {requireSuccessfulAgentRun,runAgent}=await import('./agent-runner.mjs');
-   const args=await prepareAgentTask(input,{workspace:root,stateDir});
-   const result=await runAgent(args,{signal});
-   requireSuccessfulAgentRun(result);
-   return {...result,events:summarizeAgentEvents(result.stdout)};
+   // Persisted legacy tasks are never silently converted or executed.
+   throw Error('Legacy agent engine retired; submit a new task with engine native and fresh approval');
   },{cancellable:true})
  };
 }
