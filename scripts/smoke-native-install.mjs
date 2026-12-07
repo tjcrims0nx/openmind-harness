@@ -57,7 +57,15 @@ try{
   assert.match(await page.text(),/<html/i);
   for(const route of ['/classic','/dashboard.js'])assert.equal((await fetch(url+route)).status,404);
  }finally{if(app.exitCode===null&&app.signalCode===null)app.kill();await stopped;}
- run(process.execPath,[installer],{fail:true});
+ // An existing destination must be rejected before packaging; preserve every
+ // installed executable and the installation manifest, not just user data.
+ const originalRuntime=await readFile(runtime);
+ const originalManifest=await readFile(join(dest,'.omh-native-install.json'));
+ const existing=run(process.execPath,[installer],{fail:true});
+ assert.match(existing.stderr,/Install directory already exists/);
+ assert.deepEqual(await readFile(runtime),originalRuntime);
+ assert.deepEqual(await readFile(join(dest,'.omh-native-install.json')),originalManifest);
+ assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
  assert.equal(await readFile(old,'utf8'),sentinel);
  assert.equal(await readFile(join(workspace,'fixture.txt'),'utf8'),marker);
  await writeFile(join(dest,'opencode.json'),'retired');
