@@ -66,12 +66,11 @@ export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
    if(result.exitCode!==0)throw new Error(`Sandbox exited with code ${result.exitCode}`);
    return result;
   },{cancellable:true}),
-  'agent.run':Object.assign(async (input,{signal}={})=>{
+  'agent.run':Object.assign(async (input,{signal,task,recordEffect}={})=>{
    policy.require('agent.run',{approved:input.approved});
    if(input.engine==='native'){
     // The host supplies the authorization callback; task data cannot grant it.
-    // Until durable effect reporting is implemented, only read-only roles
-    // are admitted to the production queue. Never fall back to OpenCode.
+    // Create capability is a separate trusted host grant. Never fall back to OpenCode.
     if(typeof nativeAgentHost?.authorize!=='function')throw Error('Native agent host authorization unavailable');
     const {runNativeReadOnlyAgent}=await import('./native-readonly-agent.mjs');
     const {configs,safeModel}=await import('../lib/provider-config.mjs');
@@ -79,11 +78,20 @@ export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
     const model=safeModel(env,configs.find(c=>c.id==='gemini'));
     if(input.routing!==undefined|| (input.model!==undefined&&input.model!=='google/'+model&&input.model!=='gemini/'+model))
      throw Error('Native agent model or routing unsupported');
-    const result=await runNativeReadOnlyAgent({agent:input.agent,prompt:input.prompt,workspace:root,
-     stateDir:configuredState,useMemory:input.useMemory??false,memoryScope:input.memoryScope??'project',approved:true},
-     {authorize:nativeAgentHost.authorize,env,signal,timeoutMs:input.timeoutMs??90000,fetchImpl:nativeAgentHost.fetchImpl});
+    const options={authorize:nativeAgentHost.authorize,env,signal,timeoutMs:input.timeoutMs??90000,fetchImpl:nativeAgentHost.fetchImpl};
+    let result;
+    if(input.agent==='implementer'&&typeof nativeAgentHost.authorizeCreate==='function'){
+     if(!task||typeof recordEffect!=='function')throw Error('Native write requires durable queue attribution');
+     if(input.useMemory===true||(input.memoryScope!==undefined&&input.memoryScope!=='project'))throw Error('Native implementer memory unsupported');
+     const {runNativeImplementer}=await import('./native-implementer.mjs');
+     result=await runNativeImplementer({prompt:input.prompt,workspace:root,stateDir:configuredState,approved:true},
+      {...options,task,recordEffect,authorize:(request,context)=>request.name==='workspace_create'?
+       nativeAgentHost.authorizeCreate(request,context):nativeAgentHost.authorize(request,context)});
+    }else result=await runNativeReadOnlyAgent({agent:input.agent,prompt:input.prompt,workspace:root,
+     stateDir:configuredState,useMemory:input.useMemory??false,memoryScope:input.memoryScope??'project',approved:true},options);
     const stdout=JSON.stringify({type:'text',part:{type:'text',text:result.text}})+'\n';
     return {engine:'native',agent:result.agent,model:result.model,toolCalls:result.toolCalls,
+     ...(result.effectIds?{effectIds:result.effectIds,created:result.created}:{}),
      exitCode:0,signal:null,stdout,stderr:'',timedOut:false,outputTruncated:false,events:summarizeAgentEvents(stdout)};
    }
    if(input.engine!==undefined&&input.engine!=='opencode')throw Error('Unknown agent engine');
