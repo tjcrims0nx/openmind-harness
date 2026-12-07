@@ -90,3 +90,36 @@ test('hostless runtime also rejects both retired engine forms without invoking a
   assert.equal(Object.hasOwn(done.input,'approved'),false);
  }
 });
+
+
+test('native provider failures cannot complete a durable task or expose credentials',async()=>{
+ const marker='private-provider-error-marker';
+ const admin='private-dashboard-admin-marker';
+ const scopedEnv={...env,OMH_DASHBOARD_ADMIN_TOKEN:admin};
+ for(const [name,respond,pattern] of [
+  ['http',()=>new Response(marker,{status:503}),/Gemini request failed \(HTTP 503\)/],
+  ['incomplete',()=>Response.json({candidates:[{finishReason:'MAX_TOKENS'}]}),/did not complete/],
+  ['oversize',()=>new Response('x'.repeat(1048577)),/response exceeds limit/],
+  ['transport',()=>{throw Error(marker);},/Gemini transport failed/]
+ ]){
+  let calls=0,approvals=0;
+  const handlers=makeHandlers(root,{stateDir:state,nativeAgentHost:{env:scopedEnv,
+   authorize:async()=>{approvals++;return true;},
+   fetchImpl:async(url,options)=>{
+    calls++;
+    assert.equal(options.headers['x-goog-api-key'],scopedEnv.GEMINI_API_KEY);
+    assert.equal(options.redirect,'error');
+    assert.ok(!JSON.stringify(options.headers).includes(admin));
+    assert.ok(!options.body.includes(admin));
+    return respond();
+   }}});
+  const queue=new TaskQueue(join(state,'provider-failure-'+name+'.json'),handlers);
+  const task=await queue.enqueue('agent.run',input);
+  const done=await queue.runById(task.id);
+  assert.equal(done.status,'failed');
+  assert.match(done.error,pattern);
+  assert.equal(calls,1);assert.equal(approvals,0);
+  const persisted=JSON.stringify(done);
+  for(const secret of [marker,admin,scopedEnv.GEMINI_API_KEY])assert.ok(!persisted.includes(secret));
+ }
+});
