@@ -7,7 +7,7 @@ function validRequest(value:unknown,create:boolean):value is Request{
  const r=value as Record<string,unknown>;
  return typeof r.id==='string'&&typeof r.binding==='string'&&/^[a-f0-9]{64}$/.test(r.binding)&&
   (create?r.agent==='implementer'&&r.name==='workspace_create'&&typeof r.content==='string'&&new TextEncoder().encode(r.content).length<=32000:
-   typeof r.agent==='string'&&['planner','reviewer','tester'].includes(r.agent)&&r.name==='workspace_read'&&!Object.hasOwn(r,'content'))&&
+   typeof r.agent==='string'&&['planner','reviewer','tester','implementer'].includes(r.agent)&&r.name==='workspace_read'&&!Object.hasOwn(r,'content'))&&
   typeof r.path==='string'&&r.path.length<=512&&typeof r.expiresAt==='number'&&Number.isFinite(r.expiresAt)&&r.decision==='pending';
 }
 // Escape invisible characters (including bidi controls) instead of rendering
