@@ -44,7 +44,7 @@ export class NativeCreateEffects{
   let outcome;
   try{
    const r=JSON.parse(await readFile(join(this.dir,id+'.outcome.json'),'utf8'));
-   if(r.version===1&&r.id===id&&outcomes.has(r.status)&&typeof r.at==='string')outcome=r;
+   if(r&&r.version===1&&r.id===id&&outcomes.has(r.status)&&typeof r.at==='string')outcome=r;
   }catch(error){
    if(error.code!=='ENOENT'&&!(error instanceof SyntaxError))throw error;
   }
