@@ -1,0 +1,66 @@
+/** Real installer acceptance on Windows/Linux, using a disposable user profile. */
+import assert from 'node:assert/strict';
+import {spawnSync,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,mkdir,writeFile,readFile,rm,lstat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const temp=await mkdtemp(join(tmpdir(),'OMH install #'));
+const workspace=join(temp,'workspace'),dest=join(temp,'native runtime');
+const old=join(temp,'config','opencode','opencode.json');
+const env={...process.env,HOME:temp,USERPROFILE:temp,LOCALAPPDATA:join(temp,'local'),XDG_CONFIG_HOME:join(temp,'config'),XDG_DATA_HOME:join(temp,'data'),OMH_NATIVE_INSTALL_DIR:dest,OMH_WORKSPACE:workspace,OMH_STATE_DIR:join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0'};
+const installer=join(root,'scripts','install-native-runtime.mjs');
+function run(command,args,{fail=false}={}){
+ const r=spawnSync(command,args,{cwd:workspace,env,encoding:'utf8',timeout:180000});
+ if(r.error)throw r.error;
+ if(fail){assert.notEqual(r.status,0,'Expected command to reject');return r;}
+ assert.equal(r.status,0,r.stderr);
+ return r.stdout;
+}
+try{
+ await mkdir(workspace);await mkdir(dirname(old),{recursive:true});
+ const sentinel='existing unrelated config, never migrate automatically';
+ await writeFile(old,sentinel);
+ const marker='installed runtime actual fixture';await writeFile(join(workspace,'fixture.txt'),marker);
+ assert.equal(run(process.execPath,[installer,'--dry-run']).trim(),dest);
+ await assert.rejects(lstat(dest),{code:'ENOENT'});
+ const setup=process.platform==='win32'?['pwsh',['-NoProfile','-File',join(root,'windows-setup.ps1'),'-NoLaunch']]:['bash',[join(root,'linux-setup.sh'),'--no-launch']];
+ run(...setup);
+ assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
+ assert.equal(await readFile(old,'utf8'),sentinel);
+ const runtime=join(dest,'scripts','omh-runtime.mjs');
+ const status=JSON.parse(run(process.execPath,[runtime,'status']));
+ assert.equal(status.workspace,workspace);
+ // A separate real stdio invocation feeds input and checks the persisted task.
+ const child=spawn(process.execPath,[join(dest,'scripts','omh-mcp.mjs')],{cwd:workspace,env,stdio:['pipe','pipe','inherit'],timeout:15000,killSignal:'SIGKILL'});
+ let stdout='';child.stdout.setEncoding('utf8');child.stdout.on('data',chunk=>stdout+=chunk);
+ const closed=once(child,'close');
+ child.stdin.end([{jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',clientInfo:{name:'native-install',version:'1'},capabilities:{}}},{jsonrpc:'2.0',method:'notifications/initialized'},{jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'omh_queue_read',arguments:{path:'fixture.txt'}}}].map(x=>JSON.stringify(x)).join('\n')+'\n');
+ assert.equal((await closed)[0],0);
+ const replies=stdout.trim().split('\n').map(JSON.parse);
+ assert.equal(replies[0].result.serverInfo.name,'omh-runtime');
+ assert.equal(replies[1].result.isError,false);
+ const queued=JSON.parse(replies[1].result.content[0].text);
+ const completed=JSON.parse(run(process.execPath,[runtime,'task:run']));
+ assert.equal(completed.id,queued.id);assert.equal(completed.status,'completed');assert.equal(completed.result,marker);
+ const app=spawn(process.execPath,[join(dest,'scripts','omh-dashboard.mjs')],{cwd:workspace,env,stdio:['ignore','pipe','inherit'],timeout:20000,killSignal:'SIGKILL'});
+ const stopped=once(app,'close');
+ try{
+  const url=await new Promise((resolve,reject)=>{
+   let output='';app.stdout.setEncoding('utf8');
+   app.stdout.on('data',chunk=>{output+=chunk;const match=output.match(/OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)/);if(match)resolve(match[1]);});
+   app.once('error',reject);app.once('close',()=>reject(Error('Dashboard did not start')));
+  });
+  const page=await fetch(url+'/',{signal:AbortSignal.timeout(5000)});assert.equal(page.status,200);
+  assert.match(await page.text(),/<html/i);
+  for(const route of ['/classic','/dashboard.js'])assert.equal((await fetch(url+route)).status,404);
+ }finally{if(app.exitCode===null&&app.signalCode===null)app.kill();await stopped;}
+ run(process.execPath,[installer],{fail:true});
+ assert.equal(await readFile(old,'utf8'),sentinel);
+ assert.equal(await readFile(join(workspace,'fixture.txt'),'utf8'),marker);
+ await writeFile(join(dest,'opencode.json'),'retired');
+ run(process.execPath,[installer,'--check'],{fail:true});
+ console.log('PASS: actual native platform setup, preserved prior config, installed OpenUI, real MCP/worker, no overwrite, retired component rejected.');
+}finally{await rm(temp,{recursive:true,force:true});}
