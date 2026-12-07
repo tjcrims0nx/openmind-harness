@@ -38,11 +38,24 @@
       },
       {
         "from": "../scripts",
-        "to": "omh-runtime/scripts"
+        "to": "omh-runtime/scripts",
+        "filter": [
+          "**/*",
+          "!install-omh-runtime.mjs",
+          "!smoke-gemini.sh",
+          "!smoke-gemini-fixture.py",
+          "!smoke-native-agents.mjs"
+        ]
       },
       {
         "from": "../modules",
-        "to": "omh-runtime/modules"
+        "to": "omh-runtime/modules",
+        "filter": [
+          "**/*",
+          "!**/*.test.mjs",
+          "!agent-runner.mjs",
+          "!opencode-session.mjs"
+        ]
       },
       {
         "from": "../lib",
