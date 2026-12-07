@@ -89,13 +89,19 @@ jobs:
           '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
           if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
           $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
-          $configDir = Join-Path $env:XDG_CONFIG_HOME 'opencode'
-          New-Item -ItemType Directory -Path $configDir -ErrorAction Stop | Out-Null
-          '{}' | Set-Content -Encoding utf8NoBOM (Join-Path $configDir 'opencode.json')
-          node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
-          if ($LASTEXITCODE -ne 0) { throw 'MCP registration failed' }
-          node ../scripts/install-omh-runtime.mjs --check
-          if ($LASTEXITCODE -ne 0) { throw 'MCP registration check failed' }
+          New-Item -ItemType Directory -Path $env:XDG_CONFIG_HOME -ErrorAction Stop | Out-Null
+          $env:OMH_NATIVE_EVIDENCE_PROFILE = '1'
+          $runtime = Join-Path $target 'resources/omh-runtime'
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          & $app (Join-Path $runtime 'scripts/provision-native-evidence.mjs') $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Native MCP provisioning failed' }
+          Remove-Item Env:ELECTRON_RUN_AS_NODE
+          $configPath = Join-Path $env:XDG_CONFIG_HOME 'openmind-harness/evidence.json'
+          $cfg = Get-Content $configPath -Raw | ConvertFrom-Json
+          if ($cfg.mcp.'omjb-evidence'.enabled -ne $false) { throw 'Provisioning must be disabled by default' }
+          # Explicit operator setup in a disposable CI profile, before launching.
+          $cfg.mcp.'omjb-evidence'.enabled = $true
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM $configPath
           $bytes = New-Object byte[] 32
           [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
           $token = [Convert]::ToHexString($bytes)
@@ -162,10 +168,16 @@ jobs:
               INSERT INTO runs VALUES(2,'fixture','local','{}',101);""")
           PY
           hash=$(sha256sum "$OMJB_DB_PATH")
-          mkdir -p "$XDG_CONFIG_HOME/opencode"
-          echo '{}' > "$XDG_CONFIG_HOME/opencode/opencode.json"
-          node ../scripts/install-omh-runtime.mjs --enable-omjb-evidence
-          node ../scripts/install-omh-runtime.mjs --check
+          mkdir -p "$XDG_CONFIG_HOME"
+          export OMH_NATIVE_EVIDENCE_PROFILE=1
+          ELECTRON_RUN_AS_NODE=1 "$app" "$(dirname "$app")/resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+          python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f: cfg=json.load(f)
+          assert cfg['mcp']['omjb-evidence']['enabled'] is False
+          cfg['mcp']['omjb-evidence']['enabled']=True
+          with open(sys.argv[1],'w') as f: json.dump(cfg,f)
+          PY
           export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
           echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
           export OMH_DESKTOP_MCP_ACCEPTANCE=1
