@@ -10,8 +10,9 @@ const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const HASH=/^[a-f0-9]{64}$/;
 const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
 const validPath=path=>typeof path==='string'&&path.length>0&&path.length<=512&&!isAbsolute(path)&&!path.includes('\0');
+const validTask=t=>t&&typeof t.id==='string'&&ID.test(t.id)&&Number.isSafeInteger(t.attempt)&&t.attempt>=1;
 const validIntent=(r,id)=>r&&r.version===1&&r.id===id&&r.kind==='workspace_create'&&validPath(r.path)&&
- HASH.test(r.contentSha256)&&Number.isSafeInteger(r.bytes)&&r.bytes>=0&&r.bytes<=32000&&typeof r.at==='string';
+ HASH.test(r.contentSha256)&&Number.isSafeInteger(r.bytes)&&r.bytes>=0&&r.bytes<=32000&&typeof r.at==='string'&&(r.task===undefined||validTask(r.task));
 const outcomes=new Set(['created','not-created','unknown']);
 async function exclusiveRecord(file,record){
  const handle=await open(file,'wx',0o600);
@@ -23,11 +24,12 @@ export class NativeCreateEffects{
   if(typeof stateDir!=='string'||!isAbsolute(stateDir))throw new TypeError('Absolute effect state directory required');
   this.dir=join(stateDir,'native-create-effects');
  }
- async begin({path,content}){
+ async begin({path,content},{task}={}){
   if(!validPath(path)||typeof content!=='string'||Buffer.byteLength(content)>32000)throw new TypeError('Invalid create effect');
+  if(task!==undefined&&!validTask(task))throw new TypeError('Invalid effect task attribution');
   await mkdir(this.dir,{recursive:true,mode:0o700});
   const id=randomUUID();
-  const record={version:1,id,kind:'workspace_create',path,contentSha256:sha256(content),bytes:Buffer.byteLength(content),at:new Date().toISOString()};
+  const record={version:1,id,kind:'workspace_create',path,contentSha256:sha256(content),bytes:Buffer.byteLength(content),...(task?{task:{id:task.id,attempt:task.attempt}}:{}),at:new Date().toISOString()};
   await exclusiveRecord(join(this.dir,id+'.intent.json'),record);
   return id;
  }
