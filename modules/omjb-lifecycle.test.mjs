@@ -729,3 +729,33 @@ test('offline migration utility rejects unsafe conditions and preserves the orig
  assert.deepEqual(await readFile(f.configPath),config);
  assert.deepEqual(await readFile(f.db),database);
 });
+
+
+test('native profile selection refuses activation while legacy audit history remains',async t=>{
+ const {evidenceConfigPath,readEvidenceRegistration}=await import('./omjb-lifecycle.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldEnv=Object.fromEntries(['XDG_CONFIG_HOME','OMH_NATIVE_EVIDENCE_PROFILE'].map(k=>[k,process.env[k]]));
+ try{
+  process.env.XDG_CONFIG_HOME=f.root;
+  process.env.OMH_NATIVE_EVIDENCE_PROFILE='1';
+  const native=join(f.root,'openmind-harness','evidence.json');
+  assert.equal(evidenceConfigPath(),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root}),f.configPath);
+  await mkdir(join(f.root,'opencode','omh-evidence-audit'),{mode:0o700});
+  await assert.rejects(readEvidenceRegistration(),/Legacy evidence audit remains/);
+  await rm(join(f.root,'opencode','omh-evidence-audit'),{recursive:true});
+  const result=await readEvidenceRegistration();
+  assert.equal(result.entry,null);
+  assert.equal(result.configPath,native);
+  // No automatic import or enablement of the legacy registration.
+  const c=f.client({configPath:native});
+  assert.equal((await c.start()).connected,false);
+  assert.equal(c.status().pid,null);
+  await c.stop();
+ }finally{
+  for(const [key,value] of Object.entries(oldEnv)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+});
