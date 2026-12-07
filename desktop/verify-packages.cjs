@@ -1,7 +1,7 @@
 'use strict';
 const {createHash} = require('node:crypto');
 const {createReadStream} = require('node:fs');
-const {stat, writeFile} = require('node:fs/promises');
+const {stat, writeFile, readFile, lstat} = require('node:fs/promises');
 const {join} = require('node:path');
 const { version } = require('./package.json');
 
@@ -25,8 +25,15 @@ async function verify(target) {
   const entry = await stat(join(runtime,'plugins','omjb-mcp',name));
   if (!entry.isFile() || !entry.size) throw new Error('Packaged MCP resource missing: '+name);
  }
- const legacy = await stat(join(runtime,'dashboard')).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
- if(legacy)throw new Error('Legacy dashboard must not be packaged');
+ for(const name of ['scripts/migrate-evidence-audit.mjs','scripts/provision-native-evidence.mjs','modules/bridge-audit/LICENSE','modules/bridge-audit/UPSTREAM.md']){
+  const entry=await lstat(join(runtime,name));
+  if(!entry.isFile()||!entry.size)throw new Error('Required native evidence resource missing: '+name);
+ }
+ if(!/Blackfrost/i.test(await readFile(join(runtime,'modules','bridge-audit','UPSTREAM.md'),'utf8')))throw new Error('Packaged Blackfrost-AI attribution missing');
+ for(const name of ['dashboard','opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs']){
+  const legacy=await lstat(join(runtime,name)).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+  if(legacy)throw new Error('Retired component must not be packaged: '+name);
+ }
  const manifest = [];
  for (const suffix of suffixes[target]) {
   const name = `OMH-Desktop-${version}-${suffix}`;
