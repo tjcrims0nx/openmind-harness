@@ -23,6 +23,7 @@
     },
     "files": [
       "main.cjs",
+      "chat-preload.cjs",
       "package.json",
       "icon.png"
     ],
