@@ -25,7 +25,6 @@ export function sandboxProbeFailure(result){
 export async function diagnose({platform=process.platform,nodeVersion=process.versions.node,spawn=spawnSync,sandboxRun=runSandbox}={}) {
  const nodeMajor=Number(String(nodeVersion).split('.')[0]);
  const node={supported:Number.isInteger(nodeMajor)&&nodeMajor>=22,version:String(nodeVersion)};
- const opencode=commandProbe('opencode',['--version'],{spawn});
  const bubblewrap=platform==='linux'?commandProbe('bwrap',['--version'],{spawn}):{available:false,version:null};
  let isolation={supported:false,verified:false,reason:platform==='linux'?'bubblewrap not installed':'Linux-only backend'};
  if(platform==='linux'&&bubblewrap.available) {
@@ -40,11 +39,9 @@ export async function diagnose({platform=process.platform,nodeVersion=process.ve
  return {
   schema:'omh.doctor.v1',
   node,
-  opencode,
   sandbox:{platform,engine:'bubblewrap',installed:bubblewrap.available,...isolation},
   warnings:[
    ...(!node.supported?['Node.js 22 or newer is required']:[]),
-   ...(!opencode.available?['OpenCode CLI is not accessible in PATH']:[]),
    ...(!isolation.verified?['OS execution isolation is not verified; sandbox tasks must fail closed']:[]),
    'MCP model connection and provider authentication require separate live verification'
   ]
