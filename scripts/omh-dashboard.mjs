@@ -11,6 +11,7 @@ import {SkillProposalStore} from '../modules/skill-proposals.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
 import {Scheduler} from '../modules/scheduler.mjs';
 import {TaskQueue} from '../modules/task-queue.mjs';
+import {NativeReadApprovals} from '../modules/native-read-approvals.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {redact, errorDiagnostic} from '../modules/trace.mjs';
 import {WorkspaceManager} from '../modules/workspaces.mjs';
@@ -148,6 +149,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const discover = createDiscovery('dashboard', discoveryToken);
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
+  const nativeApprovals=new NativeReadApprovals(state);
   const csrf = randomBytes(32).toString('hex');
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
@@ -201,6 +203,30 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         if(typeof body.id!=='string'||Object.keys(body).length!==1)return send(400,'Invalid provider');
         return send(200,JSON.stringify(await verifyConnector(body.id)),'application/json; charset=utf-8');
       }catch{return send(400,'Invalid verification request');}
+    }
+    // Native read proposals remain private to the authenticated operator.
+    // Decisions are one-use and bound to the exact pending read, not a task flag.
+    if(request.method==='POST'&&['/api/native/approvals/list','/api/native/approvals/decide'].includes(request.url)){
+      const port=server.address().port;
+      if(request.headers.origin!==`http://${HOST}:${port}`||
+         !safeEqual(request.headers['x-omh-csrf'],csrf)||
+         request.headers['content-type']?.split(';')[0].trim()!=='application/json'||
+         !adminEnabled||!safeEqual(request.headers['x-omh-admin-token'],adminToken))
+        return send(403,'Native approval not authorized');
+      try{
+        const body=await readJson(request);
+        if(request.url==='/api/native/approvals/list'){
+          if(Object.keys(body).length!==0)return send(400,'Invalid approval list request');
+          return send(200,JSON.stringify({requests:await nativeApprovals.list()}),'application/json; charset=utf-8');
+        }
+        if(Object.keys(body).sort().join(',')!=='binding,decision,id')return send(400,'Invalid native approval decision');
+        if(!await nativeApprovals.decide(body))return send(409,'Native approval expired, mismatched or already decided');
+        return send(200,JSON.stringify({accepted:true}),'application/json; charset=utf-8');
+      }catch(error){
+        if(error instanceof TypeError||error instanceof SyntaxError||['Request too large','Object required'].includes(error.message))
+          return send(400,'Invalid native approval request');
+        return send(503,'Native approval store unavailable');
+      }
     }
     // A narrow local, operator-authorized evidence surface, not a generic MCP
     // endpoint. No bearer/model access, arbitrary commands, paths or tool registry.
