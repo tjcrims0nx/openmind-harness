@@ -38,7 +38,7 @@ jobs:
       - name: Build OpenUI
         working-directory: frontend-next
         run: |
-          npm ci --no-audit --no-fund
+          npm install --no-audit --no-fund
           npm run build
       - name: Run real platform installer and exercise the installed runtime
         run: node scripts/smoke-native-install.mjs
