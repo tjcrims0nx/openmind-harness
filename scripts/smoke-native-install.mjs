@@ -30,6 +30,22 @@ try{
  run(...setup);
  assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
  assert.equal(await readFile(old,'utf8'),sentinel);
+ // Test the actual shipped provisioning utility without enabling the evidence plugin.
+ const provision=join(dest,'scripts','provision-native-evidence.mjs');
+ const migrate=join(dest,'scripts','migrate-evidence-audit.mjs');
+ const db=join(temp,'evidence.db');
+ await writeFile(db,'');
+ const nativePath=run(process.execPath,[provision,db]).trim();
+ const nativeBytes=await readFile(nativePath);
+ const native=JSON.parse(nativeBytes.toString('utf8')).mcp['omjb-evidence'];
+ assert.equal(native.enabled,false);
+ assert.deepEqual(native.command,[process.execPath,join(dest,'plugins','omjb-mcp','server.mjs')]);
+ assert.equal(native.environment.OMJB_DB_PATH,db);
+ run(process.execPath,[provision,db],{fail:true});
+ assert.deepEqual(await readFile(nativePath),nativeBytes);
+ run(process.execPath,[migrate],{fail:true});
+ assert.equal(await readFile(old,'utf8'),sentinel);
+ assert.match(await readFile(join(dest,'modules','bridge-audit','UPSTREAM.md'),'utf8'),/Blackfrost/i);
  const runtime=join(dest,'scripts','omh-runtime.mjs');
  const status=JSON.parse(run(process.execPath,[runtime,'status']));
  assert.equal(status.workspace,workspace);
