@@ -13,7 +13,7 @@ if (-not (Test-Path $Installer)) { throw 'A complete OMH checkout is required.' 
 if (-not (Test-Path (Join-Path $Root 'frontend-next/dist/index.html'))) {
     Push-Location (Join-Path $Root 'frontend-next')
     try {
-        & npm.cmd ci --no-audit --no-fund
+        & npm.cmd install --no-audit --no-fund
         if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
         & npm.cmd run build
         if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed.' }
