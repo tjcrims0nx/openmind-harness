@@ -307,6 +307,60 @@ function createWindow({recovery=false}={}){
      assert.equal(enabled.connected,true);
      assert.notEqual(enabled.pid,after.pid);
      assert.throws(()=>process.kill(after.pid,0),{code:'ESRCH'});
+     // Exercise the actual installed OpenUI rather than calling the API
+     // directly: Electron does not implement browser-native window.prompt().
+     windowRef.setContentSize(1100,760);
+     const uiEval=code=>windowRef.webContents.executeJavaScript(code);
+     const waitUI=async(code,label)=>{
+      const deadline=Date.now()+12000;
+      while(Date.now()<deadline){
+       if(await uiEval(code))return;
+       await new Promise(resolve=>setTimeout(resolve,100));
+      }
+      throw Error('Installed OpenUI action: '+label);
+     };
+     const clickUI=(selector,label)=>uiEval(
+      '(()=>{const button=[...document.querySelectorAll('+JSON.stringify(selector)+')].find(b=>!b.disabled&&b.textContent.trim().endsWith('+JSON.stringify(label)+'));if(!button)return false;button.click();return true;})()');
+     const buttonAvailable=label=>'[...document.querySelectorAll(".evidence-card button")].some(b=>!b.disabled&&b.textContent.trim()==='+JSON.stringify(label)+')';
+     const fillToken=async value=>{
+      try{
+       assert.equal(await uiEval('(()=>{const field=document.querySelector("#runtime-admin-token");if(!field||field.type!=="password")return false;field.value='+JSON.stringify(value)+';return true;})()'),true);
+      }catch{throw Error('Installed administrator input unavailable');}
+     };
+     const openEnable=async()=>{
+      await waitUI(buttonAvailable('Enable'),'Enable unavailable');
+      assert.equal(await clickUI('.evidence-card button','Enable'),true);
+      await waitUI('!!document.querySelector("dialog[open] #runtime-admin-token")','Administrator dialog missing');
+      assert.equal(await uiEval('document.querySelector("#runtime-admin-token").value === ""'),true,'Credential input must start empty');
+     };
+     assert.equal(await clickUI('nav button','Plugins'),true);
+     await waitUI(buttonAvailable('Disable'),'Disable unavailable');
+     assert.equal(await clickUI('.evidence-card button','Disable'),true);
+     await waitUI('!!document.querySelector("dialog[open]")','Disable confirmation missing');
+     assert.equal(await clickUI('dialog[open] button','Confirm action'),true);
+     await waitUI(buttonAvailable('Enable'),'Disable did not update UI');
+     assert.equal((await status()).connected,false);
+     await openEnable();
+     await fillToken(wrongAdmin);
+     assert.equal(await clickUI('dialog[open] button','Cancel'),true);
+     assert.equal((await status()).connected,false,'Cancelled dialog must not enable MCP');
+     await openEnable();
+     await fillToken(wrongAdmin);
+     assert.equal(await clickUI('dialog[open] button','Confirm action'),true);
+     await waitUI('!!document.querySelector(".runtime-page [role=alert]")&&document.querySelector(".runtime-page [role=alert]").textContent.includes("Administrator authorization required")','Incorrect token rejection missing');
+     assert.equal((await status()).connected,false);
+     await openEnable();
+     await fillToken(admin);
+     assert.equal(await clickUI('dialog[open] button','Confirm action'),true);
+     await waitUI(buttonAvailable('Disable'),'Valid administrator token did not enable MCP');
+     const uiEnabled=await status();
+     assert.equal(uiEnabled.connected,true);
+     assert.notEqual(uiEnabled.pid,enabled.pid);
+     assert.equal(await uiEval('!document.querySelector("#runtime-admin-token")'),true);
+     assert.equal(await clickUI('nav button','Chat'),true);
+     await waitUI('!!document.querySelector("#root .composer")','Chat unavailable after privileged action');
+     console.log('OMH CI installed OpenUI administrator action acceptance passed');
+
      // Reached only after both process.kill(pid,0) ESRCH assertions above,
      // so both superseded MCP processes are proven terminated, not merely
      // replaced. commitSha/packageSha256 associate this evidence with the
@@ -320,6 +374,7 @@ function createWindow({recovery=false}={}){
       oldPidsTerminated:true,
       unauthorizedEnable:403,legacyRoute:404,
       deniedRetryCases:denied.map(([name])=>name),invalidAdminDenied:true,adminCredentialNotExposed:true,
+      installedAdminDialog:true,uiEnabledPid:uiEnabled.pid,
       commitSha:process.env.GITHUB_SHA||process.env.OMH_DESKTOP_ACCEPTANCE_COMMIT_SHA||null,
       packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256||null
      }));
