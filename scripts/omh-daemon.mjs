@@ -4,6 +4,7 @@ import {mkdir,rm} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {TaskQueue} from '../modules/task-queue.mjs';
+import {NativeReadApprovals} from '../modules/native-read-approvals.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {Scheduler} from '../modules/scheduler.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
@@ -47,7 +48,7 @@ const heartbeat=()=>{
 try{
  // We own the daemon lock. Retire any recent heartbeat left by a crashed predecessor.
  await clearHeartbeat(heartbeatFile);
- const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
+ const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state,nativeAgentHost:{authorize:(request,options)=>new NativeReadApprovals(state).authorize(request,options)}})).load();
  const scheduler=await new Scheduler(join(state,'schedules.json'),queue).load();
  // Advertise readiness only after both stores have finished recovery.
  await heartbeat();
