@@ -62,6 +62,28 @@ function showFailure(message){
  if(!windowRef||windowRef.isDestroyed())return;
  void dialog.showMessageBox(windowRef,{type:'error',title:'OMH runtime unavailable',message,detail:'Use File > Retry OpenUI after fixing the problem, or restart OpenMind Harness.'});
 }
+const recoveringContents=new WeakSet();
+function recoverRenderer(contents,details,source){
+ const target=windowRef;
+ if(quitting||!target||target.isDestroyed()||target.webContents!==contents||recoveringContents.has(contents))return;
+ recoveringContents.add(contents);
+ rendererCrashCount++;
+ console.error('OMH renderer exited via '+source+': '+details.reason+' ('+details.exitCode+')');
+ setImmediate(()=>{
+  if(quitting||target.isDestroyed()||target!==windowRef)return;
+  if(contents.getURL()===RECOVERY_URL){
+   showFailure('OpenUI recovery renderer exited. Restart OpenMind Harness.');
+   return;
+  }
+  try{
+   createWindow({recovery:true});
+   target.destroy();
+  }catch(error){showFailure('OpenUI recovery could not start: '+error.message);}
+ });
+}
+// Electron exposes the same event at the application and WebContents levels.
+// Only the current workspace can initiate recovery, and only once per exit.
+app.on('render-process-gone',(_event,contents,details)=>recoverRenderer(contents,details,'app'));
 function createWindow({recovery=false}={}){
  windowRef=new BrowserWindow({
   width:1320,height:870,minWidth:390,minHeight:600,
@@ -75,25 +97,8 @@ function createWindow({recovery=false}={}){
   }
  });
  const target=windowRef;
- target.webContents.on('render-process-gone',(_event,details)=>{
-  if(quitting||target.isDestroyed()||target!==windowRef)return;
-  rendererCrashCount++;
-  console.error('OMH renderer exited: '+details.reason+' ('+details.exitCode+')');
-  // Chromium may leave the crashed WebContents unable to navigate on Linux.
-  // Replace the shell, not the runtime. Create its successor before destroying
-  // the old window so window-all-closed cannot shut down the local runtime.
-  setImmediate(()=>{
-   if(quitting||target.isDestroyed()||target!==windowRef)return;
-   if(target.webContents.getURL()===RECOVERY_URL){
-    showFailure('OpenUI recovery renderer exited. Restart OpenMind Harness.');
-    return;
-   }
-   try{
-    createWindow({recovery:true});
-    target.destroy();
-   }catch(error){showFailure('OpenUI recovery could not start: '+error.message);}
-  });
- });
+ const crashedContents=target.webContents;
+ target.webContents.on('render-process-gone',(_event,details)=>recoverRenderer(crashedContents,details,'webContents'));
  target.webContents.on('did-fail-load',(_event,code,_description,url,isMainFrame)=>{
   if(isMainFrame&&code!==-3&&dashboardURL&&(url===dashboardURL||url.startsWith(dashboardURL+'/')))showRendererRecovery(target);
  });
@@ -165,10 +170,19 @@ function createWindow({recovery=false}={}){
     const beforeRuntime=runtime.pid;
     const crashedWindow=windowRef;
     const beforeCrashCount=rendererCrashCount;
-    crashedWindow.webContents.forcefullyCrashRenderer();
+    const rendererPid=crashedWindow.webContents.getOSProcessId();
+    assert.ok(Number.isInteger(rendererPid)&&rendererPid>0&&rendererPid!==process.pid&&rendererPid!==beforeRuntime);
+    assert.ok(app.getAppMetrics().some(metric=>metric.pid===rendererPid&&metric.type==='Tab'),'Target must be an Electron renderer');
+    console.log('OMH CI terminating workspace renderer PID '+rendererPid);
+    // Linux packaged Chromium's deliberate-crash path may stall in crash
+    // handling. Send SIGKILL directly to this verified renderer in CI only.
+    // Windows retains Electron's already-proven crash injection.
+    if(process.platform==='linux')process.kill(rendererPid,'SIGKILL');
+    else crashedWindow.webContents.forcefullyCrashRenderer();
     await waitFor(()=>rendererCrashCount===beforeCrashCount+1&&windowRef!==crashedWindow&&crashedWindow.isDestroyed()&&windowRef.webContents.getURL()===RECOVERY_URL&&
      windowRef.webContents.executeJavaScript("document.querySelector('h1')?.textContent === 'OpenUI unavailable' && !document.querySelector('.composer')"),
      'Renderer crash did not display OpenUI recovery');
+    assert.notEqual(windowRef.webContents.getOSProcessId(),rendererPid,'Recovery must use a fresh renderer');
     const recoveryFrame=await windowRef.webContents.capturePage();
     await writeFile(join(folder,'omh-openui-recovery.png'),recoveryFrame.toPNG());
     const retryMenu=Menu.getApplicationMenu().getMenuItemById('retry-openui');
@@ -179,7 +193,7 @@ function createWindow({recovery=false}={}){
      'Retry did not restore OpenUI');
     assert.equal(runtime.pid,beforeRuntime,'Recovery must not restart runtime');
     assert.equal((await fetch(beforeURL+'/classic')).status,404);
-    await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,recoveryPage:true,retry:true,sameRuntime:true,legacyRoute:404}));
+    await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,legacyRoute:404}));
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
    }catch(error){console.error('OMH screenshot capture failed:',error);app.exit(1);}
