@@ -19,12 +19,13 @@ function portablePath(path){
    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment));
 }
 export async function runNativeImplementer({prompt,workspace,stateDir,approved=false}={},
- {authorize,env=process.env,signal,timeoutMs=90000,fetchImpl=fetch}={}){
+ {authorize,env=process.env,signal,timeoutMs=90000,fetchImpl=fetch,task,recordEffect}={}){
  if(approved!==true||typeof authorize!=='function')throw new Error('Native implementer requires host approval');
  if(typeof prompt!=='string'||!prompt.trim()||prompt.length>8000||
     typeof workspace!=='string'||!isAbsolute(workspace)||
     (stateDir!==undefined&&(typeof stateDir!=='string'||!isAbsolute(stateDir))))throw new TypeError('Invalid native implementer input');
  if(!Number.isInteger(timeoutMs)||timeoutMs<1000||timeoutMs>180000)throw new RangeError('Invalid native implementer timeout');
+ if((task!==undefined||recordEffect!==undefined)&&(!task||typeof recordEffect!=='function'))throw new TypeError('Native queued implementer requires effect attribution');
  const deadline=AbortSignal.timeout(timeoutMs);
  const combined=signal?AbortSignal.any([signal,deadline]):deadline;
  const state=stateDir??join(workspace,'.omh');
@@ -60,10 +61,12 @@ export async function runNativeImplementer({prompt,workspace,stateDir,approved=f
   }else{
    // Persist intent before the exclusive create. Cancellation after the
    // filesystem operation must not prevent recording its actual outcome.
-   const effectId=await effects.begin(snapshot);
+   const effectId=await effects.begin(snapshot,{task});
    effectIds.push(effectId);
-   try{combined.throwIfAborted();}
-   catch(error){await effects.finish(effectId,'not-created');throw error;}
+   try{
+    if(recordEffect)await recordEffect(effectId);
+    combined.throwIfAborted();
+   }catch(error){await effects.finish(effectId,'not-created');throw error;}
    try{await handlers['workspace.write']({...snapshot,approved:true});}
    catch(error){
     // EEXIST from exclusive creation proves no overwrite; other errors
