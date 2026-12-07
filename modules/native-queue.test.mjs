@@ -79,3 +79,14 @@ test('production queue rejects explicit and implicit retired engines instead of 
  }
  assert.equal(requests,0);
 });
+
+test('hostless runtime also rejects both retired engine forms without invoking any subprocess',async()=>{
+ const queue=new TaskQueue(join(state,'hostless-retired.json'),makeHandlers(root,{stateDir:state}));
+ for(const engine of [undefined,'opencode']){
+  const task=await queue.enqueue('agent.run',{...input,engine});
+  const done=await queue.runById(task.id);
+  assert.equal(done.status,'failed');
+  assert.match(done.error,/Legacy agent engine retired/);
+  assert.equal(Object.hasOwn(done.input,'approved'),false);
+ }
+});
