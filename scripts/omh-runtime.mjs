@@ -3,6 +3,7 @@
 import {resolve,join} from 'node:path';
 import {TaskQueue} from '../modules/task-queue.mjs';
 import {NativeReadApprovals} from '../modules/native-read-approvals.mjs';
+import {NativeCreateEffects} from '../modules/native-create-effects.mjs';
 import {makeHandlers} from '../modules/queue-handlers.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
 import {WorkflowRunner} from '../modules/workflows.mjs';
@@ -38,6 +39,7 @@ try {
   case 'task:add':result=await queue.enqueue(data.kind,data.input);await trace.record('task.queued',{id:result.id,kind:result.kind});break;
   case 'task:run':await trace.record('task.started',{});result=await queue.runNext();await trace.record('task.finished',{id:result?.id,status:result?.status,error:result?.error});for(const event of result?.result?.events||[])await trace.record('agent.event',event);break;
   case 'task:list':result=queue.list();break;
+  case 'native:effects':result=await new NativeCreateEffects(state).list();break;
   case 'task:cancel':result=await queue.cancel(data.id);break;
   case 'task:retry':result=await queue.retry(data.id,{maxAttempts:data.maxAttempts??3});break;
   case 'workflow:run':await trace.record('workflow.started',{name:data.name});result=await new WorkflowRunner(queue).executeSequential(data);await trace.record('workflow.finished',{name:data.name,statuses:result.results.map(x=>x.status)});break;
@@ -68,7 +70,7 @@ try {
   case 'plugin:disable':result=await plugins.disable(data.name);break;
   case 'plugin:list':result=plugins.list();break;
   case 'plugin:capabilities':result=plugins.allowedCapabilities();break;
-  default:throw new Error('Usage: node scripts/omh-runtime.mjs status | doctor | task:add | task:run | task:list | task:cancel | task:retry | workflow:run | workflow:submit | memory:add | memory:list | memory:search | memory:remove | skill:publish | schedule:add | schedule:tick | schedule:list | trace:list | trace:verify | workspace:create | workspace:list | workspace:snapshot | workspace:restore | agent:send | agent:inbox | agent:ack | tool:check | skill:propose | skill:proposals | skill:review | plugin:register | plugin:enable | plugin:disable | plugin:list | plugin:capabilities [JSON]');
+  default:throw new Error('Usage: node scripts/omh-runtime.mjs status | doctor | task:add | task:run | task:list | native:effects | task:cancel | task:retry | workflow:run | workflow:submit | memory:add | memory:list | memory:search | memory:remove | skill:publish | schedule:add | schedule:tick | schedule:list | trace:list | trace:verify | workspace:create | workspace:list | workspace:snapshot | workspace:restore | agent:send | agent:inbox | agent:ack | tool:check | skill:propose | skill:proposals | skill:review | plugin:register | plugin:enable | plugin:disable | plugin:list | plugin:capabilities [JSON]');
  }
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
 } catch(error){process.stderr.write('OMH: '+error.message+'\n');process.exitCode=1;}
