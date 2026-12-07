@@ -202,6 +202,29 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         return send(200,JSON.stringify(await verifyConnector(body.id)),'application/json; charset=utf-8');
       }catch{return send(400,'Invalid verification request');}
     }
+    // A narrow local, operator-authorized evidence surface, not a generic MCP
+    // endpoint. No bearer/model access, arbitrary commands, paths or tool registry.
+    if(request.method==='POST'&&request.url==='/api/plugins/omjb/call'){
+      const port=server.address().port;
+      if(request.headers.origin!==`http://${HOST}:${port}`||
+         !safeEqual(request.headers['x-omh-csrf'],csrf)||
+         request.headers['content-type']?.split(';')[0].trim()!=='application/json'||
+         !adminEnabled||!safeEqual(request.headers['x-omh-admin-token'],adminToken))
+        return send(403,'Evidence call not authorized');
+      let body;
+      try{body=await readJson(request);}
+      catch{return send(400,'Invalid evidence request');}
+      if(Object.keys(body).sort().join(',')!=='arguments,tool'||typeof body.tool!=='string')
+        return send(400,'Invalid evidence request');
+      try{
+        const data=await evidence.callEvidence(body.tool,body.arguments,{authorize:()=>adminEnabled&&safeEqual(request.headers['x-omh-admin-token'],adminToken)});
+        return send(200,JSON.stringify(data),'application/json; charset=utf-8');
+      }catch(error){
+        if(error.code==='EVIDENCE_INVALID')return send(400,'Invalid evidence tool or arguments');
+        if(error.code==='EVIDENCE_DENIED')return send(403,'Evidence call not authorized');
+        return send(503,'Evidence query unavailable');
+      }
+    }
     if (request.method === 'POST' && ['/api/tasks/cancel','/api/tasks/retry','/api/schedules/pause','/api/plugins/disable','/api/skills/reject','/api/schedules/resume','/api/plugins/enable','/api/skills/accept','/api/plugins/omjb/retry','/api/plugins/omjb/enable','/api/plugins/omjb/disable'].includes(request.url)) {
       const port=server.address().port;
       if(request.headers.origin !== `http://${HOST}:${port}` ||
