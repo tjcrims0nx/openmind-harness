@@ -63,3 +63,19 @@ test('queue approval alone does not authorize tools or unsupported roles, models
  }
  assert.equal(requests,1);
 });
+
+test('production queue rejects explicit and implicit retired engines instead of spawning or silently rerouting',async()=>{
+ let requests=0;
+ const handlers=makeHandlers(root,{stateDir:state,nativeAgentHost:{env,
+  authorize:async()=>{throw Error('unexpected approval');},
+  fetchImpl:async()=>{requests++;return reply([{text:'unexpected'}]);}}});
+ const queue=new TaskQueue(join(state,'retired-engine.json'),handlers);
+ for(const engine of [undefined,'opencode']){
+  const task=await queue.enqueue('agent.run',{...input,engine});
+  const result=await queue.runById(task.id);
+  assert.equal(result.status,'failed');
+  assert.match(result.error,/Legacy agent engine retired/);
+  assert.equal(Object.hasOwn(result.input,'approved'),false);
+ }
+ assert.equal(requests,0);
+});
