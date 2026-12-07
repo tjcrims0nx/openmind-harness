@@ -4,7 +4,7 @@
  * with bounded retries, and stop it cleanly with OMH.
  *
  * The client only ever spawns the registration the installer wrote into
- * the OpenCode config, and only when that registration is installer-managed
+ * the native evidence profile, and only when that registration is installer-managed
  * (a local server at plugins/omjb-mcp/server.mjs). It never enables
  * execution tools or provider calls: the server it starts exposes exactly
  * the five read-only evidence tools, and the client refuses to use a
@@ -22,15 +22,13 @@ export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
 
 export function evidenceConfigPath(env=process.env){
  const home=env.XDG_CONFIG_HOME||join(homedir(),'.config');
- return env.OMH_NATIVE_EVIDENCE_PROFILE==='1'
-  ?join(home,'openmind-harness','evidence.json')
-  :join(home,'opencode','opencode.json');
+ return join(home,'openmind-harness','evidence.json');
 }
 
-// Explicit native-profile rollout only. Do not create a fresh audit chain
+// Native-profile transition. Do not create a fresh audit chain
 // while the legacy history remains in place, even if native config exists.
 async function assertNativeAuditTransition(configPath){
- if(process.env.OMH_NATIVE_EVIDENCE_PROFILE!=='1'||resolve(configPath)!==resolve(evidenceConfigPath()))return;
+ if(resolve(configPath)!==resolve(evidenceConfigPath()))return;
  const legacy=join(dirname(dirname(configPath)),'opencode','omh-evidence-audit');
  try{await lstat(legacy);}catch(error){if(error.code==='ENOENT')return;throw error;}
  throw Error('Legacy evidence audit remains; complete offline migration before native activation');
