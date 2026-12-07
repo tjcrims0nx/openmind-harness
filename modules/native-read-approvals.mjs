@@ -12,7 +12,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {withStateLock} from './state-lock.mjs';
 
-const ROLES=new Set(['planner','reviewer','tester']);
+const ROLES=new Set(['planner','reviewer','tester','implementer']);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const HASH=/^[0-9a-f]{64}$/;
 const MAX_PENDING=16;
@@ -126,8 +126,7 @@ class NativeOperationApprovals{
 export class NativeReadApprovals extends NativeOperationApprovals{
  constructor(stateDir,options){super(stateDir,options,'read');}
 }
-// Separate store and approval domain. Not wired to the production queue or
-// dashboard until the exact-content review UI and effect attribution land.
+// Separate store and approval domain for exact-content create decisions.
 export class NativeCreateApprovals extends NativeOperationApprovals{
  constructor(stateDir,options){super(stateDir,options,'create');}
 }
