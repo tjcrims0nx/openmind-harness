@@ -54,12 +54,17 @@ ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
 ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
- event.returnValue=false;
- if(!isWorkspaceSender(event))return;
- const snapshot=validatedChatCheckpoint(value);
- if(snapshot===null)return;
- chatCheckpoint=snapshot;
- event.returnValue=true;
+ // Setting returnValue sends the synchronous IPC response immediately.
+ // Decide authorization and validation before replying, exactly once.
+ let accepted=false;
+ if(isWorkspaceSender(event)){
+  const snapshot=validatedChatCheckpoint(value);
+  if(snapshot!==null){
+   chatCheckpoint=snapshot;
+   accepted=true;
+  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
+ }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
+ event.returnValue=accepted;
 });
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
  '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. The last stable chat checkpoint can be restored; in-progress replies may be lost.</p></main>'
