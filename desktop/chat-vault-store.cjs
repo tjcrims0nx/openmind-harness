@@ -21,18 +21,19 @@ $stage='identity'
 try {
 $p=$env:OMH_VAULT_ACL_PATH
 $stage='inspect'
-$item=Get-Item -LiteralPath $p -Force
-if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point' }
+$attributes=[System.IO.File]::GetAttributes($p)
+if ($attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Reparse point' }
+$isDirectory=[bool]($attributes -band [System.IO.FileAttributes]::Directory)
 $stage='identity'
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted=@($me.Value,'S-1-5-18','S-1-5-32-544')
 if ($env:OMH_VAULT_ACL_MODE -eq 'initialize') {
- if (!$item.PSIsContainer) { throw 'Expected directory' }
+ if (!$isDirectory) { throw 'Expected directory' }
  $stage='construct'
  $acl=[Security.AccessControl.DirectorySecurity]::new()
  $acl.SetAccessRuleProtection($true,$false)
  $acl.SetOwner($me)
- foreach ($id in ($trusted | Select-Object -Unique)) {
+ foreach ($id in $trusted) {
   $sid=[Security.Principal.SecurityIdentifier]::new($id)
   $rule=[Security.AccessControl.FileSystemAccessRule]::new($sid,
     [Security.AccessControl.FileSystemRights]::FullControl,
@@ -45,9 +46,9 @@ if ($env:OMH_VAULT_ACL_MODE -eq 'initialize') {
  [System.IO.Directory]::SetAccessControl($p,$acl)
 }
 $stage='read'
-$acl=Get-Acl -LiteralPath $p
+if ($isDirectory) { $acl=[System.IO.Directory]::GetAccessControl($p) } else { $acl=[System.IO.File]::GetAccessControl($p) }
 $stage='verify'
-if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted owner' }
+if ($trusted -notcontains ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value)) { throw 'Untrusted owner' }
 $writeMask=([Security.AccessControl.FileSystemRights]::WriteData -bor
  [Security.AccessControl.FileSystemRights]::AppendData -bor
  [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
@@ -73,12 +74,12 @@ async function windowsAcl(path,mode){
  const executable=join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
  const env={SystemRoot:root,WINDIR:root,PATH:join(root,'System32')+';'+root,
   OMH_VAULT_ACL_PATH:path,OMH_VAULT_ACL_MODE:mode};
- for(const name of ['TEMP','TMP','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','ProgramData','ProgramFiles','ProgramFiles(x86)','CommonProgramFiles']){
+ for(const name of ['TEMP','TMP','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','ProgramData','ProgramFiles','ProgramFiles(x86)','CommonProgramFiles','PSModulePath']){
   if(process.env[name])env[name]=process.env[name];
  }
  try{
   const operation=exec(executable,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(aclScript,'utf16le').toString('base64')],{
-   windowsHide:true,timeout:15000,maxBuffer:16384,env
+   windowsHide:true,timeout:30000,maxBuffer:16384,env
   });
   operation.child.stdin.end();
   const {stdout}=await operation;
