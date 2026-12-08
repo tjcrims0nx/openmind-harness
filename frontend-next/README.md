@@ -23,7 +23,7 @@ Build the static client:
 npm run build
 ```
 
-The script copies `../dashboard/app-icon.webp`, the official OMH emblem, into the generated frontend public assets. Do not commit the copied binary or any provider secrets.
+The script copies `../assets/brand/app-icon.webp`, the official OMH emblem, into the generated frontend public assets. Do not commit the copied binary or any provider secrets.
 
 ## Current scope
 
