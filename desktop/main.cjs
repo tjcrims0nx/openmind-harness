@@ -78,17 +78,25 @@ ipcMain.on('omh:chat-persistence:status',event=>{
  event.returnValue=isWorkspaceSender(event)&&chatPersistence?chatPersistence.status():null;
 });
 ipcMain.handle('omh:chat-persistence:change',async(event,action)=>{
- if(!isWorkspaceSender(event)||!chatPersistence||persistenceDialog||!['enable','disable'].includes(action))return null;
+ const diagnostic=process.env.OMH_NATIVE_CONSENT_DIAGNOSTICS==='1';
+ const trace=stage=>{if(diagnostic)console.info('OMH_NATIVE_CONSENT:'+stage);};
+ if(!isWorkspaceSender(event)){trace('sender-rejected');return null;}
+ if(!chatPersistence){trace('vault-unavailable');return null;}
+ if(persistenceDialog){trace('dialog-busy');return null;}
+ if(!['enable','disable'].includes(action)){trace('invalid-action');return null;}
+ trace('handler-entered');
  persistenceDialog=true;
  try{
   const enabling=action==='enable';
-  if(enabling&&chatPersistence.status().state!=='off')return chatPersistence.status();
+  if(enabling&&chatPersistence.status().state!=='off'){trace('state-rejected');return chatPersistence.status();}
+  trace('dialog-requested');
   const result=await dialog.showMessageBox(windowRef,{
    type:'warning',title:enabling?'Save conversations on this device?':'Delete saved conversation?',
    message:enabling?'Enable encrypted local chat storage?':'Delete the saved conversation and turn off disk storage?',
    detail:enabling?'The current chat and draft, including sensitive text you enter, will be encrypted locally and restored after restart. Provider credentials are not saved by this feature.':'The encrypted saved copy will be deleted. The current on-screen conversation stays in memory until you clear it or quit. This cannot guarantee forensic erasure from backups.',
    buttons:[enabling?'Enable encrypted storage':'Delete saved copy','Cancel'],defaultId:1,cancelId:1,noLink:true
   });
+  trace('dialog-returned');
   if(result.response!==0||!isWorkspaceSender(event))return chatPersistence.status();
   if(enabling)return await chatPersistence.enable(chatCheckpoint||{providerId:'',draft:'',history:[]});
   return await chatPersistence.disable();
