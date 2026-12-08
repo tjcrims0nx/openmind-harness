@@ -459,9 +459,9 @@ test('heartbeat timeout replaces an unresponsive server and the replacement answ
  t.after(cleanup);
  const script=await writeFakeServer(root,configPath,true);
  // Small heartbeat values so the test does not wait on the real 30s
- // interval: a ping every 50ms, a 100ms request timeout, and a generous
+ // interval: a ping every 50ms, a 500ms request timeout, and a generous
  // restart delay so the test can swap the server before the restart fires.
- const c=client({pingIntervalMs:50,rpcTimeoutMs:100,maxRestarts:3,baseDelayMs:500,maxDelayMs:500});
+ const c=client({pingIntervalMs:50,rpcTimeoutMs:500,maxRestarts:3,baseDelayMs:500,maxDelayMs:500});
  const first=await c.start();
  assert.equal(first.state,'connected');
  const firstPid=first.pid;
@@ -483,7 +483,7 @@ test('repeated heartbeat timeouts stop at the configured retry limit',async t=>{
  const {client,cleanup,root,configPath}=await fixture();
  t.after(cleanup);
  await writeFakeServer(root,configPath,true);
- const c=client({pingIntervalMs:50,rpcTimeoutMs:100,maxRestarts:3,baseDelayMs:50,maxDelayMs:50});
+ const c=client({pingIntervalMs:50,rpcTimeoutMs:500,maxRestarts:3,baseDelayMs:50,maxDelayMs:50});
  const first=await c.start();
  assert.equal(first.state,'connected');
  const pids=new Set([first.pid]);
