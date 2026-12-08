@@ -14,8 +14,36 @@ const ps=String.raw`
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
-$root=[System.Windows.Automation.AutomationElement]::RootElement
-$pidValue=[int]$env:OMH_DIALOG_PID
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class OmhNative {
+ public delegate bool Callback(IntPtr h, IntPtr p);
+ [DllImport("user32.dll")] public static extern bool EnumWindows(Callback f, IntPtr p);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+ [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+ [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+ public static IntPtr[] Dialogs(uint target,string title) {
+  var result=new List<IntPtr>();
+  EnumWindows((h,p)=>{
+   uint pid; GetWindowThreadProcessId(h,out pid);
+   if(pid!=target || !IsWindowVisible(h)) return true;
+   var cls=new StringBuilder(256); GetClassName(h,cls,cls.Capacity);
+   var name=new StringBuilder(512); GetWindowText(h,name,name.Capacity);
+   var owner=GetWindow(h,4);
+   uint ownerPid=0; if(owner!=IntPtr.Zero) GetWindowThreadProcessId(owner,out ownerPid);
+   if(name.ToString()==title || (cls.ToString()=="#32770" && ownerPid==target)) result.Add(h);
+   return true;
+  },IntPtr.Zero);
+  return result.ToArray();
+ }
+}
+'@
+$pidValue=[uint32]$env:OMH_DIALOG_PID
 $title=$env:OMH_DIALOG_TITLE
 $button=$env:OMH_DIALOG_BUTTON
 $message=$env:OMH_DIALOG_MESSAGE
@@ -24,12 +52,11 @@ $found=0
 $deadline=[DateTime]::UtcNow.AddSeconds(30)
 $tree=[System.Windows.Automation.TreeScope]::Descendants
 while ([DateTime]::UtcNow -lt $deadline) {
- $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,
-  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$pidValue))
- foreach ($window in $windows) {
-  $text=$window.FindFirst($tree,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$message))
-  if ($window.Current.Name -ne $title -and !$text) { continue }
+ $handles=@([OmhNative]::Dialogs($pidValue,$title))
+ if ($handles.Count -gt 1) { throw 'Ambiguous native dialog' }
+ foreach ($handle in $handles) {
   $matched=1
+  $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
   $item=$window.FindFirst($tree,[System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$button),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))

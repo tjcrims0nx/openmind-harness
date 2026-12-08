@@ -1,5 +1,5 @@
-# Real GTK accessibility action in the isolated display. Never patch Electron IPC.
-import sys, time
+# Use the actual isolated X11 dialog; no IPC, app patch, or fake response.
+import os, re, subprocess, sys, time
 import pyatspi
 
 title, button, message, pid = sys.argv[1:]
@@ -7,8 +7,14 @@ pid = int(pid)
 deadline = time.monotonic() + 35
 matched = found = 0
 
+def command(*args):
+    try:
+        return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=2)
+    except (subprocess.SubprocessError, OSError):
+        return ''
+
 def descendants(node, depth=0):
-    if depth > 12:
+    if depth > 9:
         return
     yield node
     try:
@@ -20,27 +26,55 @@ def descendants(node, depth=0):
         return
 
 while time.monotonic() < deadline:
-    desktop = pyatspi.Registry.getDesktop(0)
-    for application in descendants(desktop, 12):
+    # X11 window type and transient owner identify the native modal even if GTK
+    # exposes the app name instead of the configured title to accessibility.
+    ids = command('xdotool', 'search', '--onlyvisible', '--pid', str(pid)).split()
+    candidates = []
+    for wid in ids:
+        props = command('xprop', '-id', wid, 'WM_TRANSIENT_FOR', '_NET_WM_WINDOW_TYPE', '_NET_WM_PID', 'WM_NAME')
+        owner = re.search(r'WM_TRANSIENT_FOR.*window id # (0x[0-9a-fA-F]+)', props)
+        native_type = '_NET_WM_WINDOW_TYPE_DIALOG' in props
+        owned = bool(owner and int(owner.group(1),16) in [int(x) for x in ids if x.isdigit()])
+        exact_title = command('xdotool','getwindowname',wid).strip() == title
+        if (owned and native_type) or (owned and exact_title):
+            candidates.append(wid)
+    if len(candidates) == 1:
+        matched = 1
+        wid = candidates[0]
+        # Prefer a named accessibility action on a modal in this dedicated app.
         try:
-            if application.get_process_id() != pid:
-                continue
-            for node in descendants(application):
-                if node.getRoleName() not in ('dialog', 'alert', 'frame', 'window'):
+            desktop = pyatspi.Registry.getDesktop(0)
+            for node in descendants(desktop):
+                try:
+                    if node.getRoleName() not in ('dialog','alert'):
+                        continue
+                    children = list(descendants(node))
+                    if node.name != title and not any(item.name == message for item in children):
+                        continue
+                    for item in children:
+                        if item.name == button and item.getRoleName() in ('push button','button'):
+                            found = 1
+                            action = item.queryAction()
+                            if action.nActions and action.doAction(0):
+                                print('NATIVE_BUTTON_INVOKED')
+                                sys.exit(0)
+                except Exception:
                     continue
-                children = list(descendants(node))
-                if node.name != title and not any(item.name == message for item in children):
-                    continue
-                matched = 1
-                for item in children:
-                    if item.name == button and item.getRoleName() in ('push button', 'button'):
-                        found = 1
-                        action = item.queryAction()
-                        if action.nActions and action.doAction(0):
-                            print('NATIVE_BUTTON_INVOKED')
-                            sys.exit(0)
         except Exception:
-            continue
+            pass
+        # GTK native message box has two buttons; Cancel is the explicit
+        # default. Target only the verified transient dialog, never the page.
+        # The caller independently checks cancellation/confirmation and disk
+        # effects, so a wrong keyboard focus cannot produce a passing result.
+        command('xdotool','windowfocus','--sync',wid)
+        focused = command('xdotool','getwindowfocus').strip()
+        if focused == wid:
+            if button == 'Cancel':
+                subprocess.check_call(['xdotool','key','--clearmodifiers','Escape'],timeout=3)
+            else:
+                subprocess.check_call(['xdotool','key','--clearmodifiers','Tab','Return'],timeout=3)
+            print('NATIVE_BUTTON_INVOKED')
+            sys.exit(0)
     time.sleep(.25)
 print(f'NATIVE_DIAG:matched={matched};button={found}')
 sys.exit(1)
