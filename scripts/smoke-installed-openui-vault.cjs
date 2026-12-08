@@ -206,9 +206,12 @@ async function main(){
   },kind);
   const onConsole=msg=>{if(msg.text()==='OMH_NATIVE_DIAG:renderer-click')console.log(msg.text());};
   page.on('console',onConsole);
+  const mainPid=await app.evaluate(()=>process.pid);
+  assert.ok(Number.isSafeInteger(mainPid)&&mainPid>0);
+  console.log('Native driver PID matches launcher: '+(mainPid===app.process().pid));
   const action=control.click({timeout:30000}).then(()=>console.log('OMH_NATIVE_DIAG:click-completed'),error=>{console.log('OMH_NATIVE_DIAG:click-failed');throw error;});
   // Start the native driver concurrently: the modal can block a CDP click.
-  try{await Promise.all([action,nativeButton(app.process().pid,title,button,message)]);}finally{page.off('console',onConsole);}
+  try{await Promise.all([action,nativeButton(mainPid,title,button,message)]);}finally{page.off('console',onConsole);}
   console.log('Native dialog button invoked');
   await page.waitForFunction(kind=>!document.querySelector('#chat-storage-'+kind)?.disabled,kind,{timeout:120000});
  }
