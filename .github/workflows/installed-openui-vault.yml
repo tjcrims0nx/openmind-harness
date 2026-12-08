@@ -5,9 +5,13 @@ on:
     branches: [test/native-vault-consent-diagnostics]
 permissions:
   contents: read
-  actions: read
 jobs:
+  package-candidate:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop-packages.yml
   installed-chat:
+    needs: package-candidate
     strategy:
       fail-fast: false
       matrix:
@@ -19,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      OMH_TEST_COMMIT: 1282312857d85df63c41e314970957dc6ac70424
+      OMH_TEST_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -27,20 +31,15 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
-      - name: Verify candidate artifact provenance
+      - name: Verify candidate source revision
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47990389545 --jq .head_sha)" = "$OMH_TEST_COMMIT"
-          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47990389545 --jq .conclusion)" = success
+        run: test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
+      # Same-run artifacts only: package-candidate checks out this workflow's
+      # revision. Per-platform installers are also verified by SHA-256 below.
       - uses: actions/download-artifact@v4
         with:
           name: omh-desktop-${{ matrix.target }}
           path: candidate
-          run-id: 47990389545
-          github-token: ${{ github.token }}
       - name: Install pinned browser driver
         shell: bash
         run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
