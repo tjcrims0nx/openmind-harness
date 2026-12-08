@@ -16,13 +16,19 @@ const windows=process.platform==='win32';
 // reparse points. Only initialize an ACL on a newly created empty vault dir.
 const aclScript=String.raw`
 $ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+$stage='identity'
+try {
 $p=$env:OMH_VAULT_ACL_PATH
+$stage='inspect'
 $item=Get-Item -LiteralPath $p -Force
 if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Reparse point' }
+$stage='identity'
 $me=[Security.Principal.WindowsIdentity]::GetCurrent().User
 $trusted=@($me.Value,'S-1-5-18','S-1-5-32-544')
 if ($env:OMH_VAULT_ACL_MODE -eq 'initialize') {
  if (!$item.PSIsContainer) { throw 'Expected directory' }
+ $stage='construct'
  $acl=[Security.AccessControl.DirectorySecurity]::new()
  $acl.SetAccessRuleProtection($true,$false)
  $acl.SetOwner($me)
@@ -35,34 +41,52 @@ if ($env:OMH_VAULT_ACL_MODE -eq 'initialize') {
     [Security.AccessControl.AccessControlType]::Allow)
   $acl.AddAccessRule($rule)
  }
- Set-Acl -LiteralPath $p -AclObject $acl
+ $stage='apply'
+ [System.IO.Directory]::SetAccessControl($p,$acl)
 }
+$stage='read'
 $acl=Get-Acl -LiteralPath $p
+$stage='verify'
 if ($trusted -notcontains $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) { throw 'Untrusted owner' }
-$writeMask=[Security.AccessControl.FileSystemRights]::WriteData -bor
+$writeMask=([Security.AccessControl.FileSystemRights]::WriteData -bor
  [Security.AccessControl.FileSystemRights]::AppendData -bor
  [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
  [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
  [Security.AccessControl.FileSystemRights]::Delete -bor
  [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
  [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
- [Security.AccessControl.FileSystemRights]::TakeOwnership
+ [Security.AccessControl.FileSystemRights]::TakeOwnership)
 foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
  if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or $trusted -contains $rule.IdentityReference.Value) { continue }
  if ($env:OMH_VAULT_ACL_MODE -ne 'profile' -or ($rule.FileSystemRights -band $writeMask)) { throw 'Untrusted ACL' }
 }
+[Console]::Out.WriteLine('ACL_OK')
+} catch {
+ [Console]::Out.WriteLine('ACL_STAGE:'+$stage)
+ exit 1
+}
 `;
 async function windowsAcl(path,mode){
  if(!windows)return;
- const root=process.env.SystemRoot;
+ const root=process.env.SystemRoot||process.env.SYSTEMROOT;
  if(!root||!isAbsolute(root))throw Error('Windows system path unavailable');
  const executable=join(root,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ const env={SystemRoot:root,WINDIR:root,PATH:join(root,'System32')+';'+root,
+  OMH_VAULT_ACL_PATH:path,OMH_VAULT_ACL_MODE:mode};
+ for(const name of ['TEMP','TMP','USERPROFILE','HOMEDRIVE','HOMEPATH','APPDATA','LOCALAPPDATA','ProgramData','ProgramFiles','ProgramFiles(x86)','CommonProgramFiles']){
+  if(process.env[name])env[name]=process.env[name];
+ }
  try{
-  await exec(executable,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(aclScript,'utf16le').toString('base64')],{
-   windowsHide:true,timeout:15000,maxBuffer:65536,
-   env:{...process.env,OMH_VAULT_ACL_PATH:path,OMH_VAULT_ACL_MODE:mode}
+  const operation=exec(executable,['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(aclScript,'utf16le').toString('base64')],{
+   windowsHide:true,timeout:15000,maxBuffer:16384,env
   });
- }catch{throw Error('Vault ACL or reparse-point validation failed');}
+  operation.child.stdin.end();
+  const {stdout}=await operation;
+  if(stdout.trim()!=='ACL_OK')throw Error('Unexpected ACL response');
+ }catch(e){
+  const stage=String(e.stdout||'').match(/ACL_STAGE:(identity|inspect|construct|apply|read|verify)(?:\r?\n|$)/)?.[1];
+  throw Error('Vault ACL or reparse-point validation failed ('+mode+':'+(stage||(e.killed?'timeout':'helper-failed'))+')');
+ }
 }
 async function inspect(path,type,mode='private'){
  const s=await fs.lstat(path);
