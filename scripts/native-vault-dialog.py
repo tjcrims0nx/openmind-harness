@@ -2,7 +2,8 @@
 import os, re, subprocess, sys, time
 import pyatspi
 
-title, button, message, pid = sys.argv[1:]
+title, button, message, pid, parent = sys.argv[1:]
+parent = int(parent)
 pid = int(pid)
 deadline = time.monotonic() + 35
 matched = found = 0
@@ -33,14 +34,17 @@ while time.monotonic() < deadline:
     # windows independently, but require their transient owner to be ours.
     visible = command('xdotool', 'search', '--onlyvisible', '--name', '.*').split()
     owner_ids = {int(x) for x in ids if x.isdigit()}
+    owner_ids.add(parent)
+    tree = command('xwininfo', '-root', '-tree')
+    tree_ids = [str(int(x, 16)) for x in re.findall(r'^\s*(0x[0-9a-fA-F]+)\s', tree, re.M)]
     candidates = []
-    for wid in set(ids + visible):
+    for wid in set(ids + visible + tree_ids):
         props = command('xprop', '-id', wid, 'WM_TRANSIENT_FOR', '_NET_WM_WINDOW_TYPE', '_NET_WM_PID', 'WM_NAME')
         owner = re.search(r'WM_TRANSIENT_FOR.*window id # (0x[0-9a-fA-F]+)', props)
         native_type = '_NET_WM_WINDOW_TYPE_DIALOG' in props
         owned = bool(owner and int(owner.group(1),16) in owner_ids)
         exact_title = command('xdotool','getwindowname',wid).strip() == title
-        if (owned and native_type) or (owned and exact_title):
+        if int(wid) != parent and owned and exact_title:
             candidates.append(wid)
     if len(candidates) == 1:
         matched = 1
