@@ -123,9 +123,9 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    if(!response.ok){
     const text=await response.text().catch(()=> '');
     throw Error(response.status===403
-     ?'Administrator authorization required. Enable it with the installer instead: OMJB_DB_PATH=<path> node scripts/install-omh-runtime.mjs --enable-omjb-evidence'
+     ?'Administrator authorization required. Check the local administrator token and try again.'
      :response.status===409
-     ?(text||'No installer-managed evidence registration. Enable it with the installer first.')
+     ?(text||'No native evidence registration. Run the native evidence setup before enabling.')
      :(text||'Request failed (HTTP '+response.status+')'));
    }
    await refresh();
@@ -221,7 +221,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.name||'OpenMind Jailbreak Lab'}</strong>
       <p>{evidenceDetail}</p>
       {evidence.lastError&&<p>Last error: {evidence.lastError}</p>}
-      {!evidence.dbPath&&<p>Not registered. Enable it with the installer: OMJB_DB_PATH=&lt;path&gt; node scripts/install-omh-runtime.mjs --enable-omjb-evidence</p>}
+      {!evidence.dbPath&&<p>Not registered. Run the bundled provision-native-evidence.mjs with the absolute path to your evidence database, then restart OpenMind Harness and select Enable.</p>}
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
     </article>

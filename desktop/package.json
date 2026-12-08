@@ -39,13 +39,7 @@
       {
         "from": "../scripts",
         "to": "omh-runtime/scripts",
-        "filter": [
-          "**/*",
-          "!install-omh-runtime.mjs",
-          "!smoke-gemini.sh",
-          "!smoke-gemini-fixture.py",
-          "!smoke-native-agents.mjs"
-        ]
+        "filter": ["migrate-evidence-audit.mjs", "omh-dashboard.mjs", "provision-native-evidence.mjs"]
       },
       {
         "from": "../modules",

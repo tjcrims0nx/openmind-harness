@@ -1,7 +1,7 @@
 'use strict';
 const {createHash} = require('node:crypto');
 const {createReadStream} = require('node:fs');
-const {stat, writeFile, readFile, lstat} = require('node:fs/promises');
+const {stat, writeFile, readFile, lstat, readdir} = require('node:fs/promises');
 const {join} = require('node:path');
 const { version } = require('./package.json');
 
@@ -33,6 +33,10 @@ async function verify(target) {
  for(const name of ['dashboard','opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs']){
   const legacy=await lstat(join(runtime,name)).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
   if(legacy)throw new Error('Retired component must not be packaged: '+name);
+ }
+ const scripts = (await readdir(join(runtime,'scripts'))).sort();
+ if (scripts.join(',') !== 'migrate-evidence-audit.mjs,omh-dashboard.mjs,provision-native-evidence.mjs') {
+  throw new Error('Desktop runtime contains missing or unexpected scripts');
  }
  const manifest = [];
  for (const suffix of suffixes[target]) {
