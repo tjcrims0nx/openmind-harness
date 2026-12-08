@@ -1,0 +1,25 @@
+name: Desktop chat vault core
+on:
+  push:
+    branches: [feature/desktop-chat-vault]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vault:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Check syntax
+        run: node --check desktop/chat-vault.cjs
+      - name: Run real authenticated encryption and fail-closed policy tests
+        run: node --test desktop/chat-vault.test.cjs
