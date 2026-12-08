@@ -127,9 +127,18 @@ async function main(){
   const button=confirm?(kind==='enable'?'Enable encrypted storage':'Delete saved copy'):'Cancel';
   const message=kind==='enable'?'Enable encrypted local chat storage?':'Delete the saved conversation and turn off disk storage?';
   console.log('Opening native dialog: '+kind+' '+(confirm?'confirm':'cancel'));
-  const action=page.locator('#chat-storage-'+kind).click({timeout:30000});
+  const control=page.locator('#chat-storage-'+kind);
+  await control.waitFor({state:'visible',timeout:30000});
+  assert.ok(await control.isEnabled(),'Native consent control is disabled before click');
+  await page.evaluate(kind=>{
+   const control=document.querySelector('#chat-storage-'+kind);
+   control.addEventListener('click',()=>console.info('OMH_NATIVE_DIAG:renderer-click'),{once:true,capture:true});
+  },kind);
+  const onConsole=msg=>{if(msg.text()==='OMH_NATIVE_DIAG:renderer-click')console.log(msg.text());};
+  page.on('console',onConsole);
+  const action=control.click({timeout:30000}).then(()=>console.log('OMH_NATIVE_DIAG:click-completed'),error=>{console.log('OMH_NATIVE_DIAG:click-failed');throw error;});
   // Start the native driver concurrently: the modal can block a CDP click.
-  await Promise.all([action,nativeButton(app.process().pid,title,button,message)]);
+  try{await Promise.all([action,nativeButton(app.process().pid,title,button,message)]);}finally{page.off('console',onConsole);}
   console.log('Native dialog button invoked');
   await page.waitForFunction(kind=>!document.querySelector('#chat-storage-'+kind)?.disabled,kind,{timeout:120000});
  }
