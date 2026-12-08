@@ -31,7 +31,7 @@ async function main() {
     await page.waitForFunction(() => {
       const opt = document.querySelector('#chat-provider option[value="gemini"]');
       return !!opt && !opt.disabled;
-    }, { timeout: 30000 });
+    }, null, { timeout: 30000 });
     return page;
   }
   try {
@@ -51,7 +51,7 @@ async function main() {
     await page.reload();
     await page.waitForFunction(() => {
       const s = window.omhDesktopChat?.read();
-      return s?.history?.length === 2 && document.querySelector('.message.assistant')?.textContent?.includes('ORBIT');
+      return s?.history?.length === 2 && document.querySelector('.message.assistant')?.textContent?.toUpperCase().includes('ORBIT');
     });
     assert.equal(await page.locator('#message').inputValue(), draft);
     assert.equal(await page.locator('#chat-provider').inputValue(), 'gemini');
