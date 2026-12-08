@@ -128,6 +128,16 @@ async function main(){
    }
   });
   const page=await app.firstWindow({timeout:45000});
+  // CDP can see a renderer before its native BrowserWindow is shown.
+  // Require the actual installed workspace to be visible before native UI tests.
+  await page.waitForFunction(()=>document.visibilityState==='visible',null,{timeout:45000});
+  const nativeWindow=await app.browserWindow(page);
+  await nativeWindow.evaluate(async win=>{
+   const deadline=Date.now()+15000;
+   while(!win.isVisible()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+   if(!win.isVisible())throw new Error('Native workspace window not visible');
+   if(win.isMinimized())throw new Error('Native workspace window minimized');
+  });
   await page.locator('.omh-shell .composer #message').waitFor({timeout:45000});
   assert.match(page.url(),/^http:\/\/127\.0\.0\.1:\d+\//);
   await page.waitForFunction(()=>{const opt=document.querySelector('#chat-provider option[value="gemini"]');return !!opt&&!opt.disabled;},null,{timeout:30000});
