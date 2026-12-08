@@ -8,7 +8,7 @@ import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type Provider={id:string;label:string;model:string;available:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Schedules','Skills','Sandbox','Plugins','Logs'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;

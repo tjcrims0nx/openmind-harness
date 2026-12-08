@@ -21,6 +21,7 @@ type RuntimeState={
   plugins?:RecordLike[];
   traces?:RecordLike[];
   schedules?:RecordLike[];
+  sandbox?:RecordLike[];
   skills?:RecordLike[];
   workspaces?:string[];
   worker?:RecordLike|null;
@@ -29,7 +30,7 @@ type RuntimeState={
   evidenceMcp?:EvidenceMcp|null;
   adminActionsAvailable?:boolean;
 };
-type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs';
+type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs'|'Schedules'|'Skills'|'Sandbox';
 type Props={view:View; token:string; local:boolean; onConnect:()=>void};
 
 const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string}>={
@@ -38,6 +39,9 @@ const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string
  Tasks:{key:'tasks',heading:'Tasks',description:'Queue activity and task outcomes'},
  Memory:{key:'memory',heading:'Memory',description:'Scoped notes and context metadata'},
  Workflows:{key:'workflowSteps',heading:'Workflows',description:'Dependent task steps and execution'},
+ Schedules:{key:'schedules',heading:'Schedules',description:'Scheduled runtime tasks'},
+ Skills:{key:'skills',heading:'Skills',description:'Skill proposal review'},
+ Sandbox:{key:'sandbox',heading:'Sandbox',description:'Isolated execution records'},
  Plugins:{key:'plugins',heading:'Plugins',description:'Registered OMH capabilities'},
  Logs:{key:'traces',heading:'Logs',description:'Recent redacted runtime events'}
 };
@@ -67,6 +71,9 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
+ const [query,setQuery]=useState('');
+ const [filter,setFilter]=useState('all');
+ useEffect(()=>{setQuery('');setFilter('all');setActionError('');},[view]);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
   try{
@@ -101,9 +108,31 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
  },[local,refresh]);
+ async function recordAction(action:string,item:RecordLike){
+  if(!local||busy)return;
+  const privileged=['resume','enable','accept'].includes(action);
+  if(!window.confirm(action+' '+field(item.name??item.id)+'?'))return;
+  const admin=privileged?window.prompt('Administrator token'):null;
+  if(privileged&&!admin)return;
+  setBusy(true);setActionError('');
+  try{
+   const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
+   if(!session.ok)throw Error('Local session unavailable');
+   const {csrf}=await session.json();
+   const headers:Record<string,string>={'Content-Type':'application/json','X-OMH-CSRF':csrf};
+   if(admin)headers['X-OMH-Admin-Token']=admin;
+   const response=await fetch('/api/'+view.toLowerCase()+'/'+action,{method:'POST',headers,body:JSON.stringify(view==='Plugins'?{name:item.name}:{id:item.id}),signal:AbortSignal.timeout(12000)});
+   if(!response.ok)throw Error('Action rejected (HTTP '+response.status+')');
+   await refresh();
+  }catch(e){setActionError(e instanceof Error?e.message:'Action failed');}
+  finally{setBusy(false);}
+ }
  const info=DATA[view];
  const entries=state?.[info.key];
- const list=Array.isArray(entries)?entries:[];
+ const records=Array.isArray(entries)?entries:[];
+ const statusOf=(raw:unknown)=>{const item=typeof raw==='object'&&raw!==null?raw as RecordLike:{};return field(item.status??(typeof item.enabled==='boolean'?(item.enabled?'enabled':'disabled'):undefined));};
+ const statuses=Array.from(new Set(records.map(statusOf))).filter(v=>v!=='—');
+ const list=records.filter(raw=>(filter==='all'||statusOf(raw)===filter)&&JSON.stringify(raw).toLowerCase().includes(query.toLowerCase()));
  const evidence=state?.evidenceMcp??null;
  const evidenceState=typeof evidence?.state==='string'?evidence.state:'disabled';
  const evidencePill=evidenceState==='connected'?'connected':evidenceState==='failed'?'failed':evidenceState==='starting'||evidenceState==='reconnecting'?'running':'disabled';
@@ -145,14 +174,19 @@ export function RuntimeView({view,token,local,onConnect}:Props){
     </div>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
    </section>}
+   {actionError&&<p role="alert">{actionError}</p>}
    <section className="runtime-list" aria-label={info.heading+' records'}>
+    <label>Search records <input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+    <label>Status <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All</option>{statuses.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
     <div className="runtime-list-title"><strong>{info.heading} records</strong><span>{list.length} shown</span></div>
     {list.length===0?<div className="runtime-empty">No records match this view.</div>:
     list.map((raw,index)=>{
      const item:RecordLike=typeof raw==='string'?{name:raw}:raw&&typeof raw==='object'?raw:{name:field(raw)};
      const status=item.status??(typeof item.enabled==='boolean'?(item.enabled?'enabled':'disabled'):undefined);
+     const actions=view==='Tasks'?(status==='queued'?['cancel']:status==='failed'&&item.kind==='workspace.read'&&Number(item.attempts)<3?['retry']:[]):view==='Schedules'?(item.enabled?['pause']:['resume']):view==='Plugins'?(item.enabled?['disable']:['enable']):view==='Skills'&&status==='pending'?['reject','accept']:[];
      return <article className="runtime-record" key={field(item.id??item.name??index)}>
       <div><strong>{cardTitle(item,view)}</strong><p>{secondary(item)}</p></div>
+      {local&&actions.map(action=><button key={action} disabled={busy||(['resume','enable','accept'].includes(action)&&!state.adminActionsAvailable)} onClick={()=>void recordAction(action,item)}>{action}</button>)}
       {status!=null&&<span className={'runtime-status '+normalizedStatus(status)}>{field(status)}</span>}
      </article>;
     })}
