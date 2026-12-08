@@ -167,8 +167,26 @@ async function main(){
   const prompt='Reply with exactly the word ORBIT.';
   const draft='Private installed-vault test draft';
   await page.locator('#message').fill(prompt);
-  await page.locator('.composer button[type=submit]').click();
-  await page.waitForFunction(()=>document.querySelector('.notice')?.textContent?.startsWith('Response from '),null,{timeout:90000});
+  const statuses=[];
+  const observe=response=>{
+   try{
+    const url=new URL(response.url());
+    if(url.origin===new URL(page.url()).origin&&response.request().method()==='POST'){
+     const code=response.status();
+     if(statuses.length<20)statuses.push(code);
+    }
+   }catch{}
+  };
+  page.on('response',observe);
+  try{
+   await page.locator('.composer button[type=submit]').click();
+   await page.waitForFunction(()=>document.querySelector('.notice')?.textContent?.startsWith('Response from '),null,{timeout:90000});
+  }catch(error){
+   console.error('LIVE_REPLY_DIAG:local-post-statuses='+JSON.stringify(statuses));
+   const state=await page.evaluate(()=>({noticePresent:!!document.querySelector('.notice'),assistantPresent:!!document.querySelector('.message.assistant'),composerDisabled:!!document.querySelector('.composer button[type=submit]')?.disabled})).catch(()=>null);
+   console.error('LIVE_REPLY_DIAG:ui='+JSON.stringify(state));
+   throw error;
+  }finally{page.off('response',observe);}
   assert.equal(await page.locator('.message.user p').innerText(),prompt);
   assert.match(await page.locator('.message.assistant > div').innerText(),/\bORBIT\b/i);
   await page.locator('#message').fill(draft);
