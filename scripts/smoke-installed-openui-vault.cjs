@@ -1,0 +1,175 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {_electron}=require('playwright-core');
+const {mkdtemp,mkdir,readdir,readFile,writeFile,rm}=require('node:fs/promises');
+const {tmpdir}=require('node:os');
+const {join,isAbsolute}=require('node:path');
+const {execFile}=require('node:child_process');
+const {promisify}=require('node:util');
+const exec=promisify(execFile);
+const windows=process.platform==='win32';
+const enableTitle='Save conversations on this device?';
+const deleteTitle='Delete saved conversation?';
+const ps=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$root=[System.Windows.Automation.AutomationElement]::RootElement
+$pidValue=[int]$env:OMH_DIALOG_PID
+$title=$env:OMH_DIALOG_TITLE
+$button=$env:OMH_DIALOG_BUTTON
+$deadline=[DateTime]::UtcNow.AddSeconds(30)
+$tree=[System.Windows.Automation.TreeScope]::Descendants
+while ([DateTime]::UtcNow -lt $deadline) {
+ $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,
+  [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$pidValue))
+ foreach ($window in $windows) {
+  if ($window.Current.Name -ne $title) { continue }
+  $item=$window.FindFirst($tree,[System.Windows.Automation.AndCondition]::new(
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$button),
+    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
+  if ($item -and $item.Current.IsEnabled) {
+   $pattern=$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+   $pattern.Invoke()
+   [Console]::WriteLine('NATIVE_BUTTON_INVOKED')
+   exit 0
+  }
+ }
+ Start-Sleep -Milliseconds 250
+}
+throw 'Expected native dialog button not found'
+`;
+async function nativeButton(pid,title,button){
+ if(windows){
+  const root=process.env.SystemRoot||process.env.SYSTEMROOT;
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(SYSTEMROOT|WINDIR|PATH|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH|PSModulePath)$/i.test(k)));
+  Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button});
+  const run=exec(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{env,windowsHide:true,timeout:45000});
+  run.child.stdin.end();
+  assert.equal((await run).stdout.trim(),'NATIVE_BUTTON_INVOKED');
+ }else{
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES|LANG)$/i.test(k)));
+  const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button],{env,timeout:45000});
+  assert.equal(run.stdout.trim(),'NATIVE_BUTTON_INVOKED');
+ }
+}
+async function main(){
+ let stage='setup',app,root;
+ const key=process.env.GEMINI_API_KEY;
+ const output=process.env.OMH_TEST_OUTPUT;
+ assert.ok(key&&output&&isAbsolute(output));
+ assert.ok(process.env.OMH_TEST_APP&&isAbsolute(process.env.OMH_TEST_APP));
+ assert.match(process.env.OMH_TEST_COMMIT||'',/^[a-f0-9]{40}$/);
+ assert.match(process.env.OMH_TEST_PACKAGE_SHA256||'',/^[a-f0-9]{64}$/);
+ root=await mkdtemp(join(windows?process.env.LOCALAPPDATA:tmpdir(),'omh-installed-vault-'));
+ const profile=join(root,'profile');
+ const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES)$/i.test(name)));
+ Object.assign(env,{GEMINI_API_KEY:key,OMH_WORKSPACE:join(root,'workspace'),OMH_STATE_DIR:join(root,'state')});
+ await mkdir(output,{recursive:true});
+ await mkdir(profile,{mode:0o700});
+ async function launch(){
+  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,args:['--disable-gpu','--user-data-dir='+profile,...(windows?[]:['--password-store=gnome-libsecret'])],env,timeout:45000});
+  const page=await app.firstWindow({timeout:45000});
+  await page.locator('.omh-shell .composer #message').waitFor({timeout:45000});
+  assert.match(page.url(),/^http:\/\/127\.0\.0\.1:\d+\//);
+  await page.waitForFunction(()=>{const opt=document.querySelector('#chat-provider option[value="gemini"]');return !!opt&&!opt.disabled;},null,{timeout:30000});
+  return page;
+ }
+ async function close(){
+  await app.close();app=null;
+ }
+ async function status(page,state,settled=true){
+  await page.waitForFunction(({state,settled})=>{const s=window.omhDesktopChat?.persistenceStatus();return s?.state===state&&(!settled||!s.pending);},{state,settled},{timeout:120000});
+ }
+ async function settings(page){await page.getByRole('button',{name:'Settings',exact:true}).click();await page.locator('#chat-storage-title').waitFor();}
+ async function action(page,kind,confirm){
+  const title=kind==='enable'?enableTitle:deleteTitle;
+  const button=confirm?(kind==='enable'?'Enable encrypted storage':'Delete saved copy'):'Cancel';
+  await page.locator('#chat-storage-'+kind).click();
+  await nativeButton(app.process().pid,title,button);
+  await page.waitForFunction(kind=>!document.querySelector('#chat-storage-'+kind)?.disabled,kind,{timeout:120000});
+ }
+ async function vaultFiles(){
+  const dirs=(await readdir(profile,{withFileTypes:true})).filter(e=>e.isDirectory()&&/^chat-vault-v1-[a-f0-9]{64}$/.test(e.name));
+  assert.ok(dirs.length<=1);
+  if(!dirs.length)return [];
+  return (await readdir(join(profile,dirs[0].name))).map(n=>join(profile,dirs[0].name,n));
+ }
+ try{
+  stage='default-memory-only';
+  let page=await launch();
+  await status(page,'off');
+  assert.deepEqual(await vaultFiles(),[]);
+  stage='live-reply';
+  await page.locator('#chat-provider').selectOption('gemini');
+  const prompt='Reply with exactly the word ORBIT.';
+  const draft='Private installed-vault test draft';
+  await page.locator('#message').fill(prompt);
+  await page.locator('.composer button[type=submit]').click();
+  await page.waitForFunction(()=>document.querySelector('.notice')?.textContent?.startsWith('Response from '),null,{timeout:90000});
+  assert.equal(await page.locator('.message.user p').innerText(),prompt);
+  assert.match(await page.locator('.message.assistant > div').innerText(),/\bORBIT\b/i);
+  await page.locator('#message').fill(draft);
+  await page.waitForFunction(d=>window.omhDesktopChat.read()?.draft===d,draft);
+  const expected=await page.evaluate(()=>window.omhDesktopChat.read());
+  assert.equal(expected.history.length,2);
+  assert.deepEqual(await vaultFiles(),[]);
+  stage='native-consent-cancel';
+  await settings(page);
+  await action(page,'enable',false);
+  await status(page,'off');
+  assert.deepEqual(await vaultFiles(),[]);
+  stage='native-consent-enable';
+  await action(page,'enable',true);
+  await status(page,'on');
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  const saved=await vaultFiles();
+  assert.equal(saved.length,1);assert.ok(saved[0].endsWith('checkpoint.json'));
+  const encrypted=await readFile(saved[0],'utf8');
+  for(const marker of [prompt,draft,key,expected.history[1].content])assert.ok(!encrypted.includes(marker),'Plaintext or credential leaked');
+  assert.ok(!JSON.stringify(expected).includes(key));
+  await page.screenshot({path:join(output,'encrypted-chat-enabled.png')});
+  stage='renderer-reload';
+  await page.reload();
+  await page.waitForFunction(d=>document.querySelector('#message')?.value===d,draft);
+  assert.deepEqual(await page.evaluate(()=>window.omhDesktopChat.read()),expected);
+  stage='full-restart';
+  await close();
+  page=await launch();
+  await status(page,'on');
+  await page.waitForFunction(d=>document.querySelector('#message')?.value===d,draft);
+  assert.deepEqual(await page.evaluate(()=>window.omhDesktopChat.read()),expected);
+  assert.equal(await page.locator('.message.user p').innerText(),prompt);
+  assert.match(await page.locator('.message.assistant > div').innerText(),/\bORBIT\b/i);
+  assert.equal(await page.locator('#chat-provider').inputValue(),'gemini');
+  await page.screenshot({path:join(output,'restored-after-process-restart.png')});
+  stage='native-delete-cancel';
+  await settings(page);
+  await action(page,'disable',false);
+  await status(page,'on');
+  assert.equal((await vaultFiles()).length,1);
+  stage='native-delete-confirm';
+  await action(page,'disable',true);
+  await status(page,'off');
+  assert.deepEqual(await vaultFiles(),[]);
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  assert.deepEqual(await page.evaluate(()=>window.omhDesktopChat.read()),expected);
+  await page.locator('#message').fill('Memory-only draft after opt-out');
+  await close();
+  stage='restart-after-delete';
+  page=await launch();
+  await status(page,'off');
+  assert.equal(await page.locator('.message').count(),0);
+  assert.equal(await page.locator('#message').inputValue(),'');
+  assert.deepEqual(await vaultFiles(),[]);
+  await page.screenshot({path:join(output,'restart-after-deletion.png')});
+  await close();
+  await writeFile(join(output,'result.json'),JSON.stringify({commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,platform:process.platform,liveProvider:'gemini',defaultMemoryOnly:true,nativeConsentAndCancel:true,encryptedDiskCheckpoint:true,rendererReloadRestored:true,fullRestartRestored:true,deleteCancelPreserved:true,deleteConfirmed:true,restartAfterDeletionEmpty:true,credentialAbsentFromCheckpoint:true},null,2));
+  console.log('PASS: actual installed OpenUI live chat, native consent/cancellation, encrypted storage, full restart and explicit deletion');
+ }catch{throw Error('Installed vault acceptance failed at '+stage);}
+ finally{
+  if(app){try{app.process().kill();await app.close().catch(()=>{});}catch{}}
+  if(root)await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:500}).catch(()=>{});
+ }
+}
+main().catch(e=>{console.error(/^Installed vault acceptance failed at [a-z-]+$/.test(e.message)?e.message:'Installed vault acceptance setup failed');process.exitCode=1;});
