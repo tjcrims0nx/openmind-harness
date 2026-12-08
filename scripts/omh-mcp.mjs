@@ -40,7 +40,8 @@ function validateToolArguments(name,args){
   if(property.type==='integer'&&(!Number.isInteger(value)||(property.minimum!==undefined&&value<property.minimum)||(property.maximum!==undefined&&value>property.maximum)))throw new TypeError('Invalid integer: '+key);
  }
 }
-export async function callTool(name,args={}){
+export async function callTool(name,args={},context={workspace,state}){
+ const {workspace,state}=context;
  validateToolArguments(name,args);
  const queue=await new TaskQueue(join(state,'tasks.json'),makeHandlers(workspace,{stateDir:state})).load();
  switch(name){
@@ -66,7 +67,7 @@ export async function callTool(name,args={}){
   default:throw new Error('Unknown or forbidden MCP tool');
  }
 }
-export async function handleRPC(msg){
+export async function handleRPC(msg,context){
  if(!msg||msg.jsonrpc!=='2.0'||typeof msg.method!=='string')return null;
  if(!Object.hasOwn(msg,'id'))return null;
  const id=msg.id;
@@ -77,7 +78,7 @@ export async function handleRPC(msg){
   else if(msg.method==='tools/list')result={tools:TOOLS};
   else if(msg.method==='tools/call'){
    const {name,arguments:args={}}=msg.params||{};
-   try{const output=await callTool(name,args);result={content:[{type:'text',text:JSON.stringify(output)}],isError:false};}
+   try{const output=await callTool(name,args,context);result={content:[{type:'text',text:JSON.stringify(output)}],isError:false};}
    catch(e){result={content:[{type:'text',text:String(e.message)}],isError:true};}
   }else return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
   return {jsonrpc:'2.0',id,result};
