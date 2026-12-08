@@ -58,7 +58,7 @@ public static class OmhNative {
   },IntPtr.Zero);
   return "visible="+visible+";owned="+owned+";dialogs="+dialogs+";exact="+exact;
  }
- public static IntPtr[] Dialogs(uint target,string title) {
+ public static IntPtr[] Dialogs(uint target,string title,IntPtr parent) {
   var result=new List<IntPtr>();
   EnumWindows((h,p)=>{
    uint pid; GetWindowThreadProcessId(h,out pid);
@@ -67,7 +67,7 @@ public static class OmhNative {
    var name=new StringBuilder(512); GetWindowText(h,name,name.Capacity);
    var owner=GetWindow(h,4);
    uint ownerPid=0; if(owner!=IntPtr.Zero) GetWindowThreadProcessId(owner,out ownerPid);
-   if((pid==target || ownerPid==target) && (name.ToString()==title || (cls.ToString()=="#32770" && ownerPid==target))) result.Add(h);
+   if(h!=parent && (pid==target || ownerPid==target || owner==parent) && name.ToString()==title) result.Add(h);
    return true;
   },IntPtr.Zero);
   return result.ToArray();
@@ -75,6 +75,7 @@ public static class OmhNative {
 }
 '@
 $pidValue=[uint32]$env:OMH_DIALOG_PID
+$parent=[IntPtr]::new([long]::Parse($env:OMH_DIALOG_PARENT))
 $title=$env:OMH_DIALOG_TITLE
 $button=$env:OMH_DIALOG_BUTTON
 $message=$env:OMH_DIALOG_MESSAGE
@@ -89,11 +90,12 @@ while ([DateTime]::UtcNow -lt $deadline) {
   [Console]::WriteLine('WIN_NATIVE_INVENTORY:'+ [OmhNative]::Inventory($pidValue,$title))
   $inventoryAt=[DateTime]::UtcNow.AddSeconds(5)
  }
- $handles=@([OmhNative]::Dialogs($pidValue,$title))
+ $handles=@([OmhNative]::Dialogs($pidValue,$title,$parent))
  [Console]::WriteLine('WIN_NATIVE_STAGE:enumerated')
  if ($handles.Count -gt 1) { throw 'Ambiguous native dialog' }
  foreach ($handle in $handles) {
   $matched=1
+  [Console]::WriteLine('WIN_NATIVE_STAGE:matched-handle')
   if ([OmhNative]::ClickNamedButton($handle,$button)) {
    [Console]::WriteLine('NATIVE_BUTTON_INVOKED')
    exit 0
@@ -120,12 +122,12 @@ while ([DateTime]::UtcNow -lt $deadline) {
 [Console]::WriteLine('NATIVE_DIAG:matched='+$matched+';button='+$found)
 exit 1
 `;
-async function nativeButton(pid,title,button,message){
+async function nativeButton(pid,title,button,message,parent){
  try{
  if(windows){
   const root=process.env.SystemRoot||process.env.SYSTEMROOT;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(SYSTEMROOT|WINDIR|PATH|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH|PSModulePath)$/i.test(k)));
-  Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button,OMH_DIALOG_MESSAGE:message});
+  Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_PARENT:parent,OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button,OMH_DIALOG_MESSAGE:message});
   const run=exec(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{env,windowsHide:true,timeout:45000});
   run.child.stdin.end();
   assert.equal((await run).stdout.trim().split(/\r?\n/).filter(line=>!/^WIN_NATIVE_STAGE:[a-z-]+$/.test(line)&&!/^WIN_NATIVE_INVENTORY:visible=\d+;owned=\d+;dialogs=\d+;exact=\d+$/.test(line)).join('\n'),'NATIVE_BUTTON_INVOKED');
@@ -137,7 +139,7 @@ async function nativeButton(pid,title,button,message){
  }catch(e){
   const inventory=String(e.stdout||'').match(/WIN_NATIVE_INVENTORY:visible=\d+;owned=\d+;dialogs=\d+;exact=\d+/g)||[];
   for(const entry of inventory.slice(-6))console.error(entry);
-  const stages=String(e.stdout||'').match(/^WIN_NATIVE_STAGE:(?:enumerate|enumerated|from-handle|find-button|button-lookup-returned|invoke|invoke-returned)$/gm)||[];
+  const stages=String(e.stdout||'').match(/^WIN_NATIVE_STAGE:(?:enumerate|enumerated|matched-handle|from-handle|find-button|button-lookup-returned|invoke|invoke-returned)$/gm)||[];
   if(stages.length)console.error('Windows native last stage: '+stages.at(-1));
   const fixed=String(e.stdout||'').match(/NATIVE_DIAG:matched=[01];button=[01]/)?.[0];
   console.error('Native dialog driver: '+(fixed||(e.killed?'timeout':'helper-failed')));
@@ -207,11 +209,16 @@ async function main(){
   const onConsole=msg=>{if(msg.text()==='OMH_NATIVE_DIAG:renderer-click')console.log(msg.text());};
   page.on('console',onConsole);
   const mainPid=await app.evaluate(()=>process.pid);
+  const handleHex=await (await app.browserWindow(page)).evaluate(win=>win.getNativeWindowHandle().toString('hex'));
+  assert.match(handleHex,/^(?:[a-f0-9]{8}|[a-f0-9]{16})$/);
+  const handle=Buffer.from(handleHex,'hex');
+  const parent=(handle.length===8?handle.readBigUInt64LE():BigInt(handle.readUInt32LE())).toString();
+  assert.notEqual(parent,'0');
   assert.ok(Number.isSafeInteger(mainPid)&&mainPid>0);
   console.log('Native driver PID matches launcher: '+(mainPid===app.process().pid));
   const action=control.click({timeout:30000}).then(()=>console.log('OMH_NATIVE_DIAG:click-completed'),error=>{console.log('OMH_NATIVE_DIAG:click-failed');throw error;});
   // Start the native driver concurrently: the modal can block a CDP click.
-  try{await Promise.all([action,nativeButton(mainPid,title,button,message)]);}finally{page.off('console',onConsole);}
+  try{await Promise.all([action,nativeButton(mainPid,title,button,message,parent)]);}finally{page.off('console',onConsole);}
   console.log('Native dialog button invoked');
   await page.waitForFunction(kind=>!document.querySelector('#chat-storage-'+kind)?.disabled,kind,{timeout:120000});
  }
