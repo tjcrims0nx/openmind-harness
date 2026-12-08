@@ -29,12 +29,16 @@ while time.monotonic() < deadline:
     # X11 window type and transient owner identify the native modal even if GTK
     # exposes the app name instead of the configured title to accessibility.
     ids = command('xdotool', 'search', '--onlyvisible', '--pid', str(pid)).split()
+    # GTK transient windows may omit _NET_WM_PID. Enumerate visible X11
+    # windows independently, but require their transient owner to be ours.
+    visible = command('xdotool', 'search', '--onlyvisible', '--name', '.*').split()
+    owner_ids = {int(x) for x in ids if x.isdigit()}
     candidates = []
-    for wid in ids:
+    for wid in set(ids + visible):
         props = command('xprop', '-id', wid, 'WM_TRANSIENT_FOR', '_NET_WM_WINDOW_TYPE', '_NET_WM_PID', 'WM_NAME')
         owner = re.search(r'WM_TRANSIENT_FOR.*window id # (0x[0-9a-fA-F]+)', props)
         native_type = '_NET_WM_WINDOW_TYPE_DIALOG' in props
-        owned = bool(owner and int(owner.group(1),16) in [int(x) for x in ids if x.isdigit()])
+        owned = bool(owner and int(owner.group(1),16) in owner_ids)
         exact_title = command('xdotool','getwindowname',wid).strip() == title
         if (owned and native_type) or (owned and exact_title):
             candidates.append(wid)
