@@ -138,13 +138,14 @@ def run(root):
             page.on("dialog", lambda dialog: dialog.accept("test-only-admin-token-00000000000000000000" if dialog.type == "prompt" else None))
             retry = page.get_by_role("button", name="retry", exact=True).first
             expect(retry).to_be_visible()
-            retry_id = retry.locator("..").locator("p").inner_text().split("id: ")[1].split(" · ")[0]
+            retry_id = retry.locator("..").get_attribute("data-record-id")
+            assert retry_id
             with page.expect_response(lambda response: response.url.endswith("/api/tasks/retry") and response.request.method == "POST") as action_response:
                 retry.click()
             assert action_response.value.ok, action_response.value.status
             expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
-            expect(page.locator("#activity button[data-action=cancel][data-task-id='" + retry_id + "']")).to_be_visible()
-            cancel = page.locator("#activity button[data-action=cancel][data-task-id='" + retry_id + "']")
+            cancel = page.locator(".runtime-record").filter(has=page.get_by_role("button", name="cancel", exact=True)).and_(page.locator("[data-record-id='" + retry_id + "']")).get_by_role("button", name="cancel", exact=True)
+            expect(cancel).to_be_visible()
             with page.expect_response(lambda response: response.url.endswith("/api/tasks/cancel") and response.request.method == "POST") as action_response:
                 cancel.click()
             assert action_response.value.ok, action_response.value.status
@@ -198,6 +199,9 @@ def run(root):
             # quarantined file is cleared; restoring the tasks file and
             # clearing the quarantine brings the tasks back and clears it.
             path = root / "state/tasks.json"
+            expected_counts = page.locator(".runtime-metric strong").all_text_contents()
+            assert sum(map(int, expected_counts)) == len(cli("task:list"))
+            assert sum(map(int, expected_counts)) > 0
             previous = path.read_bytes()
             path.write_text("{")
             page.get_by_role("button", name="↻ Refresh").click()
@@ -211,14 +215,14 @@ def run(root):
             path.write_bytes(previous)
             page.get_by_role("button", name="↻ Refresh").click()
             expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
-            expect(page.locator(".runtime-metric strong")).not_to_have_text(["0"]*5)
+            expect(page.locator(".runtime-metric strong")).to_have_text(expected_counts)
             # Warning persists while the quarantined file is still on disk.
             expect(page.get_by_role("alert")).to_contain_text("State recovered")
             for q in quarantined:
                 q.unlink()
             page.get_by_role("button", name="↻ Refresh").click()
             expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
-            expect(page.locator(".runtime-metric strong")).not_to_have_text(["0"]*5)
+            expect(page.locator(".runtime-metric strong")).to_have_text(expected_counts)
             expect(page.get_by_role("alert")).to_be_hidden()
             assert not errors, errors
             browser.close()

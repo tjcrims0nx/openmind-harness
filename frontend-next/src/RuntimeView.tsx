@@ -177,14 +177,14 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {actionError&&<p role="alert">{actionError}</p>}
    <section className="runtime-list" aria-label={info.heading+' records'}>
     <label>Search records <input type="search" value={query} onChange={e=>setQuery(e.target.value)}/></label>
-    <label>Status <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All</option>{statuses.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
+    <label>Status <select aria-label="Status" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All</option>{statuses.map(v=><option key={v} value={v}>{v}</option>)}</select></label>
     <div className="runtime-list-title"><strong>{info.heading} records</strong><span>{list.length} shown</span></div>
     {list.length===0?<div className="runtime-empty">No records match this view.</div>:
     list.map((raw,index)=>{
      const item:RecordLike=typeof raw==='string'?{name:raw}:raw&&typeof raw==='object'?raw:{name:field(raw)};
      const status=item.status??(typeof item.enabled==='boolean'?(item.enabled?'enabled':'disabled'):undefined);
      const actions=view==='Tasks'?(status==='queued'?['cancel']:status==='failed'&&item.kind==='workspace.read'&&Number(item.attempts)<3?['retry']:[]):view==='Schedules'?(item.enabled?['pause']:['resume']):view==='Plugins'?(item.enabled?['disable']:['enable']):view==='Skills'&&status==='pending'?['reject','accept']:[];
-     return <article className="runtime-record" key={field(item.id??item.name??index)}>
+     return <article className="runtime-record" data-record-id={field(item.id??item.name??index)} key={field(item.id??item.name??index)}>
       <div><strong>{cardTitle(item,view)}</strong><p>{secondary(item)}</p></div>
       {local&&actions.map(action=><button key={action} disabled={busy||(['resume','enable','accept'].includes(action)&&!state.adminActionsAvailable)} onClick={()=>void recordAction(action,item)}>{action}</button>)}
       {status!=null&&<span className={'runtime-status '+normalizedStatus(status)}>{field(status)}</span>}
