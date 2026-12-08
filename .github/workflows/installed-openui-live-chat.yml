@@ -20,7 +20,6 @@ jobs:
     timeout-minutes: 25
     env:
       OMH_TEST_COMMIT: b60756873d8c575af7eae5d9ca229eeac6d42794
-      OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-live-chat
     steps:
       - uses: actions/checkout@v5
         with:
@@ -80,6 +79,7 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-live-chat
         shell: bash
         run: |
           set -euo pipefail
