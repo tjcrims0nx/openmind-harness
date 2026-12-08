@@ -4,6 +4,7 @@ import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {TaskQueue} from './task-queue.mjs';
+import {makeHandlers} from './queue-handlers.mjs';
 import {createNativeMcpSession} from './native-mcp-session.mjs';
 async function context(t){
  const workspace=await mkdtemp(join(tmpdir(),'omh-native-mcp-'));
@@ -13,7 +14,7 @@ async function context(t){
 test('native MCP negotiates actual server and reads isolated real queue metadata',async t=>{
  const ctx=await context(t);
  const file=join(ctx.stateDir,'tasks.json');
- const queue=await new TaskQueue(file,{}).load();
+ const queue=await new TaskQueue(file,makeHandlers(ctx.workspace,{stateDir:ctx.stateDir})).load();
  const task=await queue.enqueue('workspace.read',{path:'private-workspace-file'});
  const session=createNativeMcpSession(ctx);
  await assert.rejects(session.call('omh_status'),/not initialized/);
@@ -35,7 +36,7 @@ test('native MCP denies mutations, secret-bearing tools and argument injection',
  const session=createNativeMcpSession(ctx);
  await session.initialize();
  const file=join(ctx.stateDir,'tasks.json');
- const queue=await new TaskQueue(file,{}).load();
+ const queue=await new TaskQueue(file,makeHandlers(ctx.workspace,{stateDir:ctx.stateDir})).load();
  await queue.enqueue('workspace.read',{path:'notes.txt'});
  const before=await readFile(file,'utf8');
  for(const name of ['omh_queue_read','omh_agent_send','omh_skill_propose','omh_memory_search','omh_trace_recent','sandbox.exec','agent.run']){
