@@ -133,7 +133,7 @@ async function nativeButton(pid,title,button,message,parent){
   assert.equal((await run).stdout.trim().split(/\r?\n/).filter(line=>!/^WIN_NATIVE_STAGE:[a-z-]+$/.test(line)&&!/^WIN_NATIVE_INVENTORY:visible=\d+;owned=\d+;dialogs=\d+;exact=\d+$/.test(line)).join('\n'),'NATIVE_BUTTON_INVOKED');
  }else{
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES|LANG)$/i.test(k)));
-  const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button,message,String(pid)],{env,timeout:45000});
+  const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button,message,String(pid),parent],{env,timeout:45000});
   assert.equal(run.stdout.trim(),'NATIVE_BUTTON_INVOKED');
  }
  }catch(e){
