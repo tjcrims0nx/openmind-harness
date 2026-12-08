@@ -2,7 +2,7 @@ name: Installed OpenUI encrypted conversation acceptance
 on:
   workflow_dispatch:
   push:
-    branches: [feature/desktop-chat-vault]
+    branches: [test/native-vault-consent-diagnostics]
 permissions:
   contents: read
   actions: read
