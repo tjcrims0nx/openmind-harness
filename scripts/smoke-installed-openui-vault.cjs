@@ -27,16 +27,30 @@ public static class OmhNative {
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
  [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+ [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback f, IntPtr p);
+ [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
+ [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h,uint msg,IntPtr w,IntPtr l);
+ public static bool ClickNamedButton(IntPtr parent,string label) {
+  var matches=new List<IntPtr>();
+  EnumChildWindows(parent,(h,p)=>{
+   var cls=new StringBuilder(256); GetClassName(h,cls,cls.Capacity);
+   var name=new StringBuilder(512); GetWindowText(h,name,name.Capacity);
+   if(cls.ToString().Equals("Button",StringComparison.OrdinalIgnoreCase) &&
+      name.ToString().Replace("&","")==label && IsWindowVisible(h) && IsWindowEnabled(h)) matches.Add(h);
+   return true;
+  },IntPtr.Zero);
+  return matches.Count==1 && PostMessage(matches[0],0x00F5,IntPtr.Zero,IntPtr.Zero);
+ }
  public static IntPtr[] Dialogs(uint target,string title) {
   var result=new List<IntPtr>();
   EnumWindows((h,p)=>{
    uint pid; GetWindowThreadProcessId(h,out pid);
-   if(pid!=target || !IsWindowVisible(h)) return true;
+   if(!IsWindowVisible(h)) return true;
    var cls=new StringBuilder(256); GetClassName(h,cls,cls.Capacity);
    var name=new StringBuilder(512); GetWindowText(h,name,name.Capacity);
    var owner=GetWindow(h,4);
    uint ownerPid=0; if(owner!=IntPtr.Zero) GetWindowThreadProcessId(owner,out ownerPid);
-   if(name.ToString()==title || (cls.ToString()=="#32770" && ownerPid==target)) result.Add(h);
+   if((pid==target || ownerPid==target) && (name.ToString()==title || (cls.ToString()=="#32770" && ownerPid==target))) result.Add(h);
    return true;
   },IntPtr.Zero);
   return result.ToArray();
@@ -58,6 +72,10 @@ while ([DateTime]::UtcNow -lt $deadline) {
  if ($handles.Count -gt 1) { throw 'Ambiguous native dialog' }
  foreach ($handle in $handles) {
   $matched=1
+  if ([OmhNative]::ClickNamedButton($handle,$button)) {
+   [Console]::WriteLine('NATIVE_BUTTON_INVOKED')
+   exit 0
+  }
   [Console]::WriteLine('WIN_NATIVE_STAGE:from-handle')
   $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
   [Console]::WriteLine('WIN_NATIVE_STAGE:find-button')
