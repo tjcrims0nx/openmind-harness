@@ -41,6 +41,23 @@ public static class OmhNative {
   },IntPtr.Zero);
   return matches.Count==1 && PostMessage(matches[0],0x00F5,IntPtr.Zero,IntPtr.Zero);
  }
+ public static string Inventory(uint target,string title) {
+  int visible=0,owned=0,dialogs=0,exact=0;
+  EnumWindows((h,p)=>{
+   if(!IsWindowVisible(h)) return true;
+   visible++;
+   uint pid; GetWindowThreadProcessId(h,out pid);
+   var owner=GetWindow(h,4);
+   uint ownerPid=0; if(owner!=IntPtr.Zero) GetWindowThreadProcessId(owner,out ownerPid);
+   if(pid==target || ownerPid==target) owned++;
+   var cls=new StringBuilder(256); GetClassName(h,cls,cls.Capacity);
+   if(cls.ToString()=="#32770") dialogs++;
+   var name=new StringBuilder(512); GetWindowText(h,name,name.Capacity);
+   if(name.ToString()==title) exact++;
+   return true;
+  },IntPtr.Zero);
+  return "visible="+visible+";owned="+owned+";dialogs="+dialogs+";exact="+exact;
+ }
  public static IntPtr[] Dialogs(uint target,string title) {
   var result=new List<IntPtr>();
   EnumWindows((h,p)=>{
@@ -65,8 +82,13 @@ $matched=0
 $found=0
 $deadline=[DateTime]::UtcNow.AddSeconds(30)
 $tree=[System.Windows.Automation.TreeScope]::Descendants
+$inventoryAt=[DateTime]::MinValue
 while ([DateTime]::UtcNow -lt $deadline) {
  [Console]::WriteLine('WIN_NATIVE_STAGE:enumerate')
+ if ([DateTime]::UtcNow -ge $inventoryAt) {
+  [Console]::WriteLine('WIN_NATIVE_INVENTORY:'+ [OmhNative]::Inventory($pidValue,$title))
+  $inventoryAt=[DateTime]::UtcNow.AddSeconds(5)
+ }
  $handles=@([OmhNative]::Dialogs($pidValue,$title))
  [Console]::WriteLine('WIN_NATIVE_STAGE:enumerated')
  if ($handles.Count -gt 1) { throw 'Ambiguous native dialog' }
@@ -106,13 +128,15 @@ async function nativeButton(pid,title,button,message){
   Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button,OMH_DIALOG_MESSAGE:message});
   const run=exec(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{env,windowsHide:true,timeout:45000});
   run.child.stdin.end();
-  assert.equal((await run).stdout.trim().split(/\r?\n/).filter(line=>!/^WIN_NATIVE_STAGE:[a-z-]+$/.test(line)).join('\n'),'NATIVE_BUTTON_INVOKED');
+  assert.equal((await run).stdout.trim().split(/\r?\n/).filter(line=>!/^WIN_NATIVE_STAGE:[a-z-]+$/.test(line)&&!/^WIN_NATIVE_INVENTORY:visible=\d+;owned=\d+;dialogs=\d+;exact=\d+$/.test(line)).join('\n'),'NATIVE_BUTTON_INVOKED');
  }else{
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES|LANG)$/i.test(k)));
   const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button,message,String(pid)],{env,timeout:45000});
   assert.equal(run.stdout.trim(),'NATIVE_BUTTON_INVOKED');
  }
  }catch(e){
+  const inventory=String(e.stdout||'').match(/WIN_NATIVE_INVENTORY:visible=\d+;owned=\d+;dialogs=\d+;exact=\d+/g)||[];
+  for(const entry of inventory.slice(-6))console.error(entry);
   const stages=String(e.stdout||'').match(/^WIN_NATIVE_STAGE:(?:enumerate|enumerated|from-handle|find-button|button-lookup-returned|invoke|invoke-returned)$/gm)||[];
   if(stages.length)console.error('Windows native last stage: '+stages.at(-1));
   const fixed=String(e.stdout||'').match(/NATIVE_DIAG:matched=[01];button=[01]/)?.[0];
