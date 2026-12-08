@@ -33,3 +33,13 @@ test('native adapters use fixed protocols and only the selected credential',()=>
  assert.equal(extractText(getProvider('anthropic'),{content:[{type:'text',text:'ok'}]}),'ok');
  assert.equal(extractText(getProvider('gemini'),{candidates:[{content:{parts:[{text:'ok'}]}}]}),'ok');
 });
+
+test('model IDs reject URL-shaped values but preserve provider namespaces and tags',()=>{
+ const c=getProvider('openai');
+ for(const value of ['https://bad.invalid','HTTP://bad.invalid','file:///tmp/model','provider//model','//bad.invalid','model name','model?query=1']){
+  assert.equal(safeModel({OMH_CHAT_OPENAI_MODEL:value},c),c.fallback,value);
+ }
+ for(const value of ['gpt-4.1-mini','openai/gpt-4.1-mini','org/model:free','llama3.2:latest','meta-llama/Llama-3.3-70B-Instruct-Turbo']){
+  assert.equal(safeModel({OMH_CHAT_OPENAI_MODEL:value},c),value);
+ }
+});
