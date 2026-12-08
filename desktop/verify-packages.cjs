@@ -20,6 +20,13 @@ async function verify(target) {
  const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
  if (!index.isFile() || index.size === 0) throw new Error('Packaged OpenUI entrypoint is missing or empty');
+ const runtime = join(directory,...resources[target],'omh-runtime');
+ for (const name of ['server.mjs','query.py']) {
+  const entry = await stat(join(runtime,'plugins','omjb-mcp',name));
+  if (!entry.isFile() || !entry.size) throw new Error('Packaged MCP resource missing: '+name);
+ }
+ const legacy = await stat(join(runtime,'dashboard')).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
+ if(legacy)throw new Error('Legacy dashboard must not be packaged');
  const manifest = [];
  for (const suffix of suffixes[target]) {
   const name = `OMH-Desktop-${version}-${suffix}`;
