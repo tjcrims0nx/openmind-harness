@@ -104,11 +104,20 @@ async function main(){
  root=await mkdtemp(join(windows?process.env.LOCALAPPDATA:tmpdir(),'omh-installed-vault-'));
  const profile=join(root,'profile');
  const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES)$/i.test(name)));
- Object.assign(env,{GEMINI_API_KEY:key,OMH_WORKSPACE:join(root,'workspace'),OMH_STATE_DIR:join(root,'state')});
+ Object.assign(env,{GEMINI_API_KEY:key,OMH_WORKSPACE:join(root,'workspace'),OMH_STATE_DIR:join(root,'state'),OMH_NATIVE_CONSENT_DIAGNOSTICS:'1'});
  await mkdir(output,{recursive:true});
  await mkdir(profile,{mode:0o700});
  async function launch(){
   app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,args:['--disable-gpu','--user-data-dir='+profile,...(windows?[]:['--password-store=gnome-libsecret'])],env,timeout:45000});
+  let traceBuffer='';
+  app.process().stdout?.on('data',chunk=>{
+   traceBuffer+=String(chunk);
+   const lines=traceBuffer.split('\n');traceBuffer=lines.pop().slice(-256);
+   for(const line of lines){
+    const marker=line.trim().match(/^OMH_NATIVE_CONSENT:(handler-entered|sender-rejected|vault-unavailable|dialog-busy|invalid-action|state-rejected|dialog-requested|dialog-returned)$/);
+    if(marker)console.log(marker[0]);
+   }
+  });
   const page=await app.firstWindow({timeout:45000});
   await page.locator('.omh-shell .composer #message').waitFor({timeout:45000});
   assert.match(page.url(),/^http:\/\/127\.0\.0\.1:\d+\//);
