@@ -52,18 +52,25 @@ $found=0
 $deadline=[DateTime]::UtcNow.AddSeconds(30)
 $tree=[System.Windows.Automation.TreeScope]::Descendants
 while ([DateTime]::UtcNow -lt $deadline) {
+ [Console]::WriteLine('WIN_NATIVE_STAGE:enumerate')
  $handles=@([OmhNative]::Dialogs($pidValue,$title))
+ [Console]::WriteLine('WIN_NATIVE_STAGE:enumerated')
  if ($handles.Count -gt 1) { throw 'Ambiguous native dialog' }
  foreach ($handle in $handles) {
   $matched=1
+  [Console]::WriteLine('WIN_NATIVE_STAGE:from-handle')
   $window=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+  [Console]::WriteLine('WIN_NATIVE_STAGE:find-button')
   $item=$window.FindFirst($tree,[System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$button),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
+  [Console]::WriteLine('WIN_NATIVE_STAGE:button-lookup-returned')
   if ($item -and $item.Current.IsEnabled) {
    $found=1
    $pattern=$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+   [Console]::WriteLine('WIN_NATIVE_STAGE:invoke')
    $pattern.Invoke()
+   [Console]::WriteLine('WIN_NATIVE_STAGE:invoke-returned')
    [Console]::WriteLine('NATIVE_BUTTON_INVOKED')
    exit 0
   }
@@ -81,13 +88,15 @@ async function nativeButton(pid,title,button,message){
   Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button,OMH_DIALOG_MESSAGE:message});
   const run=exec(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{env,windowsHide:true,timeout:45000});
   run.child.stdin.end();
-  assert.equal((await run).stdout.trim(),'NATIVE_BUTTON_INVOKED');
+  assert.equal((await run).stdout.trim().split(/\r?\n/).filter(line=>!/^WIN_NATIVE_STAGE:[a-z-]+$/.test(line)).join('\n'),'NATIVE_BUTTON_INVOKED');
  }else{
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES|LANG)$/i.test(k)));
   const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button,message,String(pid)],{env,timeout:45000});
   assert.equal(run.stdout.trim(),'NATIVE_BUTTON_INVOKED');
  }
  }catch(e){
+  const stages=String(e.stdout||'').match(/^WIN_NATIVE_STAGE:(?:enumerate|enumerated|from-handle|find-button|button-lookup-returned|invoke|invoke-returned)$/gm)||[];
+  if(stages.length)console.error('Windows native last stage: '+stages.at(-1));
   const fixed=String(e.stdout||'').match(/NATIVE_DIAG:matched=[01];button=[01]/)?.[0];
   console.error('Native dialog driver: '+(fixed||(e.killed?'timeout':'helper-failed')));
   throw Error('Native dialog action failed');
