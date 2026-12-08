@@ -2,8 +2,10 @@
 import sys, time
 import pyatspi
 
-title, button = sys.argv[1:]
+title, button, message, pid = sys.argv[1:]
+pid = int(pid)
 deadline = time.monotonic() + 35
+matched = found = 0
 
 def descendants(node, depth=0):
     if depth > 12:
@@ -19,17 +21,26 @@ def descendants(node, depth=0):
 
 while time.monotonic() < deadline:
     desktop = pyatspi.Registry.getDesktop(0)
-    for node in descendants(desktop):
+    for application in descendants(desktop, 12):
         try:
-            if node.name != title or node.getRoleName() not in ('dialog', 'alert', 'frame', 'window'):
+            if application.get_process_id() != pid:
                 continue
-            for item in descendants(node):
-                if item.name == button and item.getRoleName() in ('push button', 'button'):
-                    action = item.queryAction()
-                    if action.nActions and action.doAction(0):
-                        print('NATIVE_BUTTON_INVOKED')
-                        sys.exit(0)
+            for node in descendants(application):
+                if node.getRoleName() not in ('dialog', 'alert', 'frame', 'window'):
+                    continue
+                children = list(descendants(node))
+                if node.name != title and not any(item.name == message for item in children):
+                    continue
+                matched = 1
+                for item in children:
+                    if item.name == button and item.getRoleName() in ('push button', 'button'):
+                        found = 1
+                        action = item.queryAction()
+                        if action.nActions and action.doAction(0):
+                            print('NATIVE_BUTTON_INVOKED')
+                            sys.exit(0)
         except Exception:
             continue
     time.sleep(.25)
-sys.exit('Expected native dialog button not found')
+print(f'NATIVE_DIAG:matched={matched};button={found}')
+sys.exit(1)

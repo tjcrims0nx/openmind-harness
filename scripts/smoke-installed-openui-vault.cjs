@@ -18,17 +18,23 @@ $root=[System.Windows.Automation.AutomationElement]::RootElement
 $pidValue=[int]$env:OMH_DIALOG_PID
 $title=$env:OMH_DIALOG_TITLE
 $button=$env:OMH_DIALOG_BUTTON
+$message=$env:OMH_DIALOG_MESSAGE
+$matched=0
+$found=0
 $deadline=[DateTime]::UtcNow.AddSeconds(30)
 $tree=[System.Windows.Automation.TreeScope]::Descendants
 while ([DateTime]::UtcNow -lt $deadline) {
  $windows=$root.FindAll([System.Windows.Automation.TreeScope]::Children,
   [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$pidValue))
  foreach ($window in $windows) {
-  if ($window.Current.Name -ne $title) { continue }
+  $text=$window.FindFirst($tree,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$message))
+  if ($window.Current.Name -ne $title -and !$text) { continue }
+  $matched=1
   $item=$window.FindFirst($tree,[System.Windows.Automation.AndCondition]::new(
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$button),
     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button)))
   if ($item -and $item.Current.IsEnabled) {
+   $found=1
    $pattern=$item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
    $pattern.Invoke()
    [Console]::WriteLine('NATIVE_BUTTON_INVOKED')
@@ -37,20 +43,27 @@ while ([DateTime]::UtcNow -lt $deadline) {
  }
  Start-Sleep -Milliseconds 250
 }
-throw 'Expected native dialog button not found'
+[Console]::WriteLine('NATIVE_DIAG:matched='+$matched+';button='+$found)
+exit 1
 `;
-async function nativeButton(pid,title,button){
+async function nativeButton(pid,title,button,message){
+ try{
  if(windows){
   const root=process.env.SystemRoot||process.env.SYSTEMROOT;
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(SYSTEMROOT|WINDIR|PATH|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH|PSModulePath)$/i.test(k)));
-  Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button});
+  Object.assign(env,{OMH_DIALOG_PID:String(pid),OMH_DIALOG_TITLE:title,OMH_DIALOG_BUTTON:button,OMH_DIALOG_MESSAGE:message});
   const run=exec(join(root,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(ps,'utf16le').toString('base64')],{env,windowsHide:true,timeout:45000});
   run.child.stdin.end();
   assert.equal((await run).stdout.trim(),'NATIVE_BUTTON_INVOKED');
  }else{
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CONFIG_HOME|XDG_DATA_HOME|NO_AT_BRIDGE|GTK_MODULES|LANG)$/i.test(k)));
-  const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button],{env,timeout:45000});
+  const run=await exec('/usr/bin/python3',[join(__dirname,'native-vault-dialog.py'),title,button,message,String(pid)],{env,timeout:45000});
   assert.equal(run.stdout.trim(),'NATIVE_BUTTON_INVOKED');
+ }
+ }catch(e){
+  const fixed=String(e.stdout||'').match(/NATIVE_DIAG:matched=[01];button=[01]/)?.[0];
+  console.error('Native dialog driver: '+(fixed||(e.killed?'timeout':'helper-failed')));
+  throw Error('Native dialog action failed');
  }
 }
 async function main(){
@@ -81,12 +94,16 @@ async function main(){
  async function status(page,state,settled=true){
   await page.waitForFunction(({state,settled})=>{const s=window.omhDesktopChat?.persistenceStatus();return s?.state===state&&(!settled||!s.pending);},{state,settled},{timeout:120000});
  }
- async function settings(page){await page.getByRole('button',{name:'Settings',exact:true}).click();await page.locator('#chat-storage-title').waitFor();}
+ async function settings(page){console.log('Opening OpenUI settings');await page.getByRole('button',{name:'Settings',exact:true}).click();await page.locator('#chat-storage-title').waitFor();console.log('Storage settings visible');}
  async function action(page,kind,confirm){
   const title=kind==='enable'?enableTitle:deleteTitle;
   const button=confirm?(kind==='enable'?'Enable encrypted storage':'Delete saved copy'):'Cancel';
-  await page.locator('#chat-storage-'+kind).click();
-  await nativeButton(app.process().pid,title,button);
+  const message=kind==='enable'?'Enable encrypted local chat storage?':'Delete the saved conversation and turn off disk storage?';
+  console.log('Opening native dialog: '+kind+' '+(confirm?'confirm':'cancel'));
+  const action=page.locator('#chat-storage-'+kind).click({timeout:30000});
+  // Start the native driver concurrently: the modal can block a CDP click.
+  await Promise.all([action,nativeButton(app.process().pid,title,button,message)]);
+  console.log('Native dialog button invoked');
   await page.waitForFunction(kind=>!document.querySelector('#chat-storage-'+kind)?.disabled,kind,{timeout:120000});
  }
  async function vaultFiles(){
@@ -166,7 +183,7 @@ async function main(){
   await close();
   await writeFile(join(output,'result.json'),JSON.stringify({commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,platform:process.platform,liveProvider:'gemini',defaultMemoryOnly:true,nativeConsentAndCancel:true,encryptedDiskCheckpoint:true,rendererReloadRestored:true,fullRestartRestored:true,deleteCancelPreserved:true,deleteConfirmed:true,restartAfterDeletionEmpty:true,credentialAbsentFromCheckpoint:true},null,2));
   console.log('PASS: actual installed OpenUI live chat, native consent/cancellation, encrypted storage, full restart and explicit deletion');
- }catch{throw Error('Installed vault acceptance failed at '+stage);}
+ }catch(e){console.error('Acceptance failure category: '+(e?.name==='TimeoutError'?'timeout':e?.name==='AssertionError'?'assertion':'operation'));throw Error('Installed vault acceptance failed at '+stage);}
  finally{
   if(app){try{app.process().kill();await app.close().catch(()=>{});}catch{}}
   if(root)await rm(root,{recursive:true,force:true,maxRetries:5,retryDelay:500}).catch(()=>{});
