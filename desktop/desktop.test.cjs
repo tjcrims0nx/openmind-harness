@@ -18,7 +18,8 @@ test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.ok(!config.build.extraResources.some(x=>x.to==='omh-runtime/dashboard'));
  assert.ok(existsSync(join(root,'plugins','omjb-mcp','server.mjs')));
  assert.ok(existsSync(join(root,'plugins','omjb-mcp','query.py')));
- assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/scripts'));
+ assert.deepEqual(config.build.extraResources.find(x=>x.to==='omh-runtime/scripts')?.filter,
+  ['migrate-evidence-audit.mjs','omh-dashboard.mjs','provision-native-evidence.mjs']);
 });
 test('renderer uses isolated sandbox and restricts navigations',()=>{
  assert.match(main,/nodeIntegration:false,contextIsolation:true,sandbox:true/);

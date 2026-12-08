@@ -62,14 +62,17 @@ def exercise(page, url, mobile):
 
 def run(root):
     home = root / "home"
-    config = home / ".config/opencode"
+    config = home / ".config"
     config.mkdir(parents=True)
-    shutil.copy(ROOT / "opencode.json", config)
-    env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "OMH_STATE_DIR": str(root / "state"),
+    install = root / "native-runtime"
+    env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(config), "OMH_NATIVE_INSTALL_DIR": str(install), "OMH_STATE_DIR": str(root / "state"),
            "OMH_WORKSPACE": str(root), "OMH_TRACE": "1", "OMH_DASHBOARD_PORT": "0",
            "OMH_DASHBOARD_ADMIN_TOKEN": "test-only-admin-token-00000000000000000000"}
-    subprocess.run(["node", ROOT / "scripts/install-omh-runtime.mjs"], env=env, check=True, capture_output=True)
-    scripts = config / "omh-runtime/scripts"
+    installer = ["node", ROOT / "scripts/install-native-runtime.mjs"]
+    subprocess.run(installer, env=env, check=True)
+    subprocess.run([*installer, "--check"], env=env, check=True)
+    assert not (config / "opencode").exists()
+    scripts = install / "scripts"
 
     def cli(action, data=None):
         return json.loads(subprocess.check_output(["node", scripts / "omh-runtime.mjs", action, json.dumps(data or {})], env=env))
@@ -95,6 +98,10 @@ def run(root):
             page.goto(url)
             navigate(page, "Tasks")
             expect(page.locator(".runtime-empty")).to_have_text("No records match this view.")
+            navigate(page, "Plugins")
+            evidence = page.get_by_role("region", name="OpenMind Jailbreak Lab evidence plugin")
+            expect(evidence).to_contain_text("provision-native-evidence.mjs")
+            expect(evidence.get_by_role("button", name="Enable", exact=True)).to_be_disabled()
             seed(cli)
             for label, width, height in [("desktop",1280,720),("mobile",390,844)]:
                 page.set_viewport_size({"width":width,"height":height})

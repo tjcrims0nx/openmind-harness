@@ -596,3 +596,203 @@ test('real supervised MCP calls enforce per-call permission, audit integrity and
  await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/Audit integrity failure/);
  assert.deepEqual(await readFile(db),original);
 });
+
+
+test('explicit evidence preference survives complete client recreation without modifying unrelated configuration',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const original=JSON.parse(await readFile(f.configPath,'utf8'));
+ original.mcp['unrelated-server']={type:'remote',url:'https://example.invalid/mcp',enabled:false};
+ await writeFile(f.configPath,JSON.stringify(original));
+ const evidenceBefore=await readFile(f.db);
+ const first=f.client();
+ const initial=await first.start();
+ assert.equal(initial.connected,true);
+ assert.deepEqual(initial.tools,EVIDENCE_TOOLS);
+ await setEvidenceEnabled(false,f.configPath);
+ await first.stop();
+ assert.equal(isAlive(initial.pid),false);
+ const disabledBytes=await readFile(f.configPath);
+ const second=f.client();
+ const disabled=await second.start();
+ assert.equal(disabled.enabled,false);
+ assert.equal(disabled.connected,false);
+ assert.equal(disabled.pid,null);
+ await second.stop();
+ assert.deepEqual(await readFile(f.configPath),disabledBytes);
+ await setEvidenceEnabled(true,f.configPath);
+ const enabledBytes=await readFile(f.configPath);
+ const third=f.client();
+ const restarted=await third.start();
+ assert.equal(restarted.connected,true);
+ assert.deepEqual(restarted.tools,EVIDENCE_TOOLS);
+ assert.equal(restarted.dbPath,f.db);
+ await third.stop();
+ assert.equal(isAlive(restarted.pid),false);
+ assert.deepEqual(await readFile(f.configPath),enabledBytes);
+ assert.deepEqual(JSON.parse(enabledBytes.toString('utf8')),original);
+ assert.deepEqual(await readFile(f.db),evidenceBefore);
+});
+
+
+test('offline audit directory relocation preserves Blackfrost journal chain and argument salt',async t=>{
+ const {rename}=await import('node:fs/promises');
+ const {openAuditJournal,verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldRoot=join(f.root,'opencode','omh-evidence-audit');
+ const newProfile=join(f.root,'openmind-harness');
+ const newRoot=join(newProfile,'omh-evidence-audit');
+ await mkdir(oldRoot,{mode:0o700});
+ await mkdir(newProfile,{mode:0o700});
+ const oldPath=join(oldRoot,'calls.jsonl');
+ const id=randomUUID();
+ let argsDigest;
+ const original=await openAuditJournal(oldPath);
+ try{
+  argsDigest=original.digestArgs({run_id:1});
+  for(const phase of ['attempted','denied'])await original.append({id,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+  await assert.rejects(openAuditJournal(oldPath),{code:'EEXIST'});
+ }finally{await original.close();}
+ const raw=await readFile(oldPath,'utf8');
+ const salt=await readFile(oldPath+'.salt');
+ const head=verifyJournal(raw);
+ assert.equal(head.count,2);
+ await assert.rejects(stat(oldPath+'.writer.lock'),{code:'ENOENT'});
+ // Model a strictly offline, same-filesystem relocation; production
+ // path selection and migration orchestration are deliberately unchanged.
+ await rename(oldRoot,newRoot);
+ const newPath=join(newRoot,'calls.jsonl');
+ assert.equal(await readFile(newPath,'utf8'),raw);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ const reopened=await openAuditJournal(newPath);
+ try{
+  assert.equal(reopened.digestArgs({run_id:1}),argsDigest);
+  const nextId=randomUUID();
+  for(const phase of ['attempted','permitted','completed'])await reopened.append({id:nextId,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+ }finally{await reopened.close();}
+ const extended=await readFile(newPath,'utf8');
+ assert.ok(extended.startsWith(raw));
+ assert.equal(verifyJournal(extended).count,5);
+ assert.equal(JSON.parse(extended.split('\n')[2]).previous,head.previous);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ await assert.rejects(stat(oldRoot),{code:'ENOENT'});
+});
+
+
+test('offline migration utility rejects unsafe conditions and preserves the original audit history',async t=>{
+ const {migrateEvidenceAuditOffline}=await import('../scripts/migrate-evidence-audit.mjs');
+ const {openAuditJournal,verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldRoot=join(f.root,'opencode','omh-evidence-audit');
+ const newProfile=join(f.root,'openmind-harness');
+ await mkdir(oldRoot,{mode:0o700});
+ const path=join(oldRoot,'calls.jsonl');
+ const writer=await openAuditJournal(path);
+ let digest;
+ try{
+  digest=writer.digestArgs({run_id:1});
+  await writer.append({id:randomUUID(),tool:'omjb_run_summary',phase:'attempted',at:new Date().toISOString(),args_digest:digest});
+  await assert.rejects(migrateEvidenceAuditOffline(f.root),/offline confirmation/);
+  await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/writer lock exists/);
+ }finally{await writer.close();}
+ const before=await readFile(path,'utf8');
+ const salt=await readFile(path+'.salt');
+ const config=await readFile(f.configPath);
+ const database=await readFile(f.db);
+ await mkdir(newProfile,{mode:0o700});
+ await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/Destination profile already exists/);
+ assert.equal(await readFile(path,'utf8'),before);
+ await rm(newProfile,{recursive:true});
+ await writeFile(path,before.replace('"attempted"','"completed"'));
+ await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/Audit integrity failure/);
+ await assert.rejects(stat(newProfile),{code:'ENOENT'});
+ await writeFile(path,before);
+ const result=await migrateEvidenceAuditOffline(f.root,{offline:true});
+ assert.equal(result.records,1);
+ assert.equal(result.head,verifyJournal(before).previous);
+ const target=join(result.target,'calls.jsonl');
+ assert.equal(await readFile(target,'utf8'),before);
+ assert.deepEqual(await readFile(target+'.salt'),salt);
+ await assert.rejects(stat(oldRoot),{code:'ENOENT'});
+ const next=await openAuditJournal(target);
+ try{
+  assert.equal(next.digestArgs({run_id:1}),digest);
+  await next.append({id:randomUUID(),tool:'omjb_run_summary',phase:'denied',at:new Date().toISOString(),args_digest:digest});
+ }finally{await next.close();}
+ const after=await readFile(target,'utf8');
+ assert.ok(after.startsWith(before));
+ assert.equal(verifyJournal(after).count,2);
+ assert.deepEqual(await readFile(f.configPath),config);
+ assert.deepEqual(await readFile(f.db),database);
+});
+
+
+test('native profile selection refuses activation while legacy audit history remains',async t=>{
+ const {evidenceConfigPath,readEvidenceRegistration}=await import('./omjb-lifecycle.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldEnv=Object.fromEntries(['XDG_CONFIG_HOME','OMH_NATIVE_EVIDENCE_PROFILE'].map(k=>[k,process.env[k]]));
+ try{
+  process.env.XDG_CONFIG_HOME=f.root;
+  process.env.OMH_NATIVE_EVIDENCE_PROFILE='1';
+  const native=join(f.root,'openmind-harness','evidence.json');
+  assert.equal(evidenceConfigPath(),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root}),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root,OMH_NATIVE_EVIDENCE_PROFILE:'0'}),native,'no legacy fallback');
+  delete process.env.OMH_NATIVE_EVIDENCE_PROFILE;
+  assert.equal(evidenceConfigPath(),native);
+  await mkdir(join(f.root,'opencode','omh-evidence-audit'),{mode:0o700});
+  await assert.rejects(readEvidenceRegistration(),/Legacy evidence audit remains/);
+  await rm(join(f.root,'opencode','omh-evidence-audit'),{recursive:true});
+  const result=await readEvidenceRegistration();
+  assert.equal(result.entry,null);
+  assert.equal(result.configPath,native);
+  // No automatic import or enablement of the legacy registration.
+  const c=f.client({configPath:native});
+  assert.equal((await c.start()).connected,false);
+  assert.equal(c.status().pid,null);
+  await c.stop();
+ }finally{
+  for(const [key,value] of Object.entries(oldEnv)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+});
+
+
+test('native evidence provisioning is explicit, disabled by default and never overwrites registrations',async t=>{
+ const {provisionNativeEvidence}=await import('../scripts/provision-native-evidence.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldConfig=await readFile(f.configPath);
+ const oldDb=await readFile(f.db);
+ const legacyAudit=join(f.root,'opencode','omh-evidence-audit');
+ await mkdir(legacyAudit,{mode:0o700});
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),/Legacy evidence audit remains/);
+ await rm(legacyAudit,{recursive:true});
+ await assert.rejects(provisionNativeEvidence(f.root,f.root),/regular file/);
+ await assert.rejects(provisionNativeEvidence(f.root,join(f.root,'missing.db')),{code:'ENOENT'});
+ const path=await provisionNativeEvidence(f.root,f.db);
+ const config=await readFile(path);
+ const registration=await readEvidenceRegistration(path);
+ assert.equal(registration.managed,true);
+ assert.equal(registration.entry.enabled,false);
+ assert.deepEqual(registration.entry.command,[process.execPath,serverPath]);
+ const c=f.client({configPath:path});
+ assert.equal((await c.start()).connected,false);
+ assert.equal(c.status().pid,null);
+ await setEvidenceEnabled(true,path);
+ assert.equal((await c.start()).connected,true);
+ assert.deepEqual(c.status().tools,EVIDENCE_TOOLS);
+ await c.stop();
+ const enabled=await readFile(path);
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),{code:'EEXIST'});
+ assert.deepEqual(await readFile(path),enabled);
+ assert.notDeepEqual(enabled,config);
+ assert.deepEqual(await readFile(f.configPath),oldConfig);
+ assert.deepEqual(await readFile(f.db),oldDb);
+});

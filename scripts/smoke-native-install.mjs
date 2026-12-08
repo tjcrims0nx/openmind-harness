@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,writeFile,readFile,rm,lstat} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,lstat,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -30,6 +30,22 @@ try{
  run(...setup);
  assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
  assert.equal(await readFile(old,'utf8'),sentinel);
+ // Test the actual shipped provisioning utility without enabling the evidence plugin.
+ const provision=join(dest,'scripts','provision-native-evidence.mjs');
+ const migrate=join(dest,'scripts','migrate-evidence-audit.mjs');
+ const db=join(temp,'evidence.db');
+ await writeFile(db,'');
+ const nativePath=run(process.execPath,[provision,db]).trim();
+ const nativeBytes=await readFile(nativePath);
+ const native=JSON.parse(nativeBytes.toString('utf8')).mcp['omjb-evidence'];
+ assert.equal(native.enabled,false);
+ assert.deepEqual(native.command,[process.execPath,join(dest,'plugins','omjb-mcp','server.mjs')]);
+ assert.equal(native.environment.OMJB_DB_PATH,await realpath(db));
+ run(process.execPath,[provision,db],{fail:true});
+ assert.deepEqual(await readFile(nativePath),nativeBytes);
+ run(process.execPath,[migrate],{fail:true});
+ assert.equal(await readFile(old,'utf8'),sentinel);
+ assert.match(await readFile(join(dest,'modules','bridge-audit','UPSTREAM.md'),'utf8'),/Blackfrost/i);
  const runtime=join(dest,'scripts','omh-runtime.mjs');
  const status=JSON.parse(run(process.execPath,[runtime,'status']));
  assert.equal(status.workspace,workspace);
@@ -45,6 +61,38 @@ try{
  const queued=JSON.parse(replies[1].result.content[0].text);
  const completed=JSON.parse(run(process.execPath,[runtime,'task:run']));
  assert.equal(completed.id,queued.id);assert.equal(completed.status,'completed');assert.equal(completed.result,marker);
+ // Exercise the shipped evidence server directly, without a provider or external registration.
+ const evidenceEnv={...env};delete evidenceEnv.OMJB_DB_PATH;
+ const evidence=spawnSync(process.execPath,[join(dest,'plugins','omjb-mcp','server.mjs')],{
+  cwd:workspace,env:evidenceEnv,encoding:'utf8',timeout:15000,input:[
+   {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}},
+   {jsonrpc:'2.0',id:2,method:'tools/list'},
+   {jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'omjb_status',arguments:{}}},
+   {jsonrpc:'2.0',id:4,method:'tools/call',params:{name:'evil_shell',arguments:{}}},
+   {jsonrpc:'2.0',id:5,method:'tools/call',params:{name:'omjb_status',arguments:{unexpected:1}}}
+  ].map(x=>JSON.stringify(x)).join('\n')+'\n'
+ });
+ if(evidence.error)throw evidence.error;
+ assert.equal(evidence.status,0,evidence.stderr);
+ const responses=Object.fromEntries(evidence.stdout.trim().split('\n').map(line=>{const v=JSON.parse(line);return [v.id,v.result];}));
+ assert.equal(responses[1].serverInfo.name,'openmind-jailbreak-lab-evidence');
+ assert.deepEqual(responses[2].tools.map(t=>t.name),['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs']);
+ assert.equal(responses[3].isError,false);
+ assert.equal(JSON.parse(responses[3].content[0].text).configured,false);
+ assert.equal(responses[4].isError,true);
+ assert.equal(responses[5].isError,true);
+ // Check must reject a missing installed bridge without repairing it or altering user configuration.
+ const bridge=join(dest,'scripts','omh-mcp.mjs');
+ const bridgeBytes=await readFile(bridge);
+ const manifestBeforeCheck=await readFile(join(dest,'.omh-native-install.json'));
+ await rm(bridge);
+ run(process.execPath,[installer,'--check'],{fail:true});
+ await assert.rejects(lstat(bridge),{code:'ENOENT'});
+ assert.deepEqual(await readFile(join(dest,'.omh-native-install.json')),manifestBeforeCheck);
+ assert.equal(await readFile(old,'utf8'),sentinel);
+ await writeFile(bridge,bridgeBytes,{flag:'wx'});
+ assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
+ console.log('PASS: installed evidence tool boundary and non-mutating missing-bridge verification.');
  const app=spawn(process.execPath,[join(dest,'scripts','omh-dashboard.mjs')],{cwd:workspace,env,stdio:['ignore','pipe','inherit'],timeout:20000,killSignal:'SIGKILL'});
  const stopped=once(app,'close');
  try{

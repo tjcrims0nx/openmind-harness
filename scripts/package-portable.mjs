@@ -27,7 +27,7 @@ for(const path of ['modules','lib','plugins/omjb-mcp','LICENSE'])
   const name=source.split(/[\\/]/).at(-1);
   return !excluded.has(name)&&!name.endsWith('.test.mjs');
  }});
-for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs'])
+for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs','migrate-evidence-audit.mjs','provision-native-evidence.mjs'])
  await cp(join(root,'scripts',name),join(dest,'scripts',name),{recursive:true});
 const frontend=join(root,'frontend-next','dist');
 if(process.argv.includes('--with-openui') || await access(join(frontend,'index.html')).then(()=>true,()=>false)){
@@ -54,6 +54,7 @@ await writeFile(join(dest,'README.txt'),[
  'Dashboard is local-only on 127.0.0.1; run from a trusted workspace.',
  'Native agent tasks require explicit native engine selection, configured Gemini and separate tool approvals.',
  'Linux Bubblewrap isolation depends on actual kernel support; unsupported platforms fail closed.',
+ 'Evidence migration and provisioning are explicit offline/operator actions; never automatically enabled.',
  'See https://github.com/tjcrims0nx/openmind-harness for documentation.',
  ''
 ].join('\n'));

@@ -17,7 +17,7 @@ if(!target)throw Error('Native source installer currently supports Windows and L
 const base=platform==='win32'?(process.env.LOCALAPPDATA||join(homedir(),'AppData','Local')):(process.env.XDG_DATA_HOME||join(homedir(),'.local','share'));
 const dest=process.env.OMH_NATIVE_INSTALL_DIR||join(base,'openmind-harness','runtime');
 if(!isAbsolute(dest)||resolve(dest)===root||resolve(dest)===dirname(resolve(dest)))throw Error('Absolute dedicated runtime install directory required');
-const required=['scripts/omh-runtime.mjs','scripts/omh-daemon.mjs','scripts/omh-dashboard.mjs','scripts/omh-mcp.mjs','scripts/omh-live.mjs','lib/native-gemini.mjs','modules/queue-handlers.mjs','frontend-next/dist/index.html','plugins/omjb-mcp/server.mjs','README.txt'];
+const required=['scripts/omh-runtime.mjs','scripts/omh-daemon.mjs','scripts/omh-dashboard.mjs','scripts/omh-mcp.mjs','scripts/omh-live.mjs','lib/native-gemini.mjs','modules/queue-handlers.mjs','frontend-next/dist/index.html','plugins/omjb-mcp/server.mjs','scripts/migrate-evidence-audit.mjs','scripts/provision-native-evidence.mjs','modules/bridge-audit/LICENSE','modules/bridge-audit/UPSTREAM.md','README.txt'];
 const forbidden=['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','dashboard'];
 const exists=async path=>{try{await lstat(path);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}};
 async function verify(dir){

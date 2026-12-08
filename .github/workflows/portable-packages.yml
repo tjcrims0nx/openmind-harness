@@ -7,11 +7,9 @@ on:
       - 'frontend-next/**'
       - 'modules/**'
       - 'lib/**'
-      - 'dashboard/**'
       - 'scripts/omh-*.mjs'
       - 'scripts/package-portable.mjs'
       - 'scripts/smoke-portable.mjs'
-      - 'opencode.json'
       - '.github/workflows/portable-packages.yml'
 permissions:
   contents: read
@@ -29,10 +27,8 @@ jobs:
           node-version: '22'
       - name: Run complete OMH module suite
         run: node --test modules/*.test.mjs
-      - name: Validate Linux and Termux installers
-        run: |
-          bash -n linux-setup.sh
-          bash -n termux-setup.sh
+      - name: Validate Linux installer
+        run: bash -n linux-setup.sh
       - name: Validate dashboard and runtime syntax
         run: |
           test ! -e dashboard/dashboard.js
@@ -42,7 +38,7 @@ jobs:
           node --check lib/omh-chat.mjs
           node --check scripts/omh-runtime.mjs
           node --check scripts/omh-dashboard.mjs
-          node --check scripts/install-omh-runtime.mjs
+          node --check scripts/install-native-runtime.mjs
           node --check scripts/package-portable.mjs
           node --check scripts/smoke-portable.mjs
   package:
@@ -56,7 +52,6 @@ jobs:
         include:
           - {label: linux-x64, os: ubuntu-24.04, target: linux}
           - {label: windows-x64, os: windows-2022, target: win32}
-          - {label: termux-aarch64-scripts, os: ubuntu-24.04, target: android}
     steps:
       - uses: actions/checkout@v5
         with:

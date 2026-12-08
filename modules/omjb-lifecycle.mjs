@@ -4,14 +4,14 @@
  * with bounded retries, and stop it cleanly with OMH.
  *
  * The client only ever spawns the registration the installer wrote into
- * the OpenCode config, and only when that registration is installer-managed
+ * the native evidence profile, and only when that registration is installer-managed
  * (a local server at plugins/omjb-mcp/server.mjs). It never enables
  * execution tools or provider calls: the server it starts exposes exactly
  * the five read-only evidence tools, and the client refuses to use a
  * server that offers anything else.
  */
 import {spawn,execFile} from 'node:child_process';
-import {readFile,writeFile,rename,rm} from 'node:fs/promises';
+import {readFile,writeFile,rename,rm,lstat} from 'node:fs/promises';
 import {join,resolve,dirname} from 'node:path';
 import {homedir} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
@@ -20,8 +20,18 @@ import {runAuthorizedEvidence} from './omjb-authorized.mjs';
 export const EVIDENCE_TOOLS=['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'];
 export const EVIDENCE_NAME='OpenMind Jailbreak Lab';
 
-export function evidenceConfigPath(){
- return join(process.env.XDG_CONFIG_HOME||join(homedir(),'.config'),'opencode','opencode.json');
+export function evidenceConfigPath(env=process.env){
+ const home=env.XDG_CONFIG_HOME||join(homedir(),'.config');
+ return join(home,'openmind-harness','evidence.json');
+}
+
+// Native-profile transition. Do not create a fresh audit chain
+// while the legacy history remains in place, even if native config exists.
+async function assertNativeAuditTransition(configPath){
+ if(resolve(configPath)!==resolve(evidenceConfigPath()))return;
+ const legacy=join(dirname(dirname(configPath)),'opencode','omh-evidence-audit');
+ try{await lstat(legacy);}catch(error){if(error.code==='ENOENT')return;throw error;}
+ throw Error('Legacy evidence audit remains; complete offline migration before native activation');
 }
 
 // The profile identity recorded with a launched server. Both profiles
@@ -47,6 +57,7 @@ function isManaged(entry){
 }
 
 export async function readEvidenceRegistration(configPath=evidenceConfigPath()){
+ await assertNativeAuditTransition(configPath);
  let config;
  try{config=JSON.parse(await readFile(configPath,'utf8'));}
  catch(error){if(error?.code==='ENOENT')return {entry:null,configPath,managed:false};throw error;}

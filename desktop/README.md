@@ -73,3 +73,20 @@ The public desktop beta is distributed without publisher verification. The SHA-2
 | Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
 
 Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.
+
+
+### Set up the read-only evidence plugin
+
+Quit the app first. With Node.js 22 or later, run the bundled
+`resources/omh-runtime/scripts/provision-native-evidence.mjs` using the absolute path to
+your existing evidence database:
+
+```text
+node "<app directory>/resources/omh-runtime/scripts/provision-native-evidence.mjs" "<absolute database path>"
+```
+
+Run it as the same user and with the same configuration home as the app. If provisioning
+reports a legacy audit journal, close all Harness processes and run the bundled
+`migrate-evidence-audit.mjs --offline` from the same scripts directory before retrying
+provisioning. Do not delete the old journal. Provisioning does not enable the plugin.
+Relaunch the app, open **Plugins**, and select **Enable** with your local administrator token.
