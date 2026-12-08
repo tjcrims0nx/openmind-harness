@@ -4,6 +4,8 @@
 const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const {join,resolve}=require('node:path');
+const {createHash}=require('node:crypto');
+const {createChatPersistence}=require('./chat-persistence.cjs');
 const {mkdirSync,existsSync,rmSync}=require('node:fs');
 const {writeFile,readFile}=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
@@ -14,9 +16,13 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
-// Deliberately process-memory only: no transcript files, tokens or provider
-// credentials are stored. The snapshot is discarded on application exit.
+// Default remains memory-only; the optional vault is main-process scoped.
 let chatCheckpoint=null;
+let chatPersistence=null;
+let quitFlushed=false;
+let quitFlushing=false;
+let persistenceDialog=false;
+function workspacePath(){return resolve(process.env.OMH_WORKSPACE||join(app.getPath('userData'),'workspace'));}
 function isWorkspaceSender(event){
  const target=windowRef;
  if(quitting||!dashboardURL||!target||target.isDestroyed()||event.sender!==target.webContents)return false;
@@ -62,10 +68,31 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
   const snapshot=validatedChatCheckpoint(value);
   if(snapshot!==null){
    chatCheckpoint=snapshot;
+   chatPersistence?.update(snapshot);
    accepted=true;
   }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
+});
+ipcMain.on('omh:chat-persistence:status',event=>{
+ event.returnValue=isWorkspaceSender(event)&&chatPersistence?chatPersistence.status():null;
+});
+ipcMain.handle('omh:chat-persistence:change',async(event,action)=>{
+ if(!isWorkspaceSender(event)||!chatPersistence||persistenceDialog||!['enable','disable'].includes(action))return null;
+ persistenceDialog=true;
+ try{
+  const enabling=action==='enable';
+  if(enabling&&chatPersistence.status().state!=='off')return chatPersistence.status();
+  const result=await dialog.showMessageBox(windowRef,{
+   type:'warning',title:enabling?'Save conversations on this device?':'Delete saved conversation?',
+   message:enabling?'Enable encrypted local chat storage?':'Delete the saved conversation and turn off disk storage?',
+   detail:enabling?'The current chat and draft, including sensitive text you enter, will be encrypted locally and restored after restart. Provider credentials are not saved by this feature.':'The encrypted saved copy will be deleted. The current on-screen conversation stays in memory until you clear it or quit. This cannot guarantee forensic erasure from backups.',
+   buttons:[enabling?'Enable encrypted storage':'Delete saved copy','Cancel'],defaultId:1,cancelId:1,noLink:true
+  });
+  if(result.response!==0||!isWorkspaceSender(event))return chatPersistence.status();
+  if(enabling)return await chatPersistence.enable(chatCheckpoint||{providerId:'',draft:'',history:[]});
+  return await chatPersistence.disable();
+ }finally{persistenceDialog=false;}
 });
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
  '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. The last stable chat checkpoint can be restored; in-progress replies may be lost.</p></main>'
@@ -88,7 +115,7 @@ function startRuntime(){
  const root=runtimeFolder();
  const dashboard=join(root,'scripts','omh-dashboard.mjs');
  if(!existsSync(dashboard))throw Error('Bundled OMH dashboard entry is missing');
- const workspace=process.env.OMH_WORKSPACE||join(app.getPath('userData'),'workspace');
+ const workspace=workspacePath();
  mkdirSync(workspace,{recursive:true});
  const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1'};
  // The Electron binary can run its bundled Node runtime as an isolated child.
@@ -533,11 +560,35 @@ function stopRuntime(){
   runtime=null;
  }
 }
-app.on('before-quit',stopRuntime);
+app.on('before-quit',event=>{
+ if(quitFlushed||!chatPersistence){stopRuntime();return;}
+ event.preventDefault();
+ if(quitFlushing)return;
+ quitFlushing=true;
+ void chatPersistence.flush().then(async()=>{
+  if(chatPersistence.status().state==='error'){
+   const answer=await dialog.showMessageBox({type:'warning',message:'Saved conversation could not be updated.',detail:'The existing encrypted copy was not intentionally overwritten. Recent messages may not be saved. Quit anyway?',buttons:['Stay open','Quit anyway'],defaultId:0,cancelId:0,noLink:true});
+   if(answer.response!==1){quitFlushing=false;return;}
+  }
+  quitFlushed=true;app.quit();
+ }).catch(()=>{quitFlushing=false;});
+});
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
 app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
-app.whenReady().then(()=>{
+// A single owner of the profile prevents competing app processes from
+// overwriting one another's restored checkpoint.
+const ownsProfile=app.requestSingleInstanceLock();
+if(!ownsProfile)app.quit();
+app.on('second-instance',()=>{if(windowRef&&!windowRef.isDestroyed()){if(windowRef.isMinimized())windowRef.restore();windowRef.focus();}});
+app.whenReady().then(async()=>{
+ if(!ownsProfile)return;
  app.setAppUserModelId('app.openmind.harness.desktop');
+ const profile=app.getPath('userData');
+ mkdirSync(profile,{recursive:true,mode:0o700});
+ const scopePath=workspacePath();
+ const workspaceScope=createHash('sha256').update(process.platform==='win32'?scopePath.toLowerCase():scopePath).digest('hex');
+ chatPersistence=createChatPersistence({profile,workspaceScope});
+ chatCheckpoint=await chatPersistence.init();
  menu();
  createWindow();
  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();

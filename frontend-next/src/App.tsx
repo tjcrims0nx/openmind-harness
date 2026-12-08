@@ -8,7 +8,8 @@ import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
-type DesktopCheckpoint={read:()=>DesktopSnapshot|null;write:(snapshot:DesktopSnapshot)=>boolean};
+type PersistenceStatus={state:'off'|'on'|'error'|'deleting';pending:boolean};
+type DesktopCheckpoint={read:()=>DesktopSnapshot|null;write:(snapshot:DesktopSnapshot)=>boolean;persistenceStatus?:()=>PersistenceStatus|null;changePersistence?:(action:'enable'|'disable')=>Promise<PersistenceStatus|null>};
 function desktopCheckpoint():DesktopCheckpoint|undefined{
  return (window as Window & {omhDesktopChat?:DesktopCheckpoint}).omhDesktopChat;
 }
@@ -69,6 +70,23 @@ export function App(){
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
+ const [persistence,setPersistence]=useState<PersistenceStatus|null>(()=>{try{return desktopCheckpoint()?.persistenceStatus?.()??null;}catch{return null;}});
+ const [persistenceBusy,setPersistenceBusy]=useState(false);
+ useEffect(()=>{
+  if(!desktopCheckpoint()?.persistenceStatus)return;
+  const refresh=()=>{try{setPersistence(desktopCheckpoint()?.persistenceStatus?.()??null);}catch{setPersistence({state:'error',pending:false});}};
+  refresh();
+  const timer=window.setInterval(refresh,1500);
+  return ()=>window.clearInterval(timer);
+ },[]);
+ async function changePersistence(action:'enable'|'disable'){
+  const bridge=desktopCheckpoint();
+  if(!bridge?.changePersistence||busy||persistenceBusy)return;
+  setPersistenceBusy(true);
+  try{const result=await bridge.changePersistence(action);if(result)setPersistence(result);}
+  catch{setPersistence({state:'error',pending:false});}
+  finally{setPersistenceBusy(false);}
+ }
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
  const menuToggle = useRef<HTMLButtonElement>(null);
@@ -258,6 +276,7 @@ export function App(){
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
+     {persistence?.state==='error'&&<p role="alert">Encrypted conversation storage is unavailable. Check Settings; recent changes may not be saved.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
@@ -277,6 +296,15 @@ export function App(){
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
+      {persistence&&<section aria-labelledby="chat-storage-title">
+       <h3 id="chat-storage-title">Local conversation storage</h3>
+       <p>Off by default. When enabled, your current conversation and draft are encrypted on this device until deleted. Text can contain sensitive information; provider credentials are not part of this checkpoint.</p>
+       <p id="chat-storage-status" role="status">{persistence.state==='on'?(persistence.pending?'Saving encrypted conversation…':'Encrypted storage enabled'):persistence.state==='error'?'Storage unavailable — saved copy may require recovery or deletion.':persistence.state==='deleting'?'Deleting saved copy…':'Memory only — not saved after quitting'}</p>
+       <div className="dialog-actions">
+        {persistence.state==='off'?<button id="chat-storage-enable" disabled={busy||persistenceBusy} onClick={()=>void changePersistence('enable')}>Enable encrypted storage</button>:
+         <button id="chat-storage-disable" disabled={busy||persistenceBusy||persistence.state==='deleting'} onClick={()=>void changePersistence('disable')}>Delete saved copy and turn off</button>}
+       </div>
+      </section>}
       <h3>Providers</h3>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
         {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}

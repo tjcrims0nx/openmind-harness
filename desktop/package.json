@@ -24,6 +24,9 @@
     "files": [
       "main.cjs",
       "chat-preload.cjs",
+      "chat-persistence.cjs",
+      "chat-vault.cjs",
+      "chat-vault-store.cjs",
       "package.json",
       "icon.png"
     ],

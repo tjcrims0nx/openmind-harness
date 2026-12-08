@@ -24,6 +24,9 @@ jobs:
         run: |
           node --check desktop/chat-vault.cjs
           node --check desktop/chat-vault-store.cjs
+          node --check desktop/chat-persistence.cjs
+          node --check desktop/main.cjs
+          node --check desktop/chat-preload.cjs
           node --check desktop/chat-vault-os.test.cjs
       - name: Run real authenticated encryption and fail-closed policy tests
         run: node --test desktop/chat-vault.test.cjs
