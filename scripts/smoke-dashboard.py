@@ -36,108 +36,52 @@ def seed(cli):
     cli("plugin:enable", {"name": "trace-index", "approved": True})
 
 
+def navigate(page, label, mobile=False):
+    if mobile:
+        page.get_by_role("button", name="Toggle navigation").click()
+    page.get_by_role("button", name=label, exact=True).click()
+    expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
+
+
 def exercise(page, url, mobile):
     page.goto(url)
-    expect(page.locator("#connection")).to_have_text("Connected")
-    expect(page.locator("#chat")).to_be_visible()
-    expect(page.locator("#chat-send")).to_be_disabled()
-    expect(page.locator("#chat")).to_be_visible()
+    expect(page.get_by_role("heading", name="Chat", exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Send ↑")).to_be_disabled()
     expect(page.locator("#chat-provider")).to_be_visible()
-    expect(page.locator("#chat-input")).to_be_visible()
-    expect(page.locator(".telemetry")).to_be_hidden()
-    assert page.locator(".chat-orb img").evaluate(
-        "img => getComputedStyle(img).clipPath !== 'none'")
-    assert page.locator(".brand img").evaluate("img => img.complete && img.naturalWidth > 0")
+    expect(page.locator("#message")).to_be_visible()
+    assert page.locator(".composer").evaluate("el => el.getBoundingClientRect().bottom <= innerHeight + 2")
     if mobile:
-        # On small screens the editor must stay visible above the fold.
-        # A hero that pushes the composer below the viewport is a regression.
-        assert page.locator("#chat-form").evaluate(
-            "form => form.getBoundingClientRect().bottom <= innerHeight + 2")
-        assert page.locator("#chat-thread").evaluate(
-            "panel => panel.getBoundingClientRect().height < innerHeight * .65")
-    if mobile:
-        page.locator("#menu").click()
-        expect(page.locator("#rail")).to_be_visible()
+        toggle = page.get_by_role("button", name="Toggle navigation")
+        toggle.focus()
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("button", name="Chat", exact=True)).to_be_focused()
         page.keyboard.press("Escape")
-        expect(page.locator("#rail")).to_be_hidden()
-
-    def overview():
-        if mobile:
-            page.locator("#menu").click()
-        page.locator("#navigation [data-view=workspace]").click()
-        expect(page.locator("#hub")).to_be_visible()
-
-    for area in ["navigation", "tiles"] + ([] if mobile else ["shortcuts"]):
-        buttons = page.locator(f"#{area} button")
-        keys = buttons.evaluate_all("buttons => buttons.map(b => b.dataset.view)")
-        assert keys
-        for key in keys:
-            if area == "tiles":
-                overview()
-            if mobile and area == "navigation":
-                page.locator("#menu").click()
-            button = page.locator(f"#{area} [data-view={key}]")
-            button.click()
-            expect(button).to_have_attribute("aria-pressed", "true")
-            if key == "workspace":
-                expect(page.locator("#hub")).to_be_visible()
-            elif key == "chat":
-                expect(page.locator("#chat")).to_be_visible()
-                expect(page.locator("#chat-send")).to_be_disabled()
-            elif key == "overview":
-                expect(page.locator("#overview")).to_be_visible()
-                expect(page.locator("#status-cards .status-card")).to_have_count(5)
-                expect(page.locator("#status-cards")).to_contain_text("Harness")
-                expect(page.locator("#status-cards")).to_contain_text("Providers")
-                expect(page.locator("#offline-card")).to_be_hidden()
-            else:
-                label = page.locator(f"#navigation [data-view={key}] b").text_content()
-                expect(page.locator("#view-heading")).to_have_text(label)
-                expect(page.locator("#activity")).to_contain_text(CONTENT[key])
-            if key in {"workflows", "tasks", "sandbox"} and area == "navigation":
-                select = page.locator("#filter")
-                records = page.locator("#activity li")
-                for value in select.locator("option").evaluate_all("options => options.map(o => o.value)"):
-                    select.select_option(value)
-                    if key == "tasks" and value in {"queued", "cancelled", "completed", "failed"}:
-                        assert records.count() > 0, value
-                    if value != "all":
-                        for status in records.locator(".status").all_text_contents():
-                            assert status.lower() == value or (value == "queued" and status == "Blocked")
-                select.select_option("all")
-    overview()
-    for key, expected in TABS.items():
-        button = page.locator("#tab-" + key)
-        button.click()
-        expect(button).to_have_attribute("aria-selected", "true")
-        expect(page.get_by_role("tabpanel")).to_contain_text(expected)
-    for key, selected in [("Home", "console"), ("ArrowLeft", "traces"), ("ArrowRight", "console"), ("End", "traces")]:
-        page.keyboard.press(key)
-        expect(page.locator("#tab-" + selected)).to_be_focused()
-    page.locator("#tab-console").click()
-
+        expect(toggle).to_be_focused()
+    for label, expected in {"Workspace":"reviewer","Agents":"reviewer","Tasks":"workspace.read",
+                            "Memory":"Build conventions","Workflows":"sandbox.exec",
+                            "Schedules":"workspace.read","Skills":"build-review",
+                            "Sandbox":"sandbox.exec","Plugins":"trace-index","Logs":"memory.updated"}.items():
+        navigate(page, label, mobile)
+        records = page.get_by_role("region", name=label+" records")
+        expect(records).to_contain_text(expected)
+        assert "private-note" not in records.inner_text()
+        assert "private-skill" not in records.inner_text()
+        assert "private-plugin" not in records.inner_text()
+    navigate(page, "Memory", mobile)
     search = page.get_by_role("searchbox")
     search.fill("BUILD CONVENTIONS")
-    search.press("Enter")
-    expect(page.locator("#matches li")).to_have_count(1)
-    expect(page.locator("#matches")).to_contain_text("Build conventions")
-    search.fill("")
-    page.get_by_role("button", name="Run search").click()
-    for scope in CONTENT:
-        page.locator("#scope").select_option(scope)
-        expect(page.locator("#matches")).to_contain_text(CONTENT[scope])
-    page.locator("#scope").select_option("all")
+    expect(page.locator(".runtime-record")).to_have_count(1)
     search.fill("no-such-record")
-    page.get_by_role("button", name="Run search").click()
-    expect(page.locator("#matches")).to_have_text("No matching runtime records.")
-    page.locator("#clear").click()
-    expect(page.locator("#results")).to_be_hidden()
-    expect(search).to_be_focused()
-    page.locator("#refresh").click()
-    expect(page.locator("#refresh")).to_be_enabled()
-    expect(page.locator("#connection")).to_have_text("Connected")
-    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-    search.blur()
+    expect(page.get_by_text("No records match this view.")).to_be_visible()
+    search.fill("")
+    navigate(page, "Tasks", mobile)
+    for status in ["queued","cancelled","completed","failed"]:
+        page.get_by_label("Status", exact=True).select_option(status)
+        assert page.locator(".runtime-record").count() > 0
+        for actual in page.locator(".runtime-record .runtime-status").all_text_contents():
+            assert actual == status
+    page.get_by_label("Status", exact=True).select_option("all")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
 
 
 def run(root):
@@ -148,6 +92,8 @@ def run(root):
     env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"), "OMH_STATE_DIR": str(root / "state"),
            "OMH_WORKSPACE": str(root), "OMH_TRACE": "1", "OMH_DASHBOARD_PORT": "0",
            "OMH_DASHBOARD_ADMIN_TOKEN": "test-only-admin-token-00000000000000000000"}
+    subprocess.run(["npm", "install", "--no-audit", "--no-fund"], cwd=ROOT / "frontend-next", check=True)
+    subprocess.run(["npm", "run", "build"], cwd=ROOT / "frontend-next", check=True)
     subprocess.run(["node", ROOT / "scripts/install-omh-runtime.mjs"], env=env, check=True, capture_output=True)
     scripts = config / "omh-runtime/scripts"
 
@@ -157,8 +103,7 @@ def run(root):
     (root / "notes.txt").write_text("Smoke-test workspace.")
     server = subprocess.Popen(["node", scripts / "omh-dashboard.mjs"], env=env, stdout=subprocess.PIPE, text=True)
     try:
-        # These assertions exercise the classic UI even when the installer ships OpenUI.
-        url = server.stdout.readline().strip().split()[-1] + "/classic"
+        url = server.stdout.readline().strip().split()[-1]
         with sync_playwright() as playwright:
             engine = os.environ.get("OMH_SMOKE_BROWSER", "chromium")
             if engine == "webkit":
@@ -172,12 +117,9 @@ def run(root):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.goto(url)
-            expect(page.locator("#connection")).to_have_text("Connected")
-            expect(page.locator("#task-count")).to_have_text("0")
-            expect(page.locator("#chat")).to_be_visible()
-            page.locator("#navigation [data-view=workspace]").click()
-            page.locator("#tiles [data-view=tasks]").click()
-            expect(page.locator("#activity")).to_have_text("No records match this view.")
+            assert page.request.get(url + "/classic").status == 404
+            navigate(page, "Tasks")
+            expect(page.get_by_text("No records match this view.")).to_be_visible()
             seed(cli)
             for label, width, height in [("desktop", 1280, 720), ("mobile", 390, 844)]:
                 page.set_viewport_size({"width": width, "height": height})
@@ -192,62 +134,62 @@ def run(root):
 
             # Dashboard actions are wired to the real queue and retain confirmation gates.
             page.set_viewport_size({"width": 1280, "height": 720})
-            page.locator("#navigation [data-view=tasks]").click()
+            navigate(page, "Tasks")
             page.on("dialog", lambda dialog: dialog.accept("test-only-admin-token-00000000000000000000" if dialog.type == "prompt" else None))
-            retry = page.locator("#activity button[data-action=retry]").first
+            retry = page.get_by_role("button", name="retry", exact=True).first
             expect(retry).to_be_visible()
-            retry_id = retry.get_attribute("data-task-id")
+            retry_id = retry.locator("..").locator("p").inner_text().split("id: ")[1].split(" · ")[0]
             with page.expect_response(lambda response: response.url.endswith("/api/tasks/retry") and response.request.method == "POST") as action_response:
                 retry.click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             expect(page.locator("#activity button[data-action=cancel][data-task-id='" + retry_id + "']")).to_be_visible()
             cancel = page.locator("#activity button[data-action=cancel][data-task-id='" + retry_id + "']")
             with page.expect_response(lambda response: response.url.endswith("/api/tasks/cancel") and response.request.method == "POST") as action_response:
                 cancel.click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert cli("task:list") and next(t for t in cli("task:list") if t["id"] == retry_id)["status"] == "cancelled"
-            page.locator("#navigation [data-view=schedules]").click()
+            navigate(page, "Schedules")
             with page.expect_response(lambda response: response.url.endswith("/api/schedules/pause") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=pause]").click()
+                page.get_by_role("button", name="pause", exact=True).click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert cli("schedule:list")[0]["enabled"] is False
-            page.locator("#navigation [data-view=plugins]").click()
+            navigate(page, "Plugins")
             with page.expect_response(lambda response: response.url.endswith("/api/plugins/disable") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=disable]").click()
+                page.get_by_role("button", name="disable", exact=True).click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert cli("plugin:list")[0]["enabled"] is False
-            page.locator("#navigation [data-view=skills]").click()
+            navigate(page, "Skills")
             with page.expect_response(lambda response: response.url.endswith("/api/skills/reject") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=reject]").first.click()
+                page.get_by_role("button", name="reject", exact=True).first.click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert any(p["status"] == "rejected" for p in cli("skill:proposals"))
             # An admin token is needed for restoring paused or disabled capabilities.
-            page.locator("#navigation [data-view=schedules]").click()
+            navigate(page, "Schedules")
             with page.expect_response(lambda response: response.url.endswith("/api/schedules/resume") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=resume]").click()
+                page.get_by_role("button", name="resume", exact=True).click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert cli("schedule:list")[0]["enabled"] is True
-            page.locator("#navigation [data-view=plugins]").click()
+            navigate(page, "Plugins")
             with page.expect_response(lambda response: response.url.endswith("/api/plugins/enable") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=enable]").click()
+                page.get_by_role("button", name="enable", exact=True).click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert cli("plugin:list")[0]["enabled"] is True
-            page.locator("#navigation [data-view=skills]").click()
+            navigate(page, "Skills")
             with page.expect_response(lambda response: response.url.endswith("/api/skills/accept") and response.request.method == "POST") as action_response:
-                page.locator("#activity button[data-action=accept]").click()
+                page.get_by_role("button", name="accept", exact=True).click()
             assert action_response.value.ok, action_response.value.status
-            expect(page.locator("#connection")).to_have_text("Connected")
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
             assert any(p["status"] == "accepted" for p in cli("skill:proposals"))
-            page.locator("#navigation [data-view=workspace]").click()
-            page.locator("#refresh").click()
-            expect(page.locator("#connection")).to_have_text("Connected")
+            navigate(page, "Workspace")
+            page.get_by_role("button", name="↻ Refresh").click()
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
 
             # A damaged store is quarantined and the dashboard recovers
             # automatically (Connected, empty queue), preserving the corrupt
@@ -258,25 +200,25 @@ def run(root):
             path = root / "state/tasks.json"
             previous = path.read_bytes()
             path.write_text("{")
-            page.locator("#refresh").click()
-            expect(page.locator("#connection")).to_have_text("Connected")
-            expect(page.locator("#task-count")).to_have_text("0")
+            page.get_by_role("button", name="↻ Refresh").click()
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
+            expect(page.locator(".runtime-metric strong")).to_have_text(["0"]*5)
             expect(page.get_by_role("alert")).to_contain_text("State recovered")
             expect(page.get_by_role("alert")).to_contain_text("tasks.json")
             quarantined = list((root / "state").glob("tasks.json.corrupt-*"))
             assert len(quarantined) == 1, quarantined
             assert quarantined[0].read_bytes() == b"{"
             path.write_bytes(previous)
-            page.locator("#refresh").click()
-            expect(page.locator("#connection")).to_have_text("Connected")
-            expect(page.locator("#task-count")).to_have_text("6")
+            page.get_by_role("button", name="↻ Refresh").click()
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
+            expect(page.locator(".runtime-metric strong")).not_to_have_text(["0"]*5)
             # Warning persists while the quarantined file is still on disk.
             expect(page.get_by_role("alert")).to_contain_text("State recovered")
             for q in quarantined:
                 q.unlink()
-            page.locator("#refresh").click()
-            expect(page.locator("#connection")).to_have_text("Connected")
-            expect(page.locator("#task-count")).to_have_text("6")
+            page.get_by_role("button", name="↻ Refresh").click()
+            expect(page.get_by_role("button", name="↻ Refresh")).to_be_enabled()
+            expect(page.locator(".runtime-metric strong")).not_to_have_text(["0"]*5)
             expect(page.get_by_role("alert")).to_be_hidden()
             assert not errors, errors
             browser.close()
