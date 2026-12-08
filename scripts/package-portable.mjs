@@ -15,7 +15,7 @@ await rm(dest,{recursive:true,force:true});
 await mkdir(join(dest,'bin'),{recursive:true});
 await mkdir(join(dest,'scripts'),{recursive:true});
 await mkdir(join(dest,'plugins'),{recursive:true});
-for(const path of ['modules','lib','dashboard','plugins/omjb-mcp','LICENSE','opencode.json'])
+for(const path of ['modules','lib','plugins/omjb-mcp','LICENSE','opencode.json'])
  await cp(join(root,path),join(dest,path),{recursive:true});
 for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs'])
  await cp(join(root,'scripts',name),join(dest,'scripts',name),{recursive:true});
@@ -42,6 +42,7 @@ await writeFile(join(dest,'README.txt'),[
  'Windows: bin\\omh.cmd status',
  'Dashboard: sh bin/omh-dashboard (Unix) or bin\\omh-dashboard.cmd (Windows)',
  'Dashboard is local-only on 127.0.0.1; run from a trusted workspace.',
+ 'OpenUI requires the built frontend; headless packages expose runtime APIs but no interface.',
  'Native agent tasks require a separately installed compatible OpenCode binary.',
  'Linux Bubblewrap isolation depends on actual kernel support; unsupported platforms fail closed.',
  'See https://github.com/tjcrims0nx/openmind-harness for documentation.',

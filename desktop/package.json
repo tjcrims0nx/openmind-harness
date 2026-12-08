@@ -28,10 +28,6 @@
     ],
     "extraResources": [
       {
-        "from": "../dashboard",
-        "to": "omh-runtime/dashboard"
-      },
-      {
         "from": "../frontend-next/dist",
         "to": "omh-runtime/frontend-next/dist"
       },

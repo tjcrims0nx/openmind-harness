@@ -85,15 +85,12 @@ else{
  // The dashboard imports shared chat adapters from ../lib at runtime.
  await cp(join(source,'lib'),join(dest,'lib'),{recursive:true,force:true});
  await cp(join(source,'modules'),join(dest,'modules'),{recursive:true,force:true});
- await cp(join(source,'dashboard'),join(dest,'dashboard'),{recursive:true,force:true});
- // Ship the built OpenUI so the dashboard serves it as the primary
- // interface. If the frontend has not been built yet the dashboard falls
- // back to the classic interface; build it with `npm run build` in
- // frontend-next and re-run this installer to pick it up.
+ // Ship only OpenUI when built. Headless installations retain their CLI/MCP APIs.
+ // Do not delete existing user installation files as part of an upgrade.
  if (existsSync(join(source,'frontend-next','dist','index.html'))) {
    await cp(join(source,'frontend-next','dist'),join(dest,'frontend-next','dist'),{recursive:true,force:true});
  } else {
-   process.stderr.write('OpenUI frontend not built; dashboard will use the classic interface. Build it with `npm run build` in frontend-next and re-run this installer.\n');
+   process.stderr.write('OpenUI frontend not built; runtime APIs remain available. Build it with `npm run build` in frontend-next and re-run this installer.\n');
  }
  await mkdir(join(dest,'plugins'),{recursive:true});
  await cp(join(source,'plugins','omjb-mcp'),join(dest,'plugins','omjb-mcp'),{recursive:true,force:true});

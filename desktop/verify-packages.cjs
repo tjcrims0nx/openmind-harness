@@ -17,7 +17,10 @@ async function verify(target) {
   linux: ['linux-unpacked','resources'],
   win: ['win-unpacked','resources'],
  };
- const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
+ const runtime = join(directory,...resources[target],'omh-runtime');
+ const legacy = await stat(join(runtime,'dashboard')).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
+ if(legacy)throw new Error('Retired Classic dashboard was bundled');
+ const ui = join(runtime,'frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
  if (!index.isFile() || index.size === 0) throw new Error('Packaged OpenUI entrypoint is missing or empty');
  const manifest = [];
