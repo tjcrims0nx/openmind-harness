@@ -565,13 +565,14 @@ app.on('before-quit',event=>{
  event.preventDefault();
  if(quitFlushing)return;
  quitFlushing=true;
+ quitting=true; // Freeze renderer writes while the final checkpoint is flushed.
  void chatPersistence.flush().then(async()=>{
   if(chatPersistence.status().state==='error'){
    const answer=await dialog.showMessageBox({type:'warning',message:'Saved conversation could not be updated.',detail:'The existing encrypted copy was not intentionally overwritten. Recent messages may not be saved. Quit anyway?',buttons:['Stay open','Quit anyway'],defaultId:0,cancelId:0,noLink:true});
-   if(answer.response!==1){quitFlushing=false;return;}
+   if(answer.response!==1){quitFlushing=false;quitting=false;return;}
   }
   quitFlushed=true;app.quit();
- }).catch(()=>{quitFlushing=false;});
+ }).catch(()=>{quitFlushing=false;quitting=false;});
 });
 app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
 app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});

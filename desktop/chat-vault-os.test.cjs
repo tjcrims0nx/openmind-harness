@@ -6,6 +6,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const {join,isAbsolute}=require('node:path');
 const {openChatVault}=require('./chat-vault-store.cjs');
+const {createChatPersistence}=require('./chat-persistence.cjs');
 const root=process.env.OMH_VAULT_TEST_ROOT;
 const phase=process.env.OMH_VAULT_TEST_PHASE;
 const checkpoint={providerId:'gemini',draft:'fixture private draft',history:[{role:'user',content:'fixture private prompt'},{role:'assistant',content:'fixture private reply'}]};
@@ -27,6 +28,8 @@ async function main(){
   console.log('PASS: actual Electron basic_text rejected, no vault created');
   return;
  }
+ const scope='a'.repeat(64);
+ const controller=createChatPersistence({profile,workspaceScope:scope});
  if(phase==='write'){
   assert.equal(await openChatVault({profile}),null);
   await assert.rejects(fs.stat(dir),{code:'ENOENT'});
@@ -71,6 +74,18 @@ async function main(){
   assert.deepEqual(await vault.load(),checkpoint);
   assert.deepEqual((await fs.readdir(dir)).sort(),['checkpoint.json']);
   console.log('PASS: real OS key protection, atomic replacement, exclusive writer, corruption preservation, profile binding');
+  assert.equal(await controller.init(),null);
+  controller.update(checkpoint);
+  assert.equal(controller.status().state,'off');
+  await controller.flush();
+  await assert.rejects(fs.stat(join(profile,'chat-vault-v1-'+scope)),{code:'ENOENT'});
+  await controller.enable(checkpoint);
+  assert.equal(controller.status().state,'on');
+  controller.update({...checkpoint,draft:'queued draft one'});
+  controller.update({...checkpoint,draft:'queued draft two'});
+  await controller.flush();
+  assert.equal(controller.status().state,'on');
+  console.log('PASS: consent gate and latest queued checkpoint flushed');
  }else if(phase==='read'){
   const vault=await openChatVault({profile,consent:true});
   assert.deepEqual(await vault.load(),checkpoint);
@@ -78,6 +93,18 @@ async function main(){
   assert.equal(await vault.load(),null);
   assert.deepEqual(await fs.readdir(dir),[]);
   console.log('PASS: separate Electron process restored exact conversation and draft, explicit deletion verified');
+  assert.deepEqual(await controller.init(),{...checkpoint,draft:'queued draft two'});
+  const differentWorkspace=createChatPersistence({profile,workspaceScope:'b'.repeat(64)});
+  assert.equal(await differentWorkspace.init(),null);
+  assert.equal(differentWorkspace.status().state,'off');
+  controller.update({...checkpoint,draft:'must not recreate deleted vault'});
+  await controller.disable();
+  await controller.flush();
+  assert.equal(controller.status().state,'off');
+  const afterDeletion=createChatPersistence({profile,workspaceScope:scope});
+  assert.equal(await afterDeletion.init(),null);
+  assert.equal(afterDeletion.status().state,'off');
+  console.log('PASS: controller restart restoration, workspace isolation, deletion prevents queued recreation');
  }else throw Error('Unknown test phase');
 }
 main().then(()=>app.exit(0)).catch(e=>{console.error('Vault OS acceptance failed:',e.message);app.exit(1);});

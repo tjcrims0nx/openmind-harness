@@ -56,7 +56,7 @@ function createChatPersistence(options){
    // Do not allow queued updates to write after confirmed deletion.
    state='deleting';
    try{
-    const target=vault||await openChatVault({...options,consent:true,existingOnly:true});
+    const target=vault||await openChatVault({...options,consent:true,existingOnly:true,deleteOnly:true});
     if(target)await target.clear({confirmed:true});
     vault=null;saved=null;state='off';
    }catch{state='error';}

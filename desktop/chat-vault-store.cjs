@@ -135,14 +135,14 @@ async function syncDirectory(path){
  const f=await fs.open(path,constants.O_RDONLY|constants.O_DIRECTORY);
  try{await f.sync();}finally{await f.close();}
 }
-async function openChatVault({profile,consent,workspaceScope,existingOnly=false}={}){
+async function openChatVault({profile,consent,workspaceScope,existingOnly=false,deleteOnly=false}={}){
  if(workspaceScope!==undefined&&(typeof workspaceScope!=='string'||!/^\w{64}$/.test(workspaceScope)||!/^[a-f0-9]+$/.test(workspaceScope)))throw Error('Invalid trusted workspace scope');
  if(consent!==true)return null;
  if(typeof profile!=='string'||!isAbsolute(profile))throw Error('Trusted absolute profile required');
  const vaultName=workspaceScope?'chat-vault-v1-'+workspaceScope:'chat-vault-v1';
- if(existingOnly&&await absent(join(profile,vaultName,'checkpoint.json')))return null;
+ if((existingOnly||deleteOnly)&&await absent(join(profile,vaultName,'checkpoint.json')))return null;
  // No new directory when secure storage is unavailable.
- currentBackend();
+ if(!deleteOnly)currentBackend();
  await inspect(resolve(profile),'directory','profile');
  const root=await fs.realpath(profile);
  const dir=join(root,vaultName),file=join(dir,'checkpoint.json'),lock=join(dir,'writer.lock');
@@ -213,6 +213,6 @@ async function openChatVault({profile,consent,workspaceScope,existingOnly=false}
    if(!(await absent(file))){await inspect(file,'file');await fs.unlink(file);await syncDirectory(dir);}
   });
  }
- return Object.freeze({load:()=>exclusive(read),save,clear});
+ return Object.freeze(deleteOnly?{clear}:{load:()=>exclusive(read),save,clear});
 }
 module.exports={openChatVault};
