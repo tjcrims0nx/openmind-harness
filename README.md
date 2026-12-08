@@ -162,7 +162,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 
 ### 🖥️ Desktop application
 
-**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; the classic fallback remains at `/classic`. No mandatory OpenAI login or default provider in OpenUI.
+**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; there is no classic fallback — `/classic` returns 404. No mandatory OpenAI login or default provider in OpenUI.
 
 - 🖥️ Native window with sandboxed, isolated renderer; local dashboard bound to `127.0.0.1`.
 - 💬 Authenticated multi-provider chat through the local dashboard; configure API keys securely in the desktop process environment.
@@ -197,3 +197,8 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 ---
 
 <p align="center"><sub><strong>OPENMIND HARNESS</strong> · Local-first · Multi-provider · MCP-ready<br>GPL-3.0 · Build and runtime capabilities should be verified on the target platform.</sub></p>
+
+
+### MCP bridge attribution
+
+The local, administrator-authorized OMJB evidence-call candidate incorporates Blackfrost-AI's Apache-2.0 audit journal and schema validator from [OMH MCP Bridge](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/92925a476328295470eb34c751102a696778e098). The host adapter preserves Harness's existing supervised stdio transport and does not enable the upstream HTTPS listener, SDK transport, or mobile clients. See `modules/bridge-audit/UPSTREAM.md` for provenance and limitations.

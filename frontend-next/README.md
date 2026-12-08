@@ -1,6 +1,6 @@
 # OpenUI primary frontend
 
-OpenUI is the primary chat-first interface for the built OMH desktop and local dashboard, with black and neon purple styling. The classic dashboard remains at `/classic`; if the OpenUI build is missing, the classic interface is the fallback.
+OpenUI is the primary chat-first interface for the built OMH desktop and local dashboard, with black and neon purple styling. There is no classic dashboard or fallback: `/classic` returns 404, and if the OpenUI build is missing the dashboard returns 503.
 
 It uses the OpenUI `MarkDownRenderer` and `ThemeProvider` from `@openuidev/react-ui` 0.18.12, based on the user's [openui](https://github.com/tjcrims0nx/openui) fork (upstream [Thesys OpenUI](https://github.com/thesysdev/openui)). These packages are MIT-licensed; retain upstream attributions when distributing their source. The chat transport intentionally stays OMH's existing authenticated JSON `/api/chat` endpoint rather than pretending it is OpenUI's streaming format.
 
@@ -23,7 +23,7 @@ Build the static client:
 npm run build
 ```
 
-The script copies `../dashboard/app-icon.webp`, the official OMH emblem, into the generated frontend public assets. Do not commit the copied binary or any provider secrets.
+The script copies `../assets/brand/app-icon.webp`, the official OMH emblem, into the generated frontend public assets. Do not commit the copied binary or any provider secrets.
 
 ## Current scope
 
@@ -44,4 +44,4 @@ The dashboard streams Markdown and OpenUI Lang. The renderer uses the MIT-licens
 
 For chat without a hosted API key, run Ollama on the dashboard machine, pull a local model (for example `ollama pull qwen3:4b`), and set `OMH_OLLAMA_MODEL=qwen3:4b` in the dashboard process environment. Select **Ollama (local)** and try “Show a table comparing three sorting algorithms.” The runtime connects to Ollama on loopback port 11434. Model downloads, memory requirements and model licenses vary. Hosted providers retain their own pricing.
 
-Release portable packages include the built frontend. For a source build, run `npm install && npm run build` in `frontend-next` first, then `node scripts/package-portable.mjs linux --with-openui` from the repository root. The classic dashboard remains available at `/classic`.
+Release portable packages include the built frontend. For a source build, run `npm install && npm run build` in `frontend-next` first, then `node scripts/package-portable.mjs linux --with-openui` from the repository root. There is no classic dashboard; `/classic` returns 404.

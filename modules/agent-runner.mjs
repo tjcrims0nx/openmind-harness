@@ -2,7 +2,8 @@
 import {spawn} from 'node:child_process';
 import {resolve,isAbsolute} from 'node:path';
 import {abortOpenCodeSession,startOpenCode} from './opencode-session.mjs';
-export const OMH_AGENTS=Object.freeze(['planner','implementer','tester','reviewer']);
+import {OMH_AGENTS} from './agent-roles.mjs';
+export {OMH_AGENTS};
 export function agentArgs({agent,prompt,workspace,model}={}){
  if(!OMH_AGENTS.includes(agent))throw new TypeError('Unknown OMH agent');
  if(typeof prompt!=='string'||!prompt.trim()||prompt.length>16000)throw new TypeError('Invalid agent prompt');

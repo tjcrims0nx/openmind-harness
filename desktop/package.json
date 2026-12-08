@@ -23,13 +23,17 @@
     },
     "files": [
       "main.cjs",
+      "chat-preload.cjs",
+      "chat-persistence.cjs",
+      "chat-vault.cjs",
+      "chat-vault-store.cjs",
       "package.json",
       "icon.png"
     ],
     "extraResources": [
       {
-        "from": "../dashboard",
-        "to": "omh-runtime/dashboard"
+        "from": "../plugins/omjb-mcp",
+        "to": "omh-runtime/plugins/omjb-mcp"
       },
       {
         "from": "../frontend-next/dist",
@@ -37,11 +41,18 @@
       },
       {
         "from": "../scripts",
-        "to": "omh-runtime/scripts"
+        "to": "omh-runtime/scripts",
+        "filter": ["migrate-evidence-audit.mjs", "omh-dashboard.mjs", "provision-native-evidence.mjs"]
       },
       {
         "from": "../modules",
-        "to": "omh-runtime/modules"
+        "to": "omh-runtime/modules",
+        "filter": [
+          "**/*",
+          "!**/*.test.mjs",
+          "!agent-runner.mjs",
+          "!opencode-session.mjs"
+        ]
       },
       {
         "from": "../lib",

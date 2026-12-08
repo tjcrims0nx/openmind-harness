@@ -10,7 +10,7 @@ import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
 const PY_QUERY=fileURLToPath(new URL('./query.py',import.meta.url));
-const TOOL_DEFS=[
+export const TOOL_DEFS=[
  {name:'omjb_status',description:'Inspect configured local evidence-store counts; read-only.',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}},
  {name:'omjb_list_runs',description:'List recent evidence run IDs and counts, excluding prompts, targets and credentials.',inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:50}},required:[],additionalProperties:false}},
  {name:'omjb_run_summary',description:'Read aggregate detector and human adjudication counts for a run.',inputSchema:{type:'object',properties:{run_id:{type:'integer',minimum:1,maximum:100000000}},required:['run_id'],additionalProperties:false}},

@@ -1,0 +1,40 @@
+name: Native Gemini runtime smoke
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [security/blackfrost-audited-evidence-integration]
+    paths:
+      - 'lib/native-gemini.mjs'
+      - 'lib/provider-config.mjs'
+      - 'modules/native-status-agent.mjs'
+      - 'scripts/smoke-native-gemini.mjs'
+      - 'scripts/smoke-native-stdio-gemini.mjs'
+      - 'scripts/omh-mcp.mjs'
+      - 'modules/queue-handlers.mjs'
+      - '.github/workflows/native-gemini-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  live:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'refactor/native-provider-transport')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Verify live native Gemini and real runtime status
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/smoke-native-gemini.mjs
+      - name: Verify live native Gemini and real MCP stdio queued read
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/smoke-native-stdio-gemini.mjs

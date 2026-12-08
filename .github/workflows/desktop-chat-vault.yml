@@ -1,0 +1,75 @@
+name: Desktop chat vault core
+on:
+  push:
+    branches: [feature/desktop-chat-vault]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  vault:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Check syntax
+        run: |
+          node --check desktop/chat-vault.cjs
+          node --check desktop/chat-vault-store.cjs
+          node --check desktop/chat-persistence.cjs
+          node --check desktop/main.cjs
+          node --check desktop/chat-preload.cjs
+          node --check desktop/chat-vault-os.test.cjs
+      - name: Run real authenticated encryption and fail-closed policy tests
+        run: node --test desktop/chat-vault.test.cjs
+      - name: Install pinned Electron
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+      - name: Install Linux keyring and GUI dependencies
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y gnome-keyring libsecret-tools dbus-x11 xvfb xauth libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
+          node node_modules/electron/install.js
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+      - name: Real Linux Secret Service and process restart
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OMH_VAULT_TEST_ROOT="$(mktemp -d)"
+          export XDG_CONFIG_HOME="$OMH_VAULT_TEST_ROOT/config"
+          export XDG_DATA_HOME="$OMH_VAULT_TEST_ROOT/data"
+          export XDG_RUNTIME_DIR="$OMH_VAULT_TEST_ROOT/runtime"
+          mkdir -m 700 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            export OMH_VAULT_TEST_PHASE=write
+            xvfb-run -a node_modules/.bin/electron chat-vault-os.test.cjs --password-store=gnome-libsecret
+            export OMH_VAULT_TEST_PHASE=read
+            xvfb-run -a node_modules/.bin/electron chat-vault-os.test.cjs --password-store=gnome-libsecret
+            export OMH_VAULT_TEST_PHASE=insecure
+            xvfb-run -a node_modules/.bin/electron chat-vault-os.test.cjs --password-store=basic
+          '
+      - name: Real Windows DPAPI and process restart
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          $env:OMH_VAULT_TEST_ROOT = Join-Path $env:LOCALAPPDATA ("omh-vault-ci-" + [Guid]::NewGuid().ToString("N"))
+          foreach ($phase in 'write','read') {
+            $env:OMH_VAULT_TEST_PHASE = $phase
+            & .\node_modules\.bin\electron.cmd chat-vault-os.test.cjs
+            if ($LASTEXITCODE -ne 0) { throw "Vault acceptance failed: $phase" }
+          }

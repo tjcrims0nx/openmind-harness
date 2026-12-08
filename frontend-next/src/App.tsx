@@ -7,8 +7,18 @@ import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
+type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
+type PersistenceStatus={state:'off'|'on'|'error'|'deleting';pending:boolean};
+type DesktopCheckpoint={read:()=>DesktopSnapshot|null;write:(snapshot:DesktopSnapshot)=>boolean;persistenceStatus?:()=>PersistenceStatus|null;changePersistence?:(action:'enable'|'disable')=>Promise<PersistenceStatus|null>};
+function desktopCheckpoint():DesktopCheckpoint|undefined{
+ return (window as Window & {omhDesktopChat?:DesktopCheckpoint}).omhDesktopChat;
+}
+function restoreDesktopChat():DesktopSnapshot|null{
+ try{return desktopCheckpoint()?.read()??null;}catch{return null;}
+}
+
 type Provider={id:string;label:string;model:string;available:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
@@ -40,16 +50,43 @@ function Modal({title, onDismiss, children}: {title: string; onDismiss: () => vo
 
 export function App(){
  const local=sameOriginChat();
+ const [restored]=useState(restoreDesktopChat);
+ const [checkpointError,setCheckpointError]=useState(false);
  const [token,setToken]=useState('');
  const [tokenDraft,setTokenDraft]=useState('');
  const [providers,setProviders]=useState<Provider[]>([]);
- const [providerId,setProviderId]=useState('');
- const [draft,setDraft]=useState('');
- const [history,setHistory]=useState<TranscriptMessage[]>([]);
+ const [providerId,setProviderId]=useState(restored?.providerId??'');
+ const [draft,setDraft]=useState(restored?.draft??'');
+ const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ useLayoutEffect(()=>{
+  const checkpoint=desktopCheckpoint();
+  // Keep the last stable transcript and pre-send draft during an in-flight
+  // request. A renderer restart never resubmits a provider request.
+  if(!checkpoint||busy)return;
+  try{setCheckpointError(!checkpoint.write({providerId,draft,history}));}
+  catch{setCheckpointError(true);}
+ },[providerId,draft,history,busy]);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
+ const [persistence,setPersistence]=useState<PersistenceStatus|null>(()=>{try{return desktopCheckpoint()?.persistenceStatus?.()??null;}catch{return null;}});
+ const [persistenceBusy,setPersistenceBusy]=useState(false);
+ useEffect(()=>{
+  if(!desktopCheckpoint()?.persistenceStatus)return;
+  const refresh=()=>{try{setPersistence(desktopCheckpoint()?.persistenceStatus?.()??null);}catch{setPersistence({state:'error',pending:false});}};
+  refresh();
+  const timer=window.setInterval(refresh,1500);
+  return ()=>window.clearInterval(timer);
+ },[]);
+ async function changePersistence(action:'enable'|'disable'){
+  const bridge=desktopCheckpoint();
+  if(!bridge?.changePersistence||busy||persistenceBusy)return;
+  setPersistenceBusy(true);
+  try{const result=await bridge.changePersistence(action);if(result)setPersistence(result);}
+  catch{setPersistence({state:'error',pending:false});}
+  finally{setPersistenceBusy(false);}
+ }
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
  const menuToggle = useRef<HTMLButtonElement>(null);
@@ -188,7 +225,7 @@ export function App(){
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
     {MENU.map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
-      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋'][index]}</span>{item}
+      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
    <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
@@ -238,6 +275,8 @@ export function App(){
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
+     {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
+     {persistence?.state==='error'&&<p role="alert">Encrypted conversation storage is unavailable. Check Settings; recent changes may not be saved.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
@@ -257,14 +296,21 @@ export function App(){
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
+      {persistence&&<section aria-labelledby="chat-storage-title">
+       <h3 id="chat-storage-title">Local conversation storage</h3>
+       <p>Off by default. When enabled, your current conversation and draft are encrypted on this device until deleted. Text can contain sensitive information; provider credentials are not part of this checkpoint.</p>
+       <p id="chat-storage-status" role="status">{persistence.state==='on'?(persistence.pending?'Saving encrypted conversation…':'Encrypted storage enabled'):persistence.state==='error'?'Storage unavailable — saved copy may require recovery or deletion.':persistence.state==='deleting'?'Deleting saved copy…':'Memory only — not saved after quitting'}</p>
+       <div className="dialog-actions">
+        {persistence.state==='off'?<button id="chat-storage-enable" disabled={busy||persistenceBusy} onClick={()=>void changePersistence('enable')}>Enable encrypted storage</button>:
+         <button id="chat-storage-disable" disabled={busy||persistenceBusy||persistence.state==='deleting'} onClick={()=>void changePersistence('disable')}>Delete saved copy and turn off</button>}
+       </div>
+      </section>}
       <h3>Providers</h3>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
         {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
       </ul>}
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
-      <h3>Classic dashboard</h3>
-      <p>Prefer the previous interface? <a href="/classic">Open the classic dashboard</a>.</p>
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
    </Modal>}

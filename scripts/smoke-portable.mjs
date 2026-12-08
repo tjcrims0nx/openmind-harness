@@ -56,21 +56,32 @@ try{
  if(status.workspace!==work)throw Error('Workspace not isolated');
  const doctor=JSON.parse(await run(process.execPath,[script,'doctor']));
  if(typeof doctor!=='object'||doctor===null)throw Error('Invalid doctor result');
- const config=JSON.parse(await readFile(join(out,'opencode.json'),'utf8'));
- if(!config.model)throw Error('Missing model');
- // Verify a fresh OpenCode config installation without network access.
- const cfgRoot=join(work,'config');
- const configHome=join(cfgRoot,'opencode');
- await mkdir(configHome,{recursive:true});
- await writeFile(join(configHome,'opencode.json'),JSON.stringify(config));
- const installer=join(root,'scripts','install-omh-runtime.mjs');
- await run(process.execPath,[installer],{env:{XDG_CONFIG_HOME:cfgRoot}});
- await run(process.execPath,[installer,'--check'],{env:{XDG_CONFIG_HOME:cfgRoot}});
- const installed=JSON.parse(await readFile(join(configHome,'opencode.json'),'utf8'));
- if(installed.mcp?.['omh-runtime']?.enabled!==true)throw Error('Installed MCP registration not enabled');
- await access(join(configHome,'omh-runtime','scripts','omh-dashboard.mjs'));
- const installStatus=JSON.parse(await run(process.execPath,[join(configHome,'omh-runtime','scripts','omh-runtime.mjs'),'status']));
- if(installStatus.workspace!==work)throw Error('Installed runtime workspace leaked');
+ // Validate the actual distribution, not only its source tree.
+ for(const path of ['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','dashboard']){
+  if(await access(join(out,path)).then(()=>true,()=>false))throw Error('Retired component shipped: '+path);
+ }
+ const marker='portable actual workspace read';
+ await writeFile(join(work,'fixture.txt'),marker);
+ const mcp=spawn(process.execPath,[join(out,'scripts','omh-mcp.mjs')],{
+  cwd:work,env:{...process.env,OMH_WORKSPACE:work,OMH_STATE_DIR:join(work,'.omh')},
+  stdio:['pipe','pipe','inherit'],windowsHide:true,timeout:15000,killSignal:'SIGKILL'
+ });
+ let output='';
+ mcp.stdout.setEncoding('utf8');mcp.stdout.on('data',chunk=>output+=chunk);
+ const mcpClosed=once(mcp,'close');
+ mcp.stdin.end([
+  {jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',clientInfo:{name:'portable-smoke',version:'1'},capabilities:{}}},
+  {jsonrpc:'2.0',method:'notifications/initialized'},
+  {jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'omh_queue_read',arguments:{path:'fixture.txt'}}}
+ ].map(x=>JSON.stringify(x)).join('\n')+'\n');
+ const [code]=await mcpClosed;
+ if(code!==0)throw Error('Packaged MCP process failed');
+ const replies=output.trim().split('\n').map(line=>JSON.parse(line));
+ if(replies.length!==2||replies[0].result?.serverInfo?.name!=='omh-runtime'||replies[1].result?.isError!==false)
+  throw Error('Packaged MCP did not initialize and queue the read');
+ const task=JSON.parse(replies[1].result.content[0].text);
+ const done=JSON.parse(await run(process.execPath,[script,'task:run']));
+ if(done.id!==task.id||done.status!=='completed'||done.result!==marker)throw Error('Packaged worker did not return the actual queued file');
 
  if(target==='win32'){
   const result=await run('cmd.exe',['/d','/s','/c',join(out,'bin','omh.cmd'),'status']);
