@@ -18,6 +18,13 @@ let rendererCrashCount=0;
 // Checkpoints belong to the Electron profile, not the transient runtime port.
 let chatCheckpoint=null;
 let checkpointBlocked=false;
+let checkpointWarningShown=false;
+function reportCheckpointPersistence(durable){
+ if(durable){checkpointWarningShown=false;return;}
+ if(checkpointWarningShown||!windowRef||windowRef.isDestroyed())return;
+ checkpointWarningShown=true;
+ void dialog.showMessageBox(windowRef,{type:'warning',title:'Conversation storage unavailable',message:'Conversation changes are retained in memory only.',detail:'Recent messages and drafts may be lost when you quit. Existing saved data has not been cleared. Check your operating system secure storage and disk permissions.'}).catch(()=>console.error('OMH checkpoint warning could not be displayed'));
+}
 function checkpointPath(){return join(app.getPath('userData'),'chat-checkpoint.v1');}
 function checkpointEncryptionAvailable(){
  return safeStorage.isEncryptionAvailable() &&
@@ -107,7 +114,7 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
   if(snapshot!==null){
    chatCheckpoint=snapshot;
    accepted=true; // Accepted for renderer recovery, not a disk durability guarantee.
-   persistChatCheckpoint(snapshot);
+   reportCheckpointPersistence(persistChatCheckpoint(snapshot));
   }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
