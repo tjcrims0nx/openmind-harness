@@ -821,3 +821,54 @@ test('real MCP timeout rejects the call, audits transport failure and leaves the
  await c.stop();
  assert.equal(isAlive(initial.pid),false);
 });
+
+test('real supervised MCP cancels locked SQLite call and recovers on same connection', {timeout:20000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python is required for real bridge acceptance');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER); CREATE TABLE results(id INTEGER);"); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const exited=new Promise(resolve=>locker.once('close',resolve));
+ try{
+  let output='';
+  locker.stdout.on('data',chunk=>{output+=chunk;});
+  await waitFor(()=>output.includes('locked'));
+  const original=await readFile(f.db);
+  const registration=await readFile(f.configPath);
+  const c=f.client();
+  const initial=await c.start();
+  assert.equal(initial.connected,true);
+  c.rpcTimeoutMs=500;
+  await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+  assert.equal(c.pending.size,0);
+  assert.ok(isAlive(locker.pid));
+  assert.equal(c.status().pid,initial.pid);
+  locker.stdin.end('\n');
+  assert.equal(await exited,0);
+  c.rpcTimeoutMs=5000;
+  const result=await c.callEvidence('omjb_status',{}, {authorize:()=>true});
+  assert.deepEqual(result,{configured:true,runs:0,observations:0,read_only:true});
+  assert.equal(c.pending.size,0);
+  assert.equal(c.status().pid,initial.pid);
+  const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+  const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+  assert.equal(verifyJournal(audit).count,6);
+  assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+   ['attempted','permitted','transport_error','attempted','permitted','completed']);
+  assert.deepEqual(await readFile(f.db),original);
+  assert.deepEqual(await readFile(f.configPath),registration);
+  await c.stop();
+  assert.equal(isAlive(initial.pid),false);
+ }finally{
+  if(locker.exitCode===null)locker.kill();
+  await exited;
+ }
+});
