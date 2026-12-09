@@ -30,7 +30,11 @@
     "extraResources": [
       {
         "from": "../plugins/omjb-mcp",
-        "to": "omh-runtime/plugins/omjb-mcp"
+        "to": "omh-runtime/plugins/omjb-mcp",
+        "filter": [
+          "server.mjs",
+          "query.py"
+        ]
       },
       {
         "from": "../frontend-next/dist",
@@ -39,21 +43,50 @@
       {
         "from": "../scripts",
         "to": "omh-runtime/scripts",
-        "filter": ["migrate-evidence-audit.mjs", "omh-dashboard.mjs", "provision-native-evidence.mjs"]
+        "filter": [
+          "migrate-evidence-audit.mjs",
+          "omh-dashboard.mjs",
+          "provision-native-evidence.mjs"
+        ]
       },
       {
         "from": "../modules",
         "to": "omh-runtime/modules",
         "filter": [
-          "**/*",
-          "!**/*.test.mjs",
-          "!agent-runner.mjs",
-          "!opencode-session.mjs"
+          "agent-roles.mjs",
+          "bridge-audit/LICENSE",
+          "bridge-audit/UPSTREAM.md",
+          "bridge-audit/audit-journal.mjs",
+          "bridge-audit/schema.mjs",
+          "main-module.mjs",
+          "memory.mjs",
+          "native-read-approvals.mjs",
+          "omjb-authorized.mjs",
+          "omjb-lifecycle.mjs",
+          "plugin-registry.mjs",
+          "provider-auth.mjs",
+          "runtime-discovery.mjs",
+          "runtime-health.mjs",
+          "sandbox.mjs",
+          "scheduler.mjs",
+          "skill-proposals.mjs",
+          "skill-studio.mjs",
+          "state-lock.mjs",
+          "state-recovery.mjs",
+          "task-queue.mjs",
+          "trace-journal.mjs",
+          "trace.mjs",
+          "workspaces.mjs"
         ]
       },
       {
         "from": "../lib",
-        "to": "omh-runtime/lib"
+        "to": "omh-runtime/lib",
+        "filter": [
+          "chat-stream.mjs",
+          "omh-chat.mjs",
+          "provider-config.mjs"
+        ]
       }
     ],
     "asar": true,
