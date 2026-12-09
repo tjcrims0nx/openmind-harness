@@ -613,6 +613,7 @@ function createWindow({recovery=false}={}){
  });
  windowRef.webContents.on('will-attach-webview',event=>event.preventDefault());
  windowRef.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+ windowRef.webContents.session.setPermissionCheckHandler(()=>false);
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
  if(recovery){
