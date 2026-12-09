@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {handleChat,listChatProviders,geminiRetryDelay} from '../lib/omh-chat.mjs';
+import {handleChat,listChatProviders,geminiRetryDelay,makeRequest} from '../lib/omh-chat.mjs';
 import {createDashboardServer} from '../scripts/omh-dashboard.mjs';
 function response(){
  return {statusCode:200,headers:{},payload:null,
@@ -114,4 +114,19 @@ test('Gemini retry policy is bounded and honors Retry-After within remaining bud
  assert.equal(geminiRetryDelay('invalid',0,10000,now),1000);
  assert.equal(geminiRetryDelay('9'.repeat(400),0,10000,now),null);
  assert.equal(geminiRetryDelay(null,0,1000,now),null);
+});
+
+test('Gemini alternate streaming transport stays on Google with same model and server credential',()=>{
+ const c={id:'gemini',url:'https://generativelanguage.googleapis.com/v1beta/models/'};
+ const messages=[{role:'user',content:'Hello'}];
+ const request=makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply');
+ assert.equal(request.url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+ assert.equal(request.headers.Authorization,'Bearer server-only');
+ assert.equal(request.streamProtocol,'gemini-compatible');
+ assert.deepEqual(request.body,{model:'gemini-3.5-flash-lite',messages:[{role:'system',content:'Reply'},...messages],max_tokens:1024,stream:true});
+ const native=makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply','native');
+ assert.equal(native.url,c.url+'gemini-3.5-flash-lite:streamGenerateContent?alt=sse');
+ assert.equal(native.headers['x-goog-api-key'],'server-only');
+ assert.equal(native.headers.Authorization,undefined);
+ assert.equal(makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,false,'Reply').url,c.url+'gemini-3.5-flash-lite:generateContent');
 });
