@@ -9,6 +9,8 @@ import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
+// Bound concurrent SQLite subprocesses; cancellation and ping remain responsive.
+const MAX_ACTIVE_QUERIES=4;
 const PY_QUERY=fileURLToPath(new URL('./query.py',import.meta.url));
 export const TOOL_DEFS=[
  {name:'omjb_status',description:'Inspect configured local evidence-store counts; read-only.',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}},
@@ -96,6 +98,10 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
    }
    if(msg?.jsonrpc==='2.0'&&msg.method==='tools/call'&&Object.hasOwn(msg,'id')){
     if(active.has(msg.id))continue;
+    if(active.size>=MAX_ACTIVE_QUERIES){
+     process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,error:{code:-32000,message:'Evidence server busy; retry later'}})+'\n');
+     continue;
+    }
     const controller=new AbortController();
     active.set(msg.id,controller);
     void handleRPC(msg,controller.signal).then(response=>{
