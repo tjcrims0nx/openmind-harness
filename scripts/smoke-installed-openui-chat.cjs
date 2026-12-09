@@ -96,7 +96,19 @@ async function main() {
           replyLength: document.querySelector('.message.assistant > div')?.textContent?.length || 0
         };
       }).catch(() => ({ notice: 'renderer-unavailable' }));
-      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, partialLength: partial.length, ...state }));
+      const interruption = await Promise.race([
+        response.text().then(body => {
+          for (const line of body.split('\n')) {
+            try {
+              const event = JSON.parse(line);
+              if (event.error && ['incomplete','invalid-event','upstream-error','oversized','transport','provider-timeout'].includes(event.code)) return event.code;
+            } catch {}
+          }
+          return 'unclassified';
+        }).catch(() => 'unavailable'),
+        new Promise(resolve => { const timer = setTimeout(() => resolve('unavailable'), 3000); timer.unref(); })
+      ]);
+      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, partialLength: partial.length, ...state }));
       throw error;
     }
     assert.equal(await page.locator('.message.user').count(), 1);
