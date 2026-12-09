@@ -250,6 +250,20 @@ function createWindow({recovery=false}={}){
     const setLayoutDraft=value=>windowRef.webContents.executeJavaScript(
      '(()=>{const field=document.querySelector("#message");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,'+
      JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}));})()');
+    // Verify the restored fixture before exercising the empty-state layout.
+    // This runs only in the explicit screenshot acceptance harness.
+    const restored=chatCheckpoint;
+    if(restored?.history.length){
+     const assert=require('node:assert/strict');
+     assert.equal(restored.draft,'Unsaved checkpoint draft');
+     assert.deepEqual(restored.history,[{role:'user',content:'Checkpoint fixture question'},{role:'assistant',content:'Checkpoint fixture answer'}]);
+     assert.equal(await windowRef.webContents.executeJavaScript(`document.querySelector('#message')?.value === 'Unsaved checkpoint draft' && document.querySelector('.message.user')?.textContent.includes('Checkpoint fixture question') && document.querySelector('.message.assistant')?.textContent.includes('Checkpoint fixture answer')`),true,'Restart must render the persisted fixture');
+     await writeFile(join(folder,'checkpoint-restart.json'),JSON.stringify({historyRestored:true,draftRestored:true}));
+     // Reset only the in-memory fixture for the empty-state layout test.
+     chatCheckpoint={providerId:restored.providerId,draft:'',history:[]};
+     await windowRef.loadURL(dashboardURL+'/');
+     await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{const deadline=Date.now()+5000;const timer=setInterval(()=>{if(document.querySelector('.empty-state h2')&&document.querySelector('#message')){clearInterval(timer);resolve(true);}else if(Date.now()>=deadline){clearInterval(timer);reject(new Error('Empty layout fixture did not render'));}},50);})`);
+    }
     const originalDraft=(await readLayout()).draft;
     layoutAssert.equal(typeof originalDraft,'string');
     const layoutDraft='Unsent layout verification draft';
