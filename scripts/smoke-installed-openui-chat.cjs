@@ -18,7 +18,7 @@ async function main() {
   assert.ok(output && isAbsolute(output), 'Evidence output directory required');
   const root = await mkdtemp(join(tmpdir(), 'omh-live-gui-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    /^(HOME|PATH|DISPLAY|XAUTHORITY|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
+    /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
   Object.assign(env, { GEMINI_API_KEY: key, XDG_CONFIG_HOME: join(root, 'config'),
     OMH_WORKSPACE: join(root, 'workspace'), OMH_STATE_DIR: join(root, 'state') });
   await mkdir(output, { recursive: true });
@@ -27,7 +27,7 @@ async function main() {
   async function launch() {
     mark('electron-launch');
     app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
-      args: ['--disable-gpu', '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
+      args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
     mark('first-window');
     const page = await app.firstWindow({ timeout: 45000 });
     mark('composer-ready');
