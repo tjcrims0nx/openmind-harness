@@ -27,3 +27,17 @@ test('unfinished and error streams fail without forwarding upstream details',asy
  await assert.rejects(collect('openai','data: {"choices":[]}\n\n'),/Incomplete/);
  await assert.rejects(collect('anthropic','data: {"type":"error","error":"private"}\n\n'),/^Error: Provider stream failed$/);
 });
+
+test('Gemini compatible stream uses explicit finish reason without inventing completion',async()=>{
+ const first='data: '+JSON.stringify({choices:[{delta:{content:'ORBIT ',reasoning_content:'private'}}]})+'\n\n';
+ const final='data: '+JSON.stringify({choices:[{delta:{content:'complete'},finish_reason:'stop'}]});
+ assert.deepEqual(await collect('gemini-compatible',first+final),['ORBIT ','complete']);
+ await assert.rejects(collect('gemini-compatible',first),{code:'incomplete'});
+ await assert.rejects(collect('gemini-compatible',first+'data: {"choices":['),{code:'invalid-event'});
+});
+test('native Gemini accepts complete terminal event at EOF but not unfinished generation',async()=>{
+ const final='data: '+JSON.stringify({candidates:[{content:{parts:[{text:'answer'}]},finishReason:'STOP'}]});
+ assert.deepEqual(await collect('gemini',final),['answer']);
+ const nonterminal='data: '+JSON.stringify({candidates:[{content:{parts:[{text:'partial'}]},finishReason:'FINISH_REASON_UNSPECIFIED'}]})+'\n\n';
+ await assert.rejects(collect('gemini',nonterminal),{code:'incomplete'});
+});
