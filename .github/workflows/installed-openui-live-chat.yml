@@ -1,6 +1,11 @@
 name: Installed candidate OpenUI live chat
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [ci/native-regression-migration]
+    paths:
+      - '.github/workflows/installed-openui-live-chat.yml'
+      - 'scripts/smoke-installed-openui-chat.cjs'
   push:
     branches: [fix/desktop-durable-checkpoint]
 permissions:
@@ -16,6 +21,7 @@ jobs:
             target: linux
           - os: windows-2022
             target: win
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/desktop-durable-checkpoint')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
