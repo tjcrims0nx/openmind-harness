@@ -1,0 +1,128 @@
+'use strict';
+// Run against an actual installed candidate, never a mock API or source Electron.
+const assert = require('node:assert/strict');
+const { _electron } = require('playwright-core');
+const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
+const { join, isAbsolute } = require('node:path');
+
+let stage = 'environment';
+function mark(name) { stage = name; console.log('OMH_ACCEPTANCE_STAGE=' + name); }
+async function main() {
+  const key = process.env.GEMINI_API_KEY;
+  assert.ok(key, 'Live Gemini credential required');
+  assert.ok(process.env.OMH_TEST_APP && isAbsolute(process.env.OMH_TEST_APP), 'Installed application path required');
+  assert.match(process.env.OMH_TEST_COMMIT || '', /^[a-f0-9]{40}$/);
+  assert.match(process.env.OMH_TEST_PACKAGE_SHA256 || '', /^[a-f0-9]{64}$/);
+  const output = process.env.OMH_TEST_OUTPUT;
+  assert.ok(output && isAbsolute(output), 'Evidence output directory required');
+  const root = await mkdtemp(join(tmpdir(), 'omh-live-gui-'));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^(HOME|PATH|DISPLAY|XAUTHORITY|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
+  Object.assign(env, { GEMINI_API_KEY: key, XDG_CONFIG_HOME: join(root, 'config'),
+    OMH_WORKSPACE: join(root, 'workspace'), OMH_STATE_DIR: join(root, 'state') });
+  await mkdir(output, { recursive: true });
+  await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
+  let app;
+  async function launch() {
+    mark('electron-launch');
+    app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
+      args: ['--disable-gpu', '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
+    mark('first-window');
+    const page = await app.firstWindow({ timeout: 45000 });
+    mark('composer-ready');
+    await page.locator('.omh-shell .composer #message').waitFor({ timeout: 45000 });
+    assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\//);
+    mark('provider-available');
+    await page.waitForFunction(() => {
+      const opt = document.querySelector('#chat-provider option[value="gemini"]');
+      return !!opt && !opt.disabled;
+    }, null, { timeout: 30000 });
+    return page;
+  }
+  try {
+    const page = await launch();
+    mark('select-provider');
+    await page.locator('#chat-provider').selectOption('gemini');
+    const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
+    mark('submit-live-request');
+    const responseEvent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat', {timeout: 90000});
+    await page.locator('#message').fill(prompt);
+    await page.locator('.composer button[type=submit]').click();
+    const response = await responseEvent;
+    mark('http-status');
+    assert.ok(response.ok(), 'Live provider request failed');
+    mark('stream-content-type');
+    assert.match(response.headers()['content-type'] || '', /^application\/x-ndjson\b/, 'Not a streaming response');
+    mark('incremental-render');
+    const partialHandle = await page.waitForFunction(() => {
+      const text = document.querySelector('.message.assistant > div')?.textContent?.trim();
+      return text && Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop') ? text : false;
+    }, null, {timeout: 90000});
+    const partial = await partialHandle.jsonValue();
+    await partialHandle.dispose();
+    mark('request-credential-isolation');
+    assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
+    assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
+    mark('completed-reply');
+    await page.waitForFunction(() => document.querySelector('.notice')?.textContent?.startsWith('Response from '), null, { timeout: 90000 });
+    assert.equal(await page.locator('.message.user').count(), 1);
+    assert.equal(await page.locator('.message.assistant').count(), 1);
+    assert.equal(await page.locator('.message.user p').innerText(), prompt);
+    assert.match(await page.locator('.message.assistant > div').innerText(), /\bORBIT\b/i);
+    const reply = await page.locator('.message.assistant > div').innerText();
+    mark('stream-grew');
+    assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
+    mark('cancel-submit');
+    const cancelPrompt = 'Write 200 numbered paragraphs about astronomy.';
+    await page.locator('#message').fill(cancelPrompt);
+    await page.locator('.composer button[type=submit]').click();
+    const stop = page.getByRole('button', {name:'Stop', exact:true});
+    await stop.waitFor({timeout: 30000});
+    await page.waitForFunction(() => document.querySelectorAll('.message.assistant').length === 2, null, {timeout: 90000});
+    mark('cancel-stop');
+    await stop.click();
+    await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout: 15000});
+    assert.equal(await page.locator('.message.assistant').count(), 1);
+    assert.equal(await page.locator('#message').inputValue(), cancelPrompt);
+    mark('draft-checkpoint');
+    const draft = 'Unsaved live-chat test draft';
+    await page.locator('#message').fill(draft);
+    await page.waitForFunction(draft => window.omhDesktopChat.read()?.draft === draft, draft);
+    mark('renderer-reload');
+    await page.reload();
+    await page.waitForFunction(() => {
+      const s = window.omhDesktopChat?.read();
+      return s?.history?.length === 2 && document.querySelector('.message.assistant')?.textContent?.toUpperCase().includes('ORBIT');
+    });
+    assert.equal(await page.locator('#message').inputValue(), draft);
+    assert.equal(await page.locator('#chat-provider').inputValue(), 'gemini');
+    assert.ok(!(await page.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText + JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).includes(key), 'Credential exposed in UI/checkpoint');
+    mark('renderer-isolation-verified');
+    await page.screenshot({ path: join(output, 'live-chat-renderer-reload.png') });
+    await app.close(); app = null;
+    mark('process-restart');
+    const restarted = await launch();
+    mark('durable-conversation');
+    await restarted.waitForFunction(() => document.querySelectorAll('.message').length === 2, null, {timeout: 15000});
+    assert.equal(await restarted.locator('.message.user p').innerText(), prompt);
+    assert.equal(await restarted.locator('.message.assistant > div').innerText(), reply);
+    assert.equal(await restarted.locator('#message').inputValue(), draft);
+    assert.equal(await restarted.locator('#chat-provider').inputValue(), 'gemini');
+    assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
+    mark('restart-isolation-verified');
+    await restarted.screenshot({ path: join(output, 'full-restart.png') });
+    mark('write-result');
+    await writeFile(join(output, 'result.json'), JSON.stringify({
+      commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
+      platform: process.platform, liveProvider: 'gemini', liveReplyRendered: true,
+      rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true
+    }, null, 2));
+    console.log('PASS: installed OpenUI real Gemini incremental stream, cancellation, credential isolation and durable restart.');
+  } finally {
+    if (app) await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+main().catch(() => { console.error('Installed OpenUI live-chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
