@@ -58,13 +58,13 @@ test('chat is the default dashboard screen with provider selection',()=>{
 
 test('durable checkpoint retains authorization and rejects insecure storage',()=>{
  assert.match(main,/safeStorage\.isEncryptionAvailable\(\)/);
- assert.match(main,/getSelectedStorageBackend\(\)!=='basic_text'/);
+ assert.match(main,/\['gnome_libsecret','kwallet','kwallet5','kwallet6'\]\.includes\(safeStorage\.getSelectedStorageBackend\(\)\)/);
  assert.match(main,/safeStorage\.encryptString\(JSON\.stringify\(snapshot\)\)/);
  assert.match(main,/safeStorage\.decryptString\(readFileSync\(path\)\)/);
  assert.match(main,/openSync\(temporary,'wx',0o600\)/);
  assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
  assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
- assert.match(main,/accepted=persistChatCheckpoint\(snapshot\);\s*if\(accepted\)chatCheckpoint=snapshot/);
+ assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*persistChatCheckpoint\(snapshot\)/);
  assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
  assert.match(main,/checkpointBlocked=true/);
  assert.match(main,/restoreChatCheckpoint\(\);\s*menu\(\)/);
