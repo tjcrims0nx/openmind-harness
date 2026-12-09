@@ -821,3 +821,50 @@ test('real MCP timeout rejects the call, audits transport failure and leaves the
  await c.stop();
  assert.equal(isAlive(initial.pid),false);
 });
+
+
+test('real MCP cancellation suppresses a blocked SQLite response and preserves subsequent calls', {timeout:15000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const python=process.env.OMJB_PYTHON||(process.platform==='win32'?'python':'python3');
+ // Real SQLite exclusive lock keeps the production query pending without
+ // replacing the server, Python executable, or query implementation.
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE runs(id INTEGER)"); c.execute("CREATE TABLE results(id INTEGER)"); c.commit(); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const lockerExit=new Promise(resolve=>locker.once('close',resolve));
+ t.after(()=>{locker.kill();});
+ let lockOutput='';
+ locker.stdout.on('data',chunk=>{lockOutput+=chunk;});
+ await waitFor(()=>lockOutput.includes('locked'));
+ const server=spawn(process.execPath,[serverPath],{stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OMJB_DB_PATH:f.db,OMJB_PYTHON:python}});
+ const serverExit=new Promise(resolve=>server.once('close',resolve));
+ t.after(()=>{server.kill();});
+ const responses=[];
+ let buffer='';
+ server.stdout.on('data',chunk=>{
+  buffer+=chunk;
+  let i;
+  while((i=buffer.indexOf('\n'))>=0){
+   const line=buffer.slice(0,i);buffer=buffer.slice(i+1);
+   if(line.trim())responses.push(JSON.parse(line));
+  }
+ });
+ const send=msg=>server.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
+ send({id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}});
+ await waitFor(()=>responses.some(r=>r.id===1));
+ send({id:2,method:'tools/call',params:{name:'omjb_status',arguments:{}}});
+ send({method:'notifications/cancelled',params:{requestId:2,reason:'Regression cancellation'}});
+ send({id:3,method:'ping'});
+ await waitFor(()=>responses.some(r=>r.id===3));
+ locker.stdin.end('\n');
+ assert.equal(await lockerExit,0);
+ send({id:4,method:'tools/call',params:{name:'omjb_status',arguments:{}}});
+ await waitFor(()=>responses.some(r=>r.id===4));
+ const result=responses.find(r=>r.id===4).result;
+ assert.equal(result.isError,false);
+ assert.deepEqual(JSON.parse(result.content[0].text),{configured:true,runs:0,observations:0,read_only:true});
+ server.stdin.end();
+ assert.equal(await serverExit,0);
+ assert.equal(responses.some(r=>r.id===2),false,'Cancelled query must not return a response');
+});
