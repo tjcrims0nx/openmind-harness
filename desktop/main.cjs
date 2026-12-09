@@ -21,7 +21,7 @@ let checkpointBlocked=false;
 function checkpointPath(){return join(app.getPath('userData'),'chat-checkpoint.v1');}
 function checkpointEncryptionAvailable(){
  return safeStorage.isEncryptionAvailable() &&
-  (process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text');
+  (process.platform!=='linux'||['gnome_libsecret','kwallet','kwallet5','kwallet6'].includes(safeStorage.getSelectedStorageBackend()));
 }
 function restoreChatCheckpoint(){
  try{
@@ -40,10 +40,12 @@ function restoreChatCheckpoint(){
  }
 }
 function persistChatCheckpoint(snapshot){
- if(checkpointBlocked||!checkpointEncryptionAvailable())return false;
- const path=checkpointPath(),temporary=path+'.'+randomUUID()+'.tmp';
- let fd;
+ let fd,temporary;
  try{
+  if(checkpointBlocked||!checkpointEncryptionAvailable())return false;
+  mkdirSync(app.getPath('userData'),{recursive:true,mode:0o700});
+  const path=checkpointPath();
+  temporary=path+'.'+randomUUID()+'.tmp';
   const encrypted=safeStorage.encryptString(JSON.stringify(snapshot));
   fd=openSync(temporary,'wx',0o600);
   writeFileSync(fd,encrypted);
@@ -56,7 +58,7 @@ function persistChatCheckpoint(snapshot){
   return false;
  }finally{
   if(fd!==undefined)try{closeSync(fd);}catch{}
-  try{unlinkSync(temporary);}catch{}
+  if(temporary)try{unlinkSync(temporary);}catch{}
  }
 }
 function isWorkspaceSender(event){
@@ -103,8 +105,9 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
  if(isWorkspaceSender(event)){
   const snapshot=validatedChatCheckpoint(value);
   if(snapshot!==null){
-   accepted=persistChatCheckpoint(snapshot);
-   if(accepted)chatCheckpoint=snapshot;
+   chatCheckpoint=snapshot;
+   accepted=true; // Accepted for renderer recovery, not a disk durability guarantee.
+   persistChatCheckpoint(snapshot);
   }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
