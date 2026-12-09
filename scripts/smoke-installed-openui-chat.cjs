@@ -50,6 +50,8 @@ async function main() {
     await page.locator('#message').fill(prompt);
     await page.locator('.composer button[type=submit]').click();
     const response = await responseEvent;
+    let transport = 'pending';
+    response.finished().then(error => { transport = error ? 'failed' : 'finished'; }, () => { transport = 'failed'; });
     mark('http-status');
     assert.ok(response.ok(), 'Live provider request failed');
     mark('stream-content-type');
@@ -65,7 +67,25 @@ async function main() {
     assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
     assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
     mark('completed-reply');
-    await page.waitForFunction(() => document.querySelector('.notice')?.textContent?.startsWith('Response from '), null, { timeout: 90000 });
+    try {
+      await page.waitForFunction(() => document.querySelector('.notice')?.textContent?.startsWith('Response from '), null, { timeout: 90000 });
+    } catch (error) {
+      // Emit only fixed categories and counts, never provider messages, prompts,
+      // response text, request headers, or credentials.
+      const state = await page.evaluate(() => {
+        const notice = document.querySelector('.notice')?.textContent || '';
+        return {
+          notice: !notice ? 'absent' : notice.startsWith('Response from ') ? 'completed' :
+            notice === 'Reply stopped.' ? 'stopped' : 'other',
+          stopVisible: Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop'),
+          assistantCount: document.querySelectorAll('.message.assistant').length,
+          userCount: document.querySelectorAll('.message.user').length,
+          replyLength: document.querySelector('.message.assistant > div')?.textContent?.length || 0
+        };
+      }).catch(() => ({ notice: 'renderer-unavailable' }));
+      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, partialLength: partial.length, ...state }));
+      throw error;
+    }
     assert.equal(await page.locator('.message.user').count(), 1);
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('.message.user p').innerText(), prompt);
