@@ -46,6 +46,7 @@ async function main() {
     await page.locator('#chat-provider').selectOption('gemini');
     const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
     mark('submit-live-request');
+    const startedAt = performance.now();
     const responseEvent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat', {timeout: 90000});
     await page.locator('#message').fill(prompt);
     await page.locator('.composer button[type=submit]').click();
@@ -53,6 +54,15 @@ async function main() {
     let transport = 'pending';
     response.finished().then(error => { transport = error ? 'failed' : 'finished'; }, () => { transport = 'failed'; });
     mark('http-status');
+    if (!response.ok()) {
+      const payload = await response.json().catch(() => null);
+      const upstream = typeof payload?.error === 'string' &&
+        /^Provider request failed \(HTTP ([1-5][0-9]{2})\)$/.exec(payload.error);
+      console.error('OMH_HTTP_DIAGNOSTICS=' + JSON.stringify({
+        status: response.status(), upstreamStatus: upstream ? Number(upstream[1]) : null,
+        elapsedMs: Math.round(performance.now() - startedAt)
+      }));
+    }
     assert.ok(response.ok(), 'Live provider request failed');
     mark('stream-content-type');
     assert.match(response.headers()['content-type'] || '', /^application\/x-ndjson\b/, 'Not a streaming response');
@@ -76,7 +86,10 @@ async function main() {
         const notice = document.querySelector('.notice')?.textContent || '';
         return {
           notice: !notice ? 'absent' : notice.startsWith('Response from ') ? 'completed' :
-            notice === 'Reply stopped.' ? 'stopped' : 'other',
+            notice === 'Reply stopped.' ? 'stopped' :
+            notice === 'Provider response timed out.' ? 'provider-timeout' :
+            notice === 'Provider stream interrupted.' ? 'provider-interrupted' :
+            notice === 'Reply ended before completion.' ? 'missing-completion' : 'other',
           stopVisible: Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop'),
           assistantCount: document.querySelectorAll('.message.assistant').length,
           userCount: document.querySelectorAll('.message.user').length,
