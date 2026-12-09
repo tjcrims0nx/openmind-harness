@@ -331,7 +331,15 @@ export class EvidenceMcpClient{
   return new Promise((resolve,reject)=>{
    if(!this.child) return reject(new Error('Evidence MCP is not running'));
    const id=this.nextId++;
-   const timer=setTimeout(()=>{this.pending.delete(id);reject(new Error('Evidence MCP request timed out'));},this.rpcTimeoutMs);
+   const child=this.child;
+   const timer=setTimeout(()=>{
+    this.pending.delete(id);
+    reject(new Error('Evidence MCP request timed out'));
+    // MCP cancellation is advisory; never send it to a replacement child.
+    if(method==='tools/call'&&this.child===child&&child.stdin.writable){
+     try{child.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/cancelled',params:{requestId:id,reason:'Request timed out'}})+'\n',()=>{});}catch{}
+    }
+   },this.rpcTimeoutMs);
    this.pending.set(id,{resolve,reject,timer});
    this.child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n',error=>{
     if(error){clearTimeout(timer);this.pending.delete(id);reject(error);}
