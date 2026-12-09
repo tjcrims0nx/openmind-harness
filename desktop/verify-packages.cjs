@@ -3,13 +3,23 @@ const {createHash} = require('node:crypto');
 const {createReadStream} = require('node:fs');
 const {stat, writeFile, readFile, lstat, readdir} = require('node:fs/promises');
 const {join} = require('node:path');
-const { version } = require('./package.json');
+const {version,build} = require('./package.json');
 
 const suffixes = {
  linux: ['linux-amd64.deb', 'linux-x86_64.AppImage'],
  win: ['win-x64.exe', 'win-x64-portable.exe'],
 };
 
+async function listRuntimeFiles(directory,prefix=''){
+ const files=[];
+ for(const item of await readdir(directory,{withFileTypes:true})){
+  const relative=prefix+item.name;
+  if(item.isDirectory())files.push(...await listRuntimeFiles(join(directory,item.name),relative+'/'));
+  else if(item.isFile())files.push(relative);
+  else throw Error('Unexpected non-regular packaged runtime resource: '+relative);
+ }
+ return files.sort();
+}
 async function verify(target) {
  if (!Object.hasOwn(suffixes, target)) throw new Error('Expected package target: linux or win');
  const directory = join(__dirname, '..', 'dist', 'desktop');
@@ -37,6 +47,13 @@ async function verify(target) {
  const scripts = (await readdir(join(runtime,'scripts'))).sort();
  if (scripts.join(',') !== 'migrate-evidence-audit.mjs,omh-dashboard.mjs,provision-native-evidence.mjs') {
   throw new Error('Desktop runtime contains missing or unexpected scripts');
+ }
+ // Require an exact inventory, not merely the absence of a few legacy names.
+ for(const resource of build.extraResources.filter(x=>x.to!=='omh-runtime/frontend-next/dist')){
+  const expected=resource.filter;
+  if(!Array.isArray(expected)||expected.some(name=>/[*?!]/.test(name)))throw Error('Desktop runtime requires an explicit file allowlist: '+resource.to);
+  const actual=await listRuntimeFiles(join(directory,...resources[target],resource.to));
+  if(JSON.stringify(actual)!==JSON.stringify([...expected].sort()))throw Error('Unexpected or missing files in '+resource.to+': '+actual.join(', '));
  }
  const manifest = [];
  for (const suffix of suffixes[target]) {
