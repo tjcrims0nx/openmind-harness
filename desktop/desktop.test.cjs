@@ -64,8 +64,22 @@ test('durable checkpoint retains authorization and rejects insecure storage',()=
  assert.match(main,/openSync\(temporary,'wx',0o600\)/);
  assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
  assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
- assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*persistChatCheckpoint\(snapshot\)/);
+ assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*reportCheckpointPersistence\(persistChatCheckpoint\(snapshot\)\)/);
  assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
  assert.match(main,/checkpointBlocked=true/);
  assert.match(main,/restoreChatCheckpoint\(\);\s*menu\(\)/);
+});
+
+test('checkpoint failure warns once until durable writes recover',async()=>{
+ const vm=require('node:vm');
+ const source=main.slice(main.indexOf('let checkpointWarningShown=false;'),main.indexOf('function checkpointPath()'));
+ const warnings=[];
+ const context={windowRef:{isDestroyed:()=>false},dialog:{showMessageBox:async(_window,options)=>{warnings.push(options);}},console};
+ vm.createContext(context);
+ vm.runInContext(source,context);
+ for(const durable of [true,false,false,true,false])context.reportCheckpointPersistence(durable);
+ assert.equal(warnings.length,2);
+ assert.equal(warnings[0].type,'warning');
+ assert.match(warnings[0].message,/memory only/);
+ assert.match(warnings[0].detail,/may be lost/);
 });
