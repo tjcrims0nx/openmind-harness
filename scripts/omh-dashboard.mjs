@@ -244,14 +244,19 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
       catch{return send(400,'Invalid evidence request');}
       if(Object.keys(body).sort().join(',')!=='arguments,tool'||typeof body.tool!=='string')
         return send(400,'Invalid evidence request');
+      const controller=new AbortController();
+      const cancelCall=()=>{if(!response.writableEnded)controller.abort();};
+      response.once('close',cancelCall);
+      if(response.destroyed)cancelCall();
       try{
-        const data=await evidence.callEvidence(body.tool,body.arguments,{authorize:()=>adminEnabled&&safeEqual(request.headers['x-omh-admin-token'],adminToken)});
-        return send(200,JSON.stringify(data),'application/json; charset=utf-8');
+        const data=await evidence.callEvidence(body.tool,body.arguments,{signal:controller.signal,authorize:()=>adminEnabled&&safeEqual(request.headers['x-omh-admin-token'],adminToken)});
+        if(!response.destroyed)return send(200,JSON.stringify(data),'application/json; charset=utf-8');
       }catch(error){
+        if(response.destroyed)return;
         if(error.code==='EVIDENCE_INVALID')return send(400,'Invalid evidence tool or arguments');
         if(error.code==='EVIDENCE_DENIED')return send(403,'Evidence call not authorized');
         return send(503,'Evidence query unavailable');
-      }
+      }finally{response.off('close',cancelCall);}
     }
     if (request.method === 'POST' && ['/api/tasks/cancel','/api/tasks/retry','/api/schedules/pause','/api/plugins/disable','/api/skills/reject','/api/schedules/resume','/api/plugins/enable','/api/skills/accept','/api/plugins/omjb/retry','/api/plugins/omjb/enable','/api/plugins/omjb/disable'].includes(request.url)) {
       const port=server.address().port;
@@ -418,7 +423,12 @@ if (isMainModule(import.meta)) {
   const port = Number(process.env.OMH_DASHBOARD_PORT ?? 4177);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('Invalid OMH dashboard port');
   try{
-    const {server}=await startDashboardServer(state,{port});
+    // Only the desktop launcher selects the pinned standalone SDK bundle.
+    const desktop=process.env.ELECTRON_RUN_AS_NODE==='1'&&process.env.OMH_DESKTOP_PINNED_MCP==='1';
+    const evidenceMcp=desktop?new EvidenceMcpClient({
+      bridgeFactory:(await import(new URL('../desktop/bridge-sdk/dist/bridge.mjs',import.meta.url).href)).connectSupervisedBridge
+    }):undefined;
+    const {server}=await startDashboardServer(state,{port,evidenceMcp});
     console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
   }catch(error){
     // Report a startup failure cleanly: a raw stack trace hides the

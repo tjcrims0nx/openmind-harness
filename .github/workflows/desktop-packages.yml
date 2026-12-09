@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, test/desktop-pinned-mcp-sdk]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
@@ -45,6 +45,12 @@ jobs:
           node-version: '24'
       - name: Install desktop build tooling
         run: npm install --no-audit --no-fund
+      - name: Build pinned desktop MCP bridge
+        working-directory: desktop
+        run: |
+          npm --prefix bridge-sdk ci --no-audit --no-fund
+          npm --prefix bridge-sdk run build
+          node --test bridge-sdk/bridge-integration.test.mjs
       - name: Build OpenUI
         working-directory: frontend-next
         run: |
@@ -123,6 +129,7 @@ jobs:
           $token = [Convert]::ToHexString($bytes)
           Write-Output "::add-mask::$token"
           $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_PACKAGE_SHA256 = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
@@ -143,6 +150,7 @@ jobs:
             $e = Get-Content $path -Raw | ConvertFrom-Json
             $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
             if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            if (!$e.installedCallCancellation -or $e.bridgeRevision -ne '39b0f9a8d9872077524c5c99e5721aba1deff367' -or $e.commitSha -ne $env:GITHUB_SHA -or $e.packageSha256 -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Pinned bridge provenance or cancellation missing' }
             if ($e.auditedEvidenceCalls -ne 5 -or $e.auditEventsAdded -ne 17 -or -not $e.invalidArgumentsDenied -or -not $e.unauthorizedCallsDenied) { throw "Audited MCP tool acceptance failed on $launch" }
             $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
             if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
@@ -196,6 +204,7 @@ jobs:
           PY
           export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
           echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
           export OMH_DESKTOP_MCP_ACCEPTANCE=1
           for launch in first restart; do
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
@@ -213,6 +222,9 @@ jobs:
               e=json.load(f)
           assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
           assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          import os
+          assert e['installedCallCancellation'] and e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
+          assert e['commitSha']==os.environ['GITHUB_SHA'] and e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
           assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
           pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
           assert all(p>0 for p in pids) and len(set(pids))==3
@@ -254,6 +266,12 @@ jobs:
           node-version: '24'
       - name: Install desktop dependencies
         run: npm install --no-audit --no-fund
+      - name: Build pinned desktop MCP bridge
+        working-directory: desktop
+        run: |
+          npm --prefix bridge-sdk ci --no-audit --no-fund
+          npm --prefix bridge-sdk run build
+          node --test bridge-sdk/bridge-integration.test.mjs
       - name: Build OpenUI
         working-directory: frontend-next
         run: |

@@ -1,6 +1,6 @@
 // Derived from Blackfrost-AI's authorized-evidence.mjs at 92925a476328295470eb34c751102a696778e098.
-// Host adapter: retain OMH's existing supervised stdio transport, no SDK
-// child or general-purpose tool execution. Apache-2.0 attribution in bridge-audit/.
+// Host adapter: preserve one supervised child and the existing journal schema,
+// including when desktop selects the pinned SDK. Apache-2.0 credit in bridge-audit/.
 import {randomUUID} from 'node:crypto';
 import {mkdir,lstat,realpath,stat} from 'node:fs/promises';
 import {dirname,join,isAbsolute} from 'node:path';

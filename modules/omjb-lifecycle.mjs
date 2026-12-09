@@ -108,7 +108,7 @@ export function evidenceChildEnvironment(parent=process.env,registration={},plat
 }
 
 export class EvidenceMcpClient{
- constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console}={}){
+ constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console,bridgeFactory=null}={}){
   this.configPath=configPath;
   this.ownerId=evidenceOwnerId(configPath);
   this.pidFile=pidFile??join(dirname(configPath),'omh-evidence-mcp.pid');
@@ -118,6 +118,8 @@ export class EvidenceMcpClient{
   this.pingIntervalMs=pingIntervalMs;
   this.rpcTimeoutMs=rpcTimeoutMs;
   this.logger=logger;
+  this.bridgeFactory=bridgeFactory;
+  this.bridge=null;
   this.child=null;
   this.nextId=1;
   this.pending=new Map();
@@ -142,7 +144,7 @@ export class EvidenceMcpClient{
  status(){
   return {name:EVIDENCE_NAME,enabled:this.enabled,connected:this.connected,state:this.state,
    restarts:this.restarts,lastError:this.lastError,lastPingAt:this.lastPingAt,
-   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid};
+   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,...(this.bridge?{bridgeRevision:this.bridge.revision}: {})};
  }
  async start(){
   if(this.starting||this.state==='connected')return this.status();
@@ -175,7 +177,7 @@ export class EvidenceMcpClient{
  }
  // Trusted host only: this is not a model-facing tool. Keep the existing
  // process lifecycle and dispatch through its one connected child.
- async callEvidence(name,args,{authorize}={}){
+ async callEvidence(name,args,{authorize,signal}={}){
   const child=this.child;
   if(!child||!this.connected||this.stopping)throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
   return runAuthorizedEvidence({configPath:this.configPath,database:this.dbPath,name,args,authorize,
@@ -183,6 +185,8 @@ export class EvidenceMcpClient{
     const {entry,managed}=await readEvidenceRegistration(this.configPath);
     if(!managed||entry?.enabled!==true||JSON.stringify(entry.command)!==JSON.stringify(this.entry?.command)||entry.environment?.OMJB_DB_PATH!==this.dbPath||this.child!==child||!this.connected||this.stopping)
      throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
+    signal?.throwIfAborted();
+    if(this.bridge)return this.bridge.call(tool,snapshot,{signal,timeout:this.rpcTimeoutMs});
     return this.#request('tools/call',{name:tool,arguments:snapshot});
    }});
  }
@@ -294,7 +298,7 @@ export class EvidenceMcpClient{
   // later start can prove ownership before sending a termination signal.
   if(this.pid!==null)await writeFile(this.pidFile,`${this.pid}\n${this.ownerId}\n`,{mode:0o600}).catch(()=>{});
   this.buffer='';
-  this.child.stdout.on('data',chunk=>this.#onData(chunk));
+  if(!this.bridgeFactory)this.child.stdout.on('data',chunk=>this.#onData(chunk));
   this.child.stderr.on('data',chunk=>this.logger?.error?.('OMJB evidence MCP:',String(chunk).trim()));
   this.child.on('error',error=>{
    if(this.stopping)return;
@@ -347,6 +351,14 @@ export class EvidenceMcpClient{
   });
  }
  async #initialize(){
+  if(this.bridgeFactory){
+   const child=this.child;
+   const bridge=await this.bridgeFactory(child,{timeout:this.rpcTimeoutMs});
+   if(child!==this.child||this.stopping){await bridge.close();throw Error('Evidence MCP disconnected');}
+   this.bridge=bridge;
+   this.tools=[...bridge.tools];
+   return;
+  }
   const init=await this.#request('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'openmind-harness',version:'0.1.0'}});
   if(init?.serverInfo?.name!=='openmind-jailbreak-lab-evidence')throw new Error('Unexpected evidence MCP server identity');
   const names=new Set();
@@ -381,7 +393,8 @@ export class EvidenceMcpClient{
    if(this.pingInFlight)return;
    this.pingInFlight=true;
    try{
-    await this.#request('ping');
+    if(this.bridge)await this.bridge.ping(this.rpcTimeoutMs);
+    else await this.#request('ping');
     this.lastPingAt=new Date().toISOString();
     // A healthy heartbeat clears the consecutive-failure count, so an
     // occasional crash is retried while a crash loop still hits the bound.
@@ -418,6 +431,7 @@ export class EvidenceMcpClient{
   this.restartTimer.unref?.();
  }
  #cleanupChild(){
+  if(this.bridge){void this.bridge.close().catch(()=>{});this.bridge=null;}
   if(this.child){this.child.removeAllListeners();this.child=null;}
   this.pid=null;
   for(const {reject,timer} of this.pending.values()){clearTimeout(timer);reject(new Error('Evidence MCP disconnected'));}

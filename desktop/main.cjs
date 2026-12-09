@@ -142,7 +142,7 @@ function startRuntime(){
  if(!existsSync(dashboard))throw Error('Bundled OMH dashboard entry is missing');
  const workspace=process.env.OMH_WORKSPACE||join(app.getPath('userData'),'workspace');
  mkdirSync(workspace,{recursive:true});
- const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1'};
+ const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1',OMH_DESKTOP_PINNED_MCP:'1'};
  // The Electron binary can run its bundled Node runtime as an isolated child.
  // No shell or external remote host is used.
  runtime=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
@@ -318,6 +318,7 @@ function createWindow({recovery=false}={}){
      const before=await status();
      assert.equal(before.connected,true);
      assert.equal(before.state,'connected');
+     assert.equal(before.bridgeRevision,'39b0f9a8d9872077524c5c99e5721aba1deff367','Installed desktop must use the pinned standalone MCP SDK client');
      assert.deepEqual([...before.tools].sort(),['omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status']);
      assert.ok(Number.isInteger(before.pid)&&before.pid>0);
      assert.equal((await fetch(dashboardURL+'/classic')).status,404);
@@ -468,6 +469,50 @@ function createWindow({recovery=false}={}){
      assert.ok(!rawAudit.includes('unexpected'),'Audit contains unexpected argument marker');
      assert.equal((await status()).pid,uiEnabled.pid,'Evidence calls must not create a second server');
      console.log('OMH CI installed audited MCP tool acceptance passed (five real read-only tools)');
+     // Exercise cancellation across the real packaged dashboard and the
+     // pinned SDK transport while the SQLite subprocess cannot return.
+     const python=process.env.OMJB_PYTHON;
+     const db=process.env.OMJB_DB_PATH;
+     assert.ok(python&&db,'Installed cancellation fixture is required');
+     const locker=spawn(python,['-u','-c',
+      'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',db],
+      {stdio:['pipe','pipe','pipe'],windowsHide:true});
+     const lockerExit=new Promise(resolve=>{locker.once('close',resolve);locker.once('error',()=>resolve(-1));});
+     const waitForAudit=async(count)=>{
+      const deadline=Date.now()+4000;
+      do{
+       const raw=await readFile(auditPath,'utf8');
+       if(raw.endsWith('\n')&&verifyJournal(raw).count>=count)return raw;
+       await new Promise(resolve=>setTimeout(resolve,20));
+      }while(Date.now()<deadline);
+      throw Error('Installed SDK cancellation audit did not advance');
+     };
+     try{
+      let lockOutput='';
+      locker.stdout.on('data',chunk=>{lockOutput+=chunk;});
+      const lockDeadline=Date.now()+4000;
+      while(lockOutput.trim()!=='locked'&&Date.now()<lockDeadline&&locker.exitCode===null)
+       await new Promise(resolve=>setTimeout(resolve,20));
+      assert.equal(lockOutput.trim(),'locked','Unable to acquire SQLite test lock');
+      const controller=new AbortController();
+      const result=fetch(dashboardURL+'/api/plugins/omjb/call',{
+       method:'POST',headers:validHeaders,signal:controller.signal,body:JSON.stringify({tool:'omjb_status',arguments:{}})
+      }).then(async r=>{await r.arrayBuffer();return r.status;},e=>e.name);
+      try{await waitForAudit(auditState.count+2);}finally{controller.abort();}
+      assert.equal(await result,'AbortError');
+      const afterCancel=await waitForAudit(auditState.count+3);
+      assert.deepEqual(afterCancel.trimEnd().split('\n').slice(auditState.count).map(l=>JSON.parse(l).event.phase),['attempted','permitted','transport_error']);
+      assert.equal((await status()).pid,uiEnabled.pid,'In-flight cancellation must not restart the MCP server');
+      locker.stdin.end('\n');
+      assert.equal(await lockerExit,0);
+     }finally{if(locker.exitCode===null&&locker.signalCode===null)locker.kill();await lockerExit;}
+     const recoveredCall=await callEvidence('omjb_status',{});
+     assert.equal(recoveredCall.status,200);
+     assert.ok(calls[0][2](await recoveredCall.json()));
+     assert.equal(verifyJournal(await readFile(auditPath,'utf8')).count,auditState.count+6);
+     assert.equal((await status()).pid,uiEnabled.pid);
+     console.log('OMH CI installed pinned SDK cancelled an in-flight real MCP call without reconnecting');
+
 
      // Reached only after both process.kill(pid,0) ESRCH assertions above,
      // so both superseded MCP processes are proven terminated, not merely
@@ -475,7 +520,7 @@ function createWindow({recovery=false}={}){
      // exact candidate and installer; they are null when the launcher did
      // not supply them (Electron-from-source runs have no package hash).
      await writeFile(join(folder,'mcp-acceptance.json'),JSON.stringify({
-      connected:true,
+      connected:true,bridgeRevision:before.bridgeRevision,installedCallCancellation:true,
       tools:[...after.tools].sort(),
       initialPid:before.pid,reconnectedPid:after.pid,enabledPid:enabled.pid,
       pidsPositiveDistinct:Number.isInteger(before.pid)&&before.pid>0&&Number.isInteger(after.pid)&&after.pid>0&&Number.isInteger(enabled.pid)&&enabled.pid>0&&before.pid!==after.pid&&after.pid!==enabled.pid&&before.pid!==enabled.pid,

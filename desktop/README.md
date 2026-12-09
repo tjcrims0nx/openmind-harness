@@ -33,6 +33,8 @@ npm install
 npm run build
 cd ../desktop
 npm install
+npm --prefix bridge-sdk ci
+npm --prefix bridge-sdk run build
 npm start
 ```
 
@@ -90,3 +92,20 @@ reports a legacy audit journal, close all Harness processes and run the bundled
 `migrate-evidence-audit.mjs --offline` from the same scripts directory before retrying
 provisioning. Do not delete the old journal. Provisioning does not enable the plugin.
 Relaunch the app, open **Plugins**, and select **Enable** with your local administrator token.
+
+### Isolated pinned MCP integration candidate
+
+This branch builds a desktop-only SDK client from the transport design in
+[`omh-mcp-bridge@39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367).
+The SDK version and transitive dependencies are locked in
+`bridge-sdk/package-lock.json`. The SDK attaches to the existing supervised
+stdio child; it does not launch a second server, expose tools to models, or
+introduce a remote listener. The installer-managed profile, administrator and
+Origin/CSRF requirements, five-tool read-only boundary, and Blackfrost-AI’s
+[Apache-2.0 audit implementation and attribution](../modules/bridge-audit/UPSTREAM.md)
+remain intact. Portable and mobile runtimes do not select this SDK client.
+
+Closing a local authorized request sends an SDK cancellation notification
+to the same child. CI tests it with an actual SQLite lock and confirms
+authorization, journal integrity, reconnect, unchanged evidence, and pinned
+revision/package hashes in both installed apps.

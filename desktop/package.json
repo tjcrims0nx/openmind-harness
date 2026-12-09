@@ -29,6 +29,11 @@
     ],
     "extraResources": [
       {
+        "from": "../desktop/bridge-sdk/dist",
+        "to": "omh-runtime/desktop/bridge-sdk/dist",
+        "filter": ["bridge.mjs", "THIRD-PARTY-NOTICES.txt"]
+      },
+      {
         "from": "../plugins/omjb-mcp",
         "to": "omh-runtime/plugins/omjb-mcp",
         "filter": [
