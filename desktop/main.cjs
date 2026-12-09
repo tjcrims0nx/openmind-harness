@@ -239,6 +239,16 @@ function createWindow({recovery=false}={}){
     // Use actual Electron content dimensions, not a browser-only viewport.
     // Resizing must leave the complete composer, heading and unsent draft usable.
     const layoutAssert=require('node:assert/strict');
+    // Exercise Chromium's real permission query and request paths in the workspace.
+    const permissionEvidence=await windowRef.webContents.executeJavaScript(`(async()=>{
+     const before=await navigator.permissions.query({name:'geolocation'});
+     const request=await new Promise(resolve=>navigator.geolocation.getCurrentPosition(
+      ()=>resolve('granted'),error=>resolve(error.code===1?'denied':'error:'+error.code),{timeout:5000}));
+     const after=await navigator.permissions.query({name:'geolocation'});
+     return {before:before.state,request,after:after.state};
+    })()`);
+    layoutAssert.deepEqual(permissionEvidence,{before:'denied',request:'denied',after:'denied'},'Workspace permissions must fail closed');
+    console.log('OMH CI real Chromium permission query and request denial passed');
     const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
      const visible=(selector,clipSelector)=>{
       const el=document.querySelector(selector);
