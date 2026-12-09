@@ -37,14 +37,38 @@ async function main() {
   try {
     const page = await launch();
     await page.locator('#chat-provider').selectOption('gemini');
-    const prompt = 'Reply with exactly the word ORBIT.';
+    const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
+    const responseEvent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat', {timeout: 90000});
     await page.locator('#message').fill(prompt);
     await page.locator('.composer button[type=submit]').click();
+    const response = await responseEvent;
+    assert.ok(response.ok(), 'Live provider request failed');
+    assert.match(response.headers()['content-type'] || '', /^application\/x-ndjson\b/, 'Not a streaming response');
+    const partialHandle = await page.waitForFunction(() => {
+      const text = document.querySelector('.message.assistant > div')?.textContent?.trim();
+      return text && Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop') ? text : false;
+    }, null, {timeout: 90000});
+    const partial = await partialHandle.jsonValue();
+    await partialHandle.dispose();
+    assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
+    assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
     await page.waitForFunction(() => document.querySelector('.notice')?.textContent?.startsWith('Response from '), null, { timeout: 90000 });
     assert.equal(await page.locator('.message.user').count(), 1);
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('.message.user p').innerText(), prompt);
     assert.match(await page.locator('.message.assistant > div').innerText(), /\bORBIT\b/i);
+    const reply = await page.locator('.message.assistant > div').innerText();
+    assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
+    const cancelPrompt = 'Write 200 numbered paragraphs about astronomy.';
+    await page.locator('#message').fill(cancelPrompt);
+    await page.locator('.composer button[type=submit]').click();
+    const stop = page.getByRole('button', {name:'Stop', exact:true});
+    await stop.waitFor({timeout: 30000});
+    await page.waitForFunction(() => document.querySelectorAll('.message.assistant').length === 2, null, {timeout: 90000});
+    await stop.click();
+    await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout: 15000});
+    assert.equal(await page.locator('.message.assistant').count(), 1);
+    assert.equal(await page.locator('#message').inputValue(), cancelPrompt);
     const draft = 'Unsaved live-chat test draft';
     await page.locator('#message').fill(draft);
     await page.waitForFunction(draft => window.omhDesktopChat.read()?.draft === draft, draft);
@@ -55,22 +79,24 @@ async function main() {
     });
     assert.equal(await page.locator('#message').inputValue(), draft);
     assert.equal(await page.locator('#chat-provider').inputValue(), 'gemini');
-    assert.ok(!(await page.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed in UI/checkpoint');
+    assert.ok(!(await page.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText + JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).includes(key), 'Credential exposed in UI/checkpoint');
     await page.screenshot({ path: join(output, 'live-chat-renderer-reload.png') });
     await app.close(); app = null;
     const restarted = await launch();
-    // The existing checkpoint is process-memory only; explicitly document
-    // this limitation rather than reporting durable persistence as a pass.
-    assert.equal(await restarted.locator('.message').count(), 0);
-    assert.equal(await restarted.locator('#message').inputValue(), '');
+    await restarted.waitForFunction(() => document.querySelectorAll('.message').length === 2, null, {timeout: 15000});
+    assert.equal(await restarted.locator('.message.user p').innerText(), prompt);
+    assert.equal(await restarted.locator('.message.assistant > div').innerText(), reply);
+    assert.equal(await restarted.locator('#message').inputValue(), draft);
+    assert.equal(await restarted.locator('#chat-provider').inputValue(), 'gemini');
+    assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
     await restarted.screenshot({ path: join(output, 'full-restart.png') });
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, liveProvider: 'gemini', liveReplyRendered: true,
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: false, credentialAbsentFromUiAndCheckpoint: true
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true
     }, null, 2));
-    console.log('PASS: installed OpenUI live Gemini reply, renderer reload recovery and fresh process restart; durable persistence not implemented.');
+    console.log('PASS: installed OpenUI real Gemini incremental stream, cancellation, credential isolation and durable restart.');
   } finally {
     if (app) await app.close();
     await rm(root, { recursive: true, force: true });
