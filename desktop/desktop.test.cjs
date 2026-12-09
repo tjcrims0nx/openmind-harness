@@ -55,3 +55,17 @@ test('chat is the default dashboard screen with provider selection',()=>{
  assert.ok(!existsSync(join(root,'dashboard','index.html')),'legacy dashboard/index.html must not exist');
  assert.ok(!existsSync(join(root,'dashboard','dashboard.js')),'legacy dashboard/dashboard.js must not exist');
 });
+
+test('durable checkpoint retains authorization and rejects insecure storage',()=>{
+ assert.match(main,/safeStorage\.isEncryptionAvailable\(\)/);
+ assert.match(main,/getSelectedStorageBackend\(\)!=='basic_text'/);
+ assert.match(main,/safeStorage\.encryptString\(JSON\.stringify\(snapshot\)\)/);
+ assert.match(main,/safeStorage\.decryptString\(readFileSync\(path\)\)/);
+ assert.match(main,/openSync\(temporary,'wx',0o600\)/);
+ assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
+ assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
+ assert.match(main,/accepted=persistChatCheckpoint\(snapshot\);\s*if\(accepted\)chatCheckpoint=snapshot/);
+ assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
+ assert.match(main,/checkpointBlocked=true/);
+ assert.match(main,/restoreChatCheckpoint\(\);\s*menu\(\)/);
+});
