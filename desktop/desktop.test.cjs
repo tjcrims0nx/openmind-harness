@@ -83,3 +83,30 @@ test('checkpoint failure warns once until durable writes recover',async()=>{
  assert.match(warnings[0].message,/memory only/);
  assert.match(warnings[0].detail,/may be lost/);
 });
+
+test('native desktop resource allowlists contain every static local runtime import',()=>{
+ const {posix}=require('node:path');
+ const resources=config.build.extraResources.filter(x=>x.to!=='omh-runtime/frontend-next/dist');
+ const allowed=new Set();
+ for(const resource of resources){
+  assert.ok(Array.isArray(resource.filter)&&resource.filter.length);
+  for(const file of resource.filter){
+   assert.doesNotMatch(file,/[*?!]/,'runtime allowlist must be explicit');
+   const path=posix.join(resource.from.replace(/^\.\.\//,''),file);
+   assert.ok(existsSync(join(root,path)),'missing allowlisted resource '+path);
+   allowed.add(path);
+  }
+ }
+ for(const path of allowed){
+  if(!path.endsWith('.mjs'))continue;
+  const source=readFileSync(join(root,path),'utf8');
+  for(const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\()\s*['"](\.[^'"]+)['"]/g)){
+   const dependency=posix.normalize(posix.join(posix.dirname(path),match[1]));
+   assert.ok(allowed.has(dependency),path+' imports unpackaged '+dependency);
+  }
+ }
+ for(const path of ['modules/bridge-audit/LICENSE','modules/bridge-audit/UPSTREAM.md','scripts/migrate-evidence-audit.mjs','scripts/provision-native-evidence.mjs'])
+  assert.ok(allowed.has(path),'required migration or attribution resource missing');
+ for(const path of ['modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs'])
+  assert.ok(!allowed.has(path),'retired code must not be bundled');
+});
