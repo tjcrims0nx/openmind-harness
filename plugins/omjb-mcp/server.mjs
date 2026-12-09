@@ -36,16 +36,17 @@ function checkArgs(name,args){
  }
  return args;
 }
-export function queryEvidence(name,args={},signal){
+export function startEvidenceQuery(name,args={},signal){
  const valid=checkArgs(name,args);
  if(!process.env.OMJB_DB_PATH)
-  return Promise.resolve({configured:false,note:'Set OMJB_DB_PATH to an existing OpenMind Jailbreak Lab SQLite database.'});
+  return {child:null,result:Promise.resolve({configured:false,note:'Set OMJB_DB_PATH to an existing OpenMind Jailbreak Lab SQLite database.'})};
  const [cmd,makeArgs]=COMMANDS[name],numbers=makeArgs(valid);
  const python=process.env.OMJB_PYTHON||'python3';
  // No shell, no user-supplied command or path arguments. The Python helper
  // opens only the operator-configured SQLite file with mode=ro.
- return new Promise((resolve,reject)=>{
-  execFile(python,['-I',PY_QUERY,cmd,...numbers.map(String)],
+ let child;
+ const result=new Promise((resolve,reject)=>{
+  child=execFile(python,['-I',PY_QUERY,cmd,...numbers.map(String)],
    {signal,timeout:4000,maxBuffer:32768,windowsHide:true,env:{PATH:process.env.PATH||'',SYSTEMROOT:process.env.SYSTEMROOT||'',OMJB_DB_PATH:process.env.OMJB_DB_PATH||''}},
    (err,stdout)=>{
     try{
@@ -56,6 +57,13 @@ export function queryEvidence(name,args={},signal){
     }catch(error){reject(error);}
    });
  });
+ // execFile's abort callback may fire before the OS child has exited.
+ // Hold the active request slot until the actual process closes.
+ const closed=child?new Promise(resolve=>child.once('close',resolve)):Promise.resolve();
+ return {child,result:result.then(async value=>{await closed;return value;},async error=>{await closed;throw error;})};
+}
+export function queryEvidence(name,args={},signal){
+ return startEvidenceQuery(name,args,signal).result;
 }
 export async function handleRPC(msg,signal){
  if(!msg||msg.jsonrpc!=='2.0'||typeof msg.method!=='string'||!Object.hasOwn(msg,'id'))return null;
