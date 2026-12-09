@@ -868,3 +868,49 @@ test('real MCP cancellation suppresses a blocked SQLite response and preserves s
  assert.equal(await serverExit,0);
  assert.equal(responses.some(r=>r.id===2),false,'Cancelled query must not return a response');
 });
+
+test('real query abort waits for Python subprocess termination while SQLite remains locked', {timeout:15000},async t=>{
+ const {startEvidenceQuery}=await import('../plugins/omjb-mcp/server.mjs');
+ const f=await fixture();
+ let python;
+ for(const candidate of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python required for real cancellation test');
+ const previous=Object.fromEntries(['OMJB_DB_PATH','OMJB_PYTHON'].map(k=>[k,process.env[k]]));
+ Object.assign(process.env,{OMJB_DB_PATH:f.db,OMJB_PYTHON:python});
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER); CREATE TABLE results(id INTEGER);"); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const lockerExit=new Promise(resolve=>locker.once('close',resolve));
+ const controller=new AbortController();
+ let query;
+ try{
+  let output='';
+  locker.stdout.on('data',chunk=>{output+=chunk;});
+  await waitFor(()=>output.includes('locked'));
+  const original=await readFile(f.db);
+  query=startEvidenceQuery('omjb_status',{},controller.signal);
+  const pid=query.child?.pid;
+  assert.ok(Number.isInteger(pid)&&pid>0);
+  assert.ok(isAlive(pid),'production Python query must start');
+  const rejected=assert.rejects(query.result,/evidence query unavailable|evidence store unavailable/);
+  controller.abort();
+  await rejected;
+  assert.equal(isAlive(pid),false,'cancelled Python subprocess must be gone before request settles');
+  assert.ok(isAlive(locker.pid),'exclusive SQLite lock must still be held');
+  locker.stdin.end('\n');
+  assert.equal(await lockerExit,0);
+  const next=startEvidenceQuery('omjb_status');
+  assert.deepEqual(await next.result,{configured:true,runs:0,observations:0,read_only:true});
+  assert.equal(isAlive(next.child.pid),false);
+  assert.deepEqual(await readFile(f.db),original,'read-only queries must not modify the database');
+ }finally{
+  controller.abort();
+  if(query)await query.result.catch(()=>{});
+  if(locker.exitCode===null)locker.kill();
+  await lockerExit;
+  for(const [k,v] of Object.entries(previous)){if(v===undefined)delete process.env[k];else process.env[k]=v;}
+  await f.cleanup();
+ }
+});
