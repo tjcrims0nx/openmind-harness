@@ -75,6 +75,11 @@ jobs:
           node-version: '22'
       - name: Portable module tests
         run: node --test modules/doctor.test.mjs modules/mcp.test.mjs modules/mcp-stdio.test.mjs modules/smart-router.test.mjs modules/runtime-health.test.mjs modules/task-queue.test.mjs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify real MCP cancellation and Python process termination on Windows
+        run: node --test modules/omjb-cancellation.test.mjs
       - name: Verify runtime status and diagnostics
         run: |
           node scripts/omh-runtime.mjs status
