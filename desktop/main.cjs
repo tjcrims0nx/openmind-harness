@@ -1,10 +1,11 @@
 'use strict';
 // OpenMind Harness — cross-platform desktop shell.
 // Only the bundled 127.0.0.1 dashboard is loaded into the renderer.
-const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain}=require('electron');
+const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain,safeStorage}=require('electron');
 const {spawn}=require('node:child_process');
+const {randomUUID}=require('node:crypto');
 const {join,resolve}=require('node:path');
-const {mkdirSync,existsSync,rmSync}=require('node:fs');
+const {mkdirSync,existsSync,rmSync,openSync,closeSync,fsyncSync,writeFileSync,readFileSync,renameSync,lstatSync,unlinkSync}=require('node:fs');
 const {writeFile,readFile}=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {createInterface}=require('node:readline');
@@ -14,9 +15,50 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
-// Deliberately process-memory only: no transcript files, tokens or provider
-// credentials are stored. The snapshot is discarded on application exit.
+// Checkpoints belong to the Electron profile, not the transient runtime port.
 let chatCheckpoint=null;
+let checkpointBlocked=false;
+function checkpointPath(){return join(app.getPath('userData'),'chat-checkpoint.v1');}
+function checkpointEncryptionAvailable(){
+ return safeStorage.isEncryptionAvailable() &&
+  (process.platform!=='linux'||safeStorage.getSelectedStorageBackend()!=='basic_text');
+}
+function restoreChatCheckpoint(){
+ try{
+  const path=checkpointPath();
+  const info=lstatSync(path);
+  if(!info.isFile()||info.nlink!==1||info.size>16000000)throw Error('Invalid checkpoint file');
+  if(!checkpointEncryptionAvailable())throw Error('Secure storage unavailable');
+  const snapshot=validatedChatCheckpoint(JSON.parse(safeStorage.decryptString(readFileSync(path))));
+  if(snapshot===null)throw Error('Invalid checkpoint');
+  chatCheckpoint=snapshot;
+ }catch(error){
+  if(error.code!=='ENOENT'){
+   checkpointBlocked=true;
+   console.error('OMH checkpoint restore failed; existing file preserved');
+  }
+ }
+}
+function persistChatCheckpoint(snapshot){
+ if(checkpointBlocked||!checkpointEncryptionAvailable())return false;
+ const path=checkpointPath(),temporary=path+'.'+randomUUID()+'.tmp';
+ let fd;
+ try{
+  const encrypted=safeStorage.encryptString(JSON.stringify(snapshot));
+  fd=openSync(temporary,'wx',0o600);
+  writeFileSync(fd,encrypted);
+  fsyncSync(fd);
+  closeSync(fd);fd=undefined;
+  renameSync(temporary,path);
+  return true;
+ }catch{
+  console.error('OMH checkpoint persistence failed');
+  return false;
+ }finally{
+  if(fd!==undefined)try{closeSync(fd);}catch{}
+  try{unlinkSync(temporary);}catch{}
+ }
+}
 function isWorkspaceSender(event){
  const target=windowRef;
  if(quitting||!dashboardURL||!target||target.isDestroyed()||event.sender!==target.webContents)return false;
@@ -61,8 +103,8 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
  if(isWorkspaceSender(event)){
   const snapshot=validatedChatCheckpoint(value);
   if(snapshot!==null){
-   chatCheckpoint=snapshot;
-   accepted=true;
+   accepted=persistChatCheckpoint(snapshot);
+   if(accepted)chatCheckpoint=snapshot;
   }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
@@ -538,6 +580,7 @@ app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
 app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
 app.whenReady().then(()=>{
  app.setAppUserModelId('app.openmind.harness.desktop');
+ restoreChatCheckpoint();
  menu();
  createWindow();
  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
