@@ -115,3 +115,67 @@ test('real query abort waits for Python subprocess termination while SQLite rema
   await f.cleanup();
  }
 });
+
+test('real MCP bounds concurrent SQLite queries and remains responsive at capacity', {timeout:20000},async()=>{
+ const f=await fixture();
+ const python=pythonExecutable();
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER); CREATE TABLE results(id INTEGER);"); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const lockerExit=new Promise(resolve=>locker.once('close',resolve));
+ let server,serverExit;
+ try{
+  let output='';
+  locker.stdout.on('data',chunk=>{output+=chunk;});
+  await waitFor(()=>output.includes('locked'));
+  const original=await readFile(f.db);
+  server=spawn(process.execPath,[serverPath],{stdio:['pipe','pipe','pipe'],windowsHide:true,env:{...process.env,OMJB_DB_PATH:f.db,OMJB_PYTHON:python}});
+  serverExit=new Promise(resolve=>server.once('close',resolve));
+  const responses=[];
+  let buffer='';
+  server.stdout.on('data',chunk=>{
+   buffer+=chunk;
+   let i;
+   while((i=buffer.indexOf('\n'))>=0){
+    const line=buffer.slice(0,i);buffer=buffer.slice(i+1);
+    if(line.trim())responses.push(JSON.parse(line));
+   }
+  });
+  const send=msg=>server.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
+  const call=id=>({jsonrpc:'2.0',id,method:'tools/call',params:{name:'omjb_status',arguments:{}}});
+  send({id:1,method:'initialize',params:{protocolVersion:'2025-11-25'}});
+  await waitFor(()=>responses.some(r=>r.id===1));
+  // Write the entire batch together while the real database is locked.
+  server.stdin.write([2,3,4,5,6].map(id=>JSON.stringify(call(id))).join('\n')+'\n');
+  send({id:7,method:'ping'});
+  await waitFor(()=>responses.some(r=>r.id===6)&&responses.some(r=>r.id===7));
+  assert.deepEqual(responses.find(r=>r.id===6).error,{code:-32000,message:'Evidence server busy; retry later'});
+  assert.deepEqual(responses.find(r=>r.id===7).result,{});
+  assert.equal(responses.some(r=>[2,3,4,5].includes(r.id)),false,'locked queries must still be pending');
+  for(const requestId of [2,3,4,5])send({method:'notifications/cancelled',params:{requestId}});
+  locker.stdin.end('\n');
+  assert.equal(await lockerExit,0);
+  // A cancelled request keeps its slot until its subprocess exits. Poll with
+  // distinct IDs; an overload reply is acceptable only during that cleanup.
+  let success;
+  for(let id=8;id<28;id++){
+   send(call(id));
+   await waitFor(()=>responses.some(r=>r.id===id));
+   const reply=responses.find(r=>r.id===id);
+   if(reply.result){success=reply.result;break;}
+   assert.equal(reply.error?.code,-32000);
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  assert.ok(success,'server must recover after cancellation');
+  assert.equal(success.isError,false);
+  assert.deepEqual(JSON.parse(success.content[0].text),{configured:true,runs:0,observations:0,read_only:true});
+  assert.deepEqual(await readFile(f.db),original);
+  server.stdin.end();
+  assert.equal(await serverExit,0);
+  assert.equal(responses.some(r=>[2,3,4,5].includes(r.id)),false);
+ }finally{
+  if(server){server.kill();await serverExit;}
+  locker.kill();await lockerExit;
+  await f.cleanup();
+ }
+});
