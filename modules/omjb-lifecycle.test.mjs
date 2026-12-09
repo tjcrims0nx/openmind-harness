@@ -796,3 +796,28 @@ test('native evidence provisioning is explicit, disabled by default and never ov
  assert.deepEqual(await readFile(f.configPath),oldConfig);
  assert.deepEqual(await readFile(f.db),oldDb);
 });
+
+
+test('real MCP timeout rejects the call, audits transport failure and leaves the bridge usable',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const c=f.client();
+ const initial=await c.start();
+ assert.equal(initial.connected,true);
+ // A zero deadline deterministically expires before the real child can
+ // complete its Python query. No substitute server or transport is used.
+ c.rpcTimeoutMs=0;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+ assert.equal(c.pending.size,0);
+ c.rpcTimeoutMs=5000;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>false}),{code:'EVIDENCE_DENIED'});
+ const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+ const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ assert.equal(verifyJournal(audit).count,5);
+ assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+  ['attempted','permitted','transport_error','attempted','denied']);
+ assert.equal(c.status().pid,initial.pid);
+ assert.equal(c.status().connected,true);
+ await c.stop();
+ assert.equal(isAlive(initial.pid),false);
+});
