@@ -122,10 +122,14 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
  '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. The last stable chat checkpoint can be restored; in-progress replies may be lost.</p></main>'
 );
+const RUNTIME_RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
+ '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>Local runtime unavailable</h1><p>Quit and restart OpenMind Harness to reconnect. The previous workspace address is no longer trusted. Your last saved chat checkpoint has not been cleared.</p></main>'
+);
 function showRendererRecovery(target){
  if(quitting||!target||target.isDestroyed())return;
- if(target.webContents.getURL()===RECOVERY_URL)return;
- void target.loadURL(RECOVERY_URL).catch(error=>{
+ const recoveryURL=dashboardURL?RECOVERY_URL:RUNTIME_RECOVERY_URL;
+ if(target.webContents.getURL()===recoveryURL)return;
+ void target.loadURL(recoveryURL).catch(error=>{
   if(!quitting&&!target.isDestroyed())showFailure('OpenUI recovery could not load: '+error.message);
  });
 }
@@ -145,23 +149,32 @@ function startRuntime(){
  const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1',OMH_DESKTOP_PINNED_MCP:'1'};
  // The Electron binary can run its bundled Node runtime as an isolated child.
  // No shell or external remote host is used.
- runtime=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
- const output=createInterface({input:runtime.stdout});
+ const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ runtime=child;
+ const output=createInterface({input:child.stdout});
  let ready=false;
  output.on('line',line=>{
   const match=/^OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)$/.exec(line);
-  if(!match||ready)return;
+  if(!match||ready||quitting||runtime!==child||child.exitCode!==null||child.signalCode!==null)return;
   ready=true;
   dashboardURL=match[1];
   retryOpenUI();
  });
- runtime.stderr.on('data',data=>process.stderr.write('[OMH] '+String(data).slice(0,2000)));
- runtime.on('error',err=>{
-  if(!quitting)showFailure('The OMH runtime could not start: '+err.message);
- });
- runtime.on('exit',(code)=>{
-  if(!quitting)showFailure('The local OMH runtime exited (code '+String(code)+').');
- });
+ child.stderr.on('data',data=>process.stderr.write('[OMH] '+String(data).slice(0,2000)));
+ const revokeRuntime=message=>{
+  if(runtime!==child)return;
+  // Revoke IPC and navigation trust before any recovery navigation. A
+  // stale loopback port can be reused by an unrelated local process.
+  runtime=null;
+  dashboardURL=undefined;
+  output.close();
+  if(quitting)return;
+  if(!ready){showFailure(message);return;}
+  console.error('OMH local runtime unavailable; workspace trust revoked');
+  showRendererRecovery(windowRef);
+ };
+ child.on('error',()=>revokeRuntime('The OMH runtime could not start.'));
+ child.on('exit',()=>revokeRuntime('The local OMH runtime exited before startup.'));
 }
 function showFailure(message){
  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR){console.error(message);app.exit(1);return;}
@@ -177,7 +190,7 @@ function recoverRenderer(contents,details,source){
  console.error('OMH renderer exited via '+source+': '+details.reason+' ('+details.exitCode+')');
  setImmediate(()=>{
   if(quitting||target.isDestroyed()||target!==windowRef)return;
-  if(contents.getURL()===RECOVERY_URL){
+  if([RECOVERY_URL,RUNTIME_RECOVERY_URL].includes(contents.getURL())){
    showFailure('OpenUI recovery renderer exited. Restart OpenMind Harness.');
    return;
   }
@@ -668,6 +681,27 @@ function createWindow({recovery=false}={}){
     assert.equal(runtime.pid,beforeRuntime,'Recovery must not restart runtime');
     assert.equal((await fetch(beforeURL+'/classic')).status,404);
     await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,chatRestored:true,draftRestored:true,recoveryAccessDenied:true,legacyRoute:404}));
+    // Source Electron acceptance: terminate the real bundled runtime, not a
+    // mock. Installed MCP acceptance above retains its existing assertions
+    // and shutdown path. Never restart a failed runtime implicitly.
+    if(!process.env.OMH_DESKTOP_MCP_ACCEPTANCE){
+     const oldChild=runtime;
+     const saved=JSON.stringify(chatCheckpoint);
+     assert.ok(oldChild&&oldChild.pid>0);
+     assert.equal(oldChild.kill(),true,'Runtime termination request failed');
+     await waitFor(()=>runtime===null&&dashboardURL===undefined&&windowRef.webContents.getURL()===RUNTIME_RECOVERY_URL&&
+      windowRef.webContents.executeJavaScript("document.querySelector('h1')?.textContent === 'Local runtime unavailable'"),
+      'Runtime exit must revoke workspace trust and show recovery');
+     assert.equal(await windowRef.webContents.executeJavaScript('window.omhDesktopChat.read()'),null);
+     assert.equal(await windowRef.webContents.executeJavaScript('window.omhDesktopChat.write('+JSON.stringify({providerId:'',draft:'unauthorized',history:[]})+')'),false);
+     retryMenu.click(retryMenu,windowRef);
+     assert.equal(runtime,null);
+     assert.equal(dashboardURL,undefined);
+     assert.equal(windowRef.webContents.getURL(),RUNTIME_RECOVERY_URL);
+     assert.equal(JSON.stringify(chatCheckpoint),saved,'Runtime exit must preserve checkpoint');
+     await writeFile(join(folder,'runtime-exit-recovery.json'),JSON.stringify({runtimeExited:true,workspaceTrustRevoked:true,checkpointPreserved:true,recoveryAccessDenied:true,noImplicitRestart:true}));
+     console.log('OMH CI real runtime exit revoked workspace trust and preserved checkpoint');
+    }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
    }catch(error){console.error('OMH screenshot capture failed:',error);app.exit(1);}
@@ -686,7 +720,7 @@ function createWindow({recovery=false}={}){
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
  if(recovery){
-  void target.loadURL(RECOVERY_URL).catch(error=>showFailure('OpenUI recovery could not load: '+error.message));
+  void target.loadURL(dashboardURL?RECOVERY_URL:RUNTIME_RECOVERY_URL).catch(error=>showFailure('OpenUI recovery could not load: '+error.message));
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
  )));
@@ -709,6 +743,7 @@ function menu(){
 }
 function stopRuntime(){
  quitting=true;
+ dashboardURL=undefined;
  if(runtime&&!runtime.killed){
   runtime.kill();
   runtime=null;
