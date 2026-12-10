@@ -40,7 +40,7 @@ async function verify(target) {
   if(!entry.isFile()||!entry.size)throw new Error('Required native evidence resource missing: '+name);
  }
  if(!/Blackfrost/i.test(await readFile(join(runtime,'modules','bridge-audit','UPSTREAM.md'),'utf8')))throw new Error('Packaged Blackfrost-AI attribution missing');
- for(const name of ['modules/omjb-portable-transport.mjs','dashboard','opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs']){
+ for(const name of ['modules/omjb-portable-transport.mjs','dashboard','opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','scripts/delete-env.sh','commands/delete-env.md','scripts/set-custom-endpoint.sh','commands/custom-endpoint.md','scripts/set-autonomy.sh','plugins/openmind-guard/index.js','eval/run.sh','scripts/antigravity-bridge.mjs','scripts/antigravity-login.mjs']){
   const legacy=await lstat(join(runtime,name)).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
   if(legacy)throw new Error('Retired component must not be packaged: '+name);
  }
