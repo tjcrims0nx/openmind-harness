@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,writeFile,readFile,rm,lstat,realpath} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,rmdir,lstat,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -116,7 +116,24 @@ try{
  assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
  assert.equal(await readFile(old,'utf8'),sentinel);
  assert.equal(await readFile(join(workspace,'fixture.txt'),'utf8'),marker);
- await writeFile(join(dest,'opencode.json'),'retired');
- run(process.execPath,[installer,'--check'],{fail:true});
+ // Each retired path must be rejected individually by the actual installed
+ // verifier. Remove only the test's injected file and recheck the original.
+ for(const relative of ['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','scripts/delete-env.sh','commands/delete-env.md','scripts/set-custom-endpoint.sh','commands/custom-endpoint.md','scripts/set-autonomy.sh','plugins/openmind-guard/index.js','eval/run.sh','scripts/antigravity-bridge.mjs','scripts/antigravity-login.mjs']){
+  const injected=join(dest,relative);
+  await assert.rejects(lstat(injected),{code:'ENOENT'});
+  await mkdir(dirname(injected),{recursive:true});
+  await writeFile(injected,'retired',{flag:'wx'});
+  try{
+   const rejected=run(process.execPath,[installer,'--check'],{fail:true});
+   assert.match(rejected.stderr,/Retired component present/);
+   assert.deepEqual(await readFile(join(dest,'.omh-native-install.json')),originalManifest);
+   assert.equal(await readFile(old,'utf8'),sentinel);
+  }finally{await rm(injected);}
+ }
+ // Remove empty directories created by the injected legacy files only.
+ for(const relative of ['commands','plugins/openmind-guard','eval']){
+  await rmdir(join(dest,relative));
+ }
+ assert.equal(run(process.execPath,[installer,'--check']).trim(),dest);
  console.log('PASS: actual native platform setup, preserved prior config, installed OpenUI, real MCP/worker, no overwrite, retired component rejected.');
 }finally{await rm(temp,{recursive:true,force:true});}

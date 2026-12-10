@@ -16,5 +16,7 @@ argument values, credentials, prompts or results are recorded. Hash chains
 are not externally anchored and cannot establish authenticity against an
 attacker with write access to the journal. The parent profile directory must
 be trusted and operator-owned. External direct stdio users remain outside
-this dashboard authorization boundary. The SDK/HTTPS transport and mobile
-clients are not integrated by this patch.
+this dashboard authorization boundary. The isolated desktop candidate uses the standalone bridge SDK client adapted
+from revision 39b0f9a8d9872077524c5c99e5721aba1deff367. HTTPS transport and
+mobile clients are not included. The audit file format and audited authorization
+adapter remain unchanged.

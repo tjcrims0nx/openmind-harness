@@ -598,6 +598,54 @@ test('real supervised MCP calls enforce per-call permission, audit integrity and
 });
 
 
+test('real evidence follow-up waits for a cancelling audit writer without bypassing the lock', {timeout:60000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of ['python3','python']){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python required for real evidence integration');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ execFileSync(python,['-c',"import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('CREATE TABLE runs(id INTEGER PRIMARY KEY); CREATE TABLE results(id INTEGER PRIMARY KEY); INSERT INTO runs VALUES(1);'); c.close()",f.db],{timeout:5000});
+ const original=await readFile(f.db);
+ const c=f.client();
+ assert.equal((await c.start()).connected,true);
+ const pid=c.status().pid;
+ const auditPath=join(f.root,'opencode','omh-evidence-audit','calls.jsonl');
+ const {verifyJournal,openAuditJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const controller=new AbortController();
+ const gate=Promise.withResolvers(), entered=Promise.withResolvers();
+ const cancelled=assert.rejects(c.callEvidence('omjb_status',{}, {signal:controller.signal,authorize:async()=>{
+  entered.resolve(); await gate.promise; return true;
+ }}),{code:'EVIDENCE_CANCELLED'});
+ let following;
+ try{
+  await entered.promise;
+  // Hold a real journal writer in the authorization stage, then submit a
+  // real follow-up before cancellation cleanup can release its file lock.
+  controller.abort();
+  let settled=false;
+  following=c.callEvidence('omjb_status',{}, {authorize:()=>true}).then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(settled,false,'Follow-up must wait rather than fail on our own writer lock');
+ }finally{gate.resolve();await cancelled;}
+ const result=await following;
+ assert.ifError(result.error);
+ assert.deepEqual(result.value,{configured:true,runs:1,observations:0,read_only:true});
+ assert.equal(c.status().pid,pid);
+ const raw=await readFile(auditPath,'utf8');
+ assert.equal(verifyJournal(raw).count,6);
+ assert.deepEqual(raw.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),['attempted','permitted','cancelled','attempted','permitted','completed']);
+ // A separately acquired journal lock is not ours to bypass or remove.
+ const external=await openAuditJournal(auditPath);
+ try{await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),{code:'EEXIST'});}
+ finally{await external.close();}
+ assert.deepEqual(await readFile(f.db),original);
+});
+
 test('explicit evidence preference survives complete client recreation without modifying unrelated configuration',async t=>{
  const f=await fixture();
  t.after(f.cleanup);
@@ -795,4 +843,80 @@ test('native evidence provisioning is explicit, disabled by default and never ov
  assert.notDeepEqual(enabled,config);
  assert.deepEqual(await readFile(f.configPath),oldConfig);
  assert.deepEqual(await readFile(f.db),oldDb);
+});
+
+
+test('real MCP timeout rejects the call, audits transport failure and leaves the bridge usable',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const c=f.client();
+ const initial=await c.start();
+ assert.equal(initial.connected,true);
+ // A zero deadline deterministically expires before the real child can
+ // complete its Python query. No substitute server or transport is used.
+ c.rpcTimeoutMs=0;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+ assert.equal(c.pending.size,0);
+ c.rpcTimeoutMs=5000;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>false}),{code:'EVIDENCE_DENIED'});
+ const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+ const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ assert.equal(verifyJournal(audit).count,5);
+ assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+  ['attempted','permitted','transport_error','attempted','denied']);
+ assert.equal(c.status().pid,initial.pid);
+ assert.equal(c.status().connected,true);
+ await c.stop();
+ assert.equal(isAlive(initial.pid),false);
+});
+
+test('real supervised MCP cancels locked SQLite call and recovers on same connection', {timeout:20000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python is required for real bridge acceptance');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER); CREATE TABLE results(id INTEGER);"); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const exited=new Promise(resolve=>locker.once('close',resolve));
+ try{
+  let output='';
+  locker.stdout.on('data',chunk=>{output+=chunk;});
+  await waitFor(()=>output.includes('locked'));
+  const original=await readFile(f.db);
+  const registration=await readFile(f.configPath);
+  const c=f.client();
+  const initial=await c.start();
+  assert.equal(initial.connected,true);
+  c.rpcTimeoutMs=500;
+  await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+  assert.equal(c.pending.size,0);
+  assert.ok(isAlive(locker.pid));
+  assert.equal(c.status().pid,initial.pid);
+  locker.stdin.end('\n');
+  assert.equal(await exited,0);
+  c.rpcTimeoutMs=5000;
+  const result=await c.callEvidence('omjb_status',{}, {authorize:()=>true});
+  assert.deepEqual(result,{configured:true,runs:0,observations:0,read_only:true});
+  assert.equal(c.pending.size,0);
+  assert.equal(c.status().pid,initial.pid);
+  const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+  const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+  assert.equal(verifyJournal(audit).count,6);
+  assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+   ['attempted','permitted','transport_error','attempted','permitted','completed']);
+  assert.deepEqual(await readFile(f.db),original);
+  assert.deepEqual(await readFile(f.configPath),registration);
+  await c.stop();
+  assert.equal(isAlive(initial.pid),false);
+ }finally{
+  if(locker.exitCode===null)locker.kill();
+  await exited;
+ }
 });

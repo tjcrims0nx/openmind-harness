@@ -1,0 +1,37 @@
+name: Installed candidate OpenUI live chat
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ci/native-regression-migration]
+
+permissions:
+  contents: read
+  actions: read
+
+# One real-provider workflow per candidate. Do not run a duplicate push
+# matrix or put individual matrix jobs in competition for one pending slot.
+concurrency:
+  group: omh-live-provider-installed
+  cancel-in-progress: false
+
+jobs:
+  build-candidate:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'fix/desktop-durable-checkpoint')
+    uses: ./.github/workflows/desktop-packages.yml
+  installed-chat:
+    needs: build-candidate
+    uses: ./.github/workflows/installed-openui-chat-check.yml
+    with:
+      mode: live
+      live_provider: ${{ vars.OMH_LIVE_CHAT_PROVIDER }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  native-provider:
+    needs: installed-chat
+    if: always() && needs.installed-chat.result != 'skipped' && needs.installed-chat.result != 'cancelled'
+    uses: ./.github/workflows/gemini-connectivity.yml
+    with:
+      include_live: true
+    secrets:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

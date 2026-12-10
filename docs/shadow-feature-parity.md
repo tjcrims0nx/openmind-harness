@@ -1,7 +1,7 @@
-# OMH feature parity assessment — independent implementation
+# OMH feature parity assessment — archived historical review
 
 Reference reviewed: https://shadow.redpillreader.com/ (product feature descriptions, not source code).
-OMH must not copy Shadow's branding, artwork, interface source, or proprietary implementation. Implement features using OpenCode and original OMH code; preserve all existing upstream license notices.
+OMH must not copy Shadow's branding, artwork, interface source, or proprietary implementation. Preserve all upstream license notices. This historical review describes the retired execution stack and mobile roadmap; it is not current setup or implementation guidance. For the supported native desktop architecture see [the runtime guide](omh-runtime.md).
 
 ## Already exposed by OMH / OpenCode
 
@@ -27,6 +27,6 @@ These are capabilities/configuration, **not evidence of iOS UI or end-to-end suc
 9. **Security**: verify path containment, credential-file denial, symlink handling, and approvals on actual iOS guest execution.
 10. **Compatibility**: macOS/Linux-only sandbox mechanisms cannot be assumed to work under iSH on iOS; test and document the iOS equivalent.
 
-## Release gate
+## Historical mobile release gate
 
 Do not label a capability 'verified on iOS' without a passing simulator or device test, including a recorded control interaction, a successful tool/agent operation where applicable, and no secret exposure. Keep OMH's electric-blue/cyan original visual identity.

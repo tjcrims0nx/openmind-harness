@@ -11,7 +11,7 @@ export async function readReply(response: Response, update: (text:string)=>void)
    while ((end=buffer.indexOf('\n')) >= 0) {
     const event=JSON.parse(buffer.slice(0,end));
     buffer=buffer.slice(end+1);
-    if (event.error) throw Error('Provider stream interrupted.');
+    if (event.error) throw Error(event.code === 'provider-timeout' ? 'Provider response timed out.' : 'Provider stream interrupted.');
     if (event.done === true && text) return {text,model:event.model};
     if (typeof event.delta !== 'string') throw Error('Invalid reply stream.');
     text+=event.delta;

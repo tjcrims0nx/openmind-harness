@@ -1,0 +1,116 @@
+name: Installed OpenUI chat check
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      live_provider:
+        type: string
+        required: false
+    secrets:
+      OPENAI_API_KEY:
+        required: false
+      GEMINI_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  installed-chat:
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ inputs.mode == 'live' && 1 || 2 }}
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: windows-2022
+            target: win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      OMH_TEST_CHAT_MODE: ${{ inputs.mode }}
+      OMH_TEST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Verify checked-out candidate revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: omh-desktop-${{ matrix.target }}
+          path: candidate
+      - name: Install pinned browser driver
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+      - name: Install verified Linux candidate
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          sha256sum --check SHA256SUMS.txt
+          packages=(OMH-Desktop-*-linux-amd64.deb)
+          test "${#packages[@]}" -eq 1
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./${packages[0]}"
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
+          test -x "$app"
+          echo "OMH_TEST_APP=$app" >> "$GITHUB_ENV"
+          echo "OMH_TEST_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Install verified Windows candidate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-Location candidate
+          $installer = @(Get-ChildItem OMH-Desktop-*-win-x64.exe)
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not ((Get-Content SHA256SUMS.txt) -contains "$hash  $($installer[0].Name)")) { throw 'Installer hash mismatch' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-live-installed'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          if ($setup.ExitCode -ne 0 -or -not (Test-Path $app)) { throw 'Installation failed' }
+          "OMH_TEST_APP=$app" >> $env:GITHUB_ENV
+          "OMH_TEST_PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
+      - name: Exercise the installed app
+        env:
+          OMH_LIVE_CHAT_PROVIDER: ${{ inputs.live_provider }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check scripts/smoke-installed-openui-chat.cjs
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- bash -c 'set -e; printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock; xvfb-run -a node scripts/smoke-installed-openui-chat.cjs'
+          else
+            node scripts/smoke-installed-openui-chat.cjs
+          fi
+      - name: Save sanitized test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-openui-${{ inputs.mode }}-chat-${{ matrix.target }}
+          path: ${{ runner.temp }}/omh-installed-chat/
+          if-no-files-found: error
+      - name: Uninstall Windows test candidate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'omh-live-installed'
+          $uninstaller = Join-Path $target 'Uninstall OpenMind Harness.exe'
+          if (Test-Path $uninstaller) {
+            $remove = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($remove.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'OpenMind Harness.exe'))) { throw 'Uninstall failed' }
+          }

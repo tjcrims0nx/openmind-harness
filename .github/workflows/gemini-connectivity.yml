@@ -1,9 +1,13 @@
 name: Gemini secret connectivity
 on:
   workflow_call:
+    inputs:
+      include_live:
+        type: boolean
+        default: true
     secrets:
       GEMINI_API_KEY:
-        required: true
+        required: false
   workflow_dispatch:
     inputs:
       published_desktop_chat:
@@ -31,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [fixture, live]
+        mode: ${{ fromJSON((github.workflow == 'Gemini secret connectivity' || inputs.include_live) && '["fixture","live"]' || '["fixture"]') }}
     steps:
       - uses: actions/checkout@v5
         with:

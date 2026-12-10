@@ -1,6 +1,6 @@
 // Derived from Blackfrost-AI's authorized-evidence.mjs at 92925a476328295470eb34c751102a696778e098.
-// Host adapter: retain OMH's existing supervised stdio transport, no SDK
-// child or general-purpose tool execution. Apache-2.0 attribution in bridge-audit/.
+// Host adapter: preserve one supervised child and the existing journal schema,
+// including when desktop selects the pinned SDK. Apache-2.0 credit in bridge-audit/.
 import {randomUUID} from 'node:crypto';
 import {mkdir,lstat,realpath,stat} from 'node:fs/promises';
 import {dirname,join,isAbsolute} from 'node:path';
@@ -10,6 +10,29 @@ import {validateArguments} from './bridge-audit/schema.mjs';
 
 const schemas=new Map(TOOL_DEFS.map(t=>[t.name,t.inputSchema]));
 const fault=(code,message)=>Object.assign(new Error(message),{code});
+// Serialize only this host's transactions for the same canonical journal.
+// The on-disk exclusive lock remains authoritative across processes. A
+// cancelled HTTP request may return before its terminal record is synced
+// and the writer lock is released; allow one bounded follow-up to wait for
+// that entire transaction, not retry a tool call or remove a live lock.
+const journalTurns=new Map();
+async function withJournalTurn(path,work){
+ const key=process.platform==='win32'?path.toLowerCase():path;
+ let turn=journalTurns.get(key);
+ if(!turn){turn={tail:Promise.resolve(),count:0};journalTurns.set(key,turn);}
+ if(turn.count>=2)throw fault('EVIDENCE_UNAVAILABLE','Evidence journal busy');
+ const previous=turn.tail;
+ const {promise,resolve:release}=Promise.withResolvers();
+ turn.tail=promise;
+ turn.count++;
+ try{await previous;return await work();}
+ finally{
+  turn.count--;
+  if(turn.count===0)journalTurns.delete(key);
+  release();
+ }
+}
+
 export async function runAuthorizedEvidence({configPath,database,name,args,authorize,dispatch}){
  if(typeof authorize!=='function'||typeof dispatch!=='function')throw fault('EVIDENCE_DENIED','Authorization required');
  if(typeof database!=='string'||!isAbsolute(database))throw fault('EVIDENCE_UNAVAILABLE','Evidence database unavailable');
@@ -35,8 +58,9 @@ export async function runAuthorizedEvidence({configPath,database,name,args,autho
    if(info.dev===dbInfo.dev&&info.ino===dbInfo.ino)throw fault('EVIDENCE_UNAVAILABLE','Audit overlaps evidence');
   }catch(e){if(e.code!=='ENOENT')throw e;}
  }
- // Exclusive journal lock also bounds concurrent calls; fail closed if the
- // journal cannot be opened, verified, or durably written.
+ return withJournalTurn(path,async()=>{
+ // Still fail closed if the exclusive journal lock cannot be acquired,
+ // or the journal cannot be verified or durably written.
  const journal=await openAuditJournal(path);
  try{
   const id=randomUUID();
@@ -51,7 +75,7 @@ export async function runAuthorizedEvidence({configPath,database,name,args,autho
   await record(permitted?'permitted':'denied');
   if(!permitted)throw fault('EVIDENCE_DENIED','Evidence call denied');
   let result;
-  try{result=await dispatch(tool,snapshot);}catch(e){await record('transport_error');throw e;}
+  try{result=await dispatch(tool,snapshot);}catch(e){await record(e?.code==='EVIDENCE_CANCELLED'?'cancelled':'transport_error');throw e;}
   if(result?.isError!==false||!Array.isArray(result.content)||result.content.length!==1||result.content[0]?.type!=='text'||typeof result.content[0].text!=='string'){
    await record('tool_error');throw fault('EVIDENCE_UNAVAILABLE','Evidence query failed');
   }
@@ -60,4 +84,5 @@ export async function runAuthorizedEvidence({configPath,database,name,args,autho
   await record('completed');
   return data;
  }finally{await journal.close();}
+ });
 }

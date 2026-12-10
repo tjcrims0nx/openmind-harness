@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
@@ -12,6 +12,7 @@ on:
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
       - '.github/workflows/desktop-packages.yml'
+      - 'scripts/ci-ubuntu-install.sh'
   pull_request:
     paths:
       - 'desktop/**'
@@ -21,6 +22,7 @@ on:
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
       - '.github/workflows/desktop-packages.yml'
+      - 'scripts/ci-ubuntu-install.sh'
 permissions:
   contents: read
 jobs:
@@ -45,6 +47,12 @@ jobs:
           node-version: '24'
       - name: Install desktop build tooling
         run: npm install --no-audit --no-fund
+      - name: Build pinned desktop MCP bridge
+        working-directory: desktop
+        run: |
+          npm --prefix bridge-sdk ci --no-audit --no-fund
+          npm --prefix bridge-sdk run build
+          node --test bridge-sdk/bridge-integration.test.mjs
       - name: Build OpenUI
         working-directory: frontend-next
         run: |
@@ -123,6 +131,7 @@ jobs:
           $token = [Convert]::ToHexString($bytes)
           Write-Output "::add-mask::$token"
           $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_PACKAGE_SHA256 = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
           foreach ($launch in 'first', 'restart') {
             $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
@@ -143,6 +152,7 @@ jobs:
             $e = Get-Content $path -Raw | ConvertFrom-Json
             $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
             if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            if (!$e.installedCallCancellation -or $e.bridgeRevision -ne '39b0f9a8d9872077524c5c99e5721aba1deff367' -or $e.commitSha -ne $env:GITHUB_SHA -or $e.packageSha256 -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Pinned bridge provenance or cancellation missing' }
             if ($e.auditedEvidenceCalls -ne 5 -or $e.auditEventsAdded -ne 17 -or -not $e.invalidArgumentsDenied -or -not $e.unauthorizedCallsDenied) { throw "Audited MCP tool acceptance failed on $launch" }
             $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
             if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
@@ -164,11 +174,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y xvfb
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
-          sudo apt-get install -y "${packages[0]}"
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           fixture=$(mktemp -d)
@@ -196,11 +204,14 @@ jobs:
           PY
           export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
           echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
           export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
+          app=$1
           for launch in first restart; do
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
             mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
-            timeout 90 xvfb-run -a "$app" --disable-gpu
+            timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
             python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
           import json, sys
           with open(sys.argv[1]) as f:
@@ -213,11 +224,15 @@ jobs:
               e=json.load(f)
           assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
           assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          import os
+          assert e['installedCallCancellation'] and e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
+          assert e['commitSha']==os.environ['GITHUB_SHA'] and e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
           assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
           pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
           assert all(p>0 for p in pids) and len(set(pids))==3
           PY
           done
+          LAUNCH_INSIDE_KEYRING
           test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
           python3 - "$OMJB_DB_PATH" <<'PY'
           import sqlite3, sys
@@ -254,6 +269,12 @@ jobs:
           node-version: '24'
       - name: Install desktop dependencies
         run: npm install --no-audit --no-fund
+      - name: Build pinned desktop MCP bridge
+        working-directory: desktop
+        run: |
+          npm --prefix bridge-sdk ci --no-audit --no-fund
+          npm --prefix bridge-sdk run build
+          node --test bridge-sdk/bridge-integration.test.mjs
       - name: Build OpenUI
         working-directory: frontend-next
         run: |
@@ -261,8 +282,7 @@ jobs:
           npm run build
       - name: Install Linux GUI dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
+          bash ../scripts/ci-ubuntu-install.sh --no-install-recommends xvfb xauth gnome-keyring dbus-x11 libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
       - name: Configure Electron sandbox helper on CI runner
         run: |
           node node_modules/electron/install.js
@@ -273,7 +293,7 @@ jobs:
           OMH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}/omh-desktop-capture
         run: |
           node make-icon.cjs
-          xvfb-run -a --server-args="-screen 0 1680x1050x24" npx electron . --disable-gpu
+          bash ../scripts/ci-linux-secure-storage.sh xvfb-run -a --server-args="-screen 0 1680x1050x24" npx electron . --disable-gpu --password-store=gnome-libsecret
       - name: Publish desktop and mobile screenshots
         uses: actions/upload-artifact@v4
         with:
