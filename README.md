@@ -131,7 +131,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 | | |
 | --- | --- |
 | 📦 [Installation](INSTALL.md) | 🛠️ [Features](docs/features.md) |
-| ⚙️ [Runtime & MCP](docs/omh-runtime.md) |
+| ⚙️ [Runtime & MCP](docs/omh-runtime.md) | 🔍 [Desktop legacy audit](docs/desktop-legacy-audit.md) |
 | 🗺️ [Roadmap](docs/omh-unified-agent-roadmap.md) | 🧪 [Evaluations](eval/README.md) |
 | 🏗️ [Harness CI](https://github.com/tjcrims0nx/openmind-harness/actions) | 📱 [iOS CI](https://github.com/tjcrims0nx/omh-iOS/actions) |
 | 📄 [License](LICENSE) | 📋 [Notices](LICENSE.md) |
