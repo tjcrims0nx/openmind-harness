@@ -55,6 +55,21 @@ async function verify(target) {
   const actual=await listRuntimeFiles(join(directory,...resources[target],resource.to));
   if(JSON.stringify(actual)!==JSON.stringify([...expected].sort()))throw Error('Unexpected or missing files in '+resource.to+': '+actual.join(', '));
  }
+ // Check the entire runtime root as well as each declared resource directory.
+ // Otherwise an undeclared sibling directory could escape the per-resource checks.
+ const allowed=new Set();
+ for(const resource of build.extraResources){
+  const prefix=resource.to.replace(/^omh-runtime\//,'');
+  if(resource.to=== 'omh-runtime/frontend-next/dist'){
+   for(const file of await listRuntimeFiles(ui))allowed.add(prefix+'/'+file);
+  }else{
+   for(const file of resource.filter)allowed.add(prefix+'/'+file);
+  }
+ }
+ const inventory=await listRuntimeFiles(runtime);
+ const unexpected=inventory.filter(file=>!allowed.has(file));
+ const missing=[...allowed].filter(file=>!inventory.includes(file));
+ if(unexpected.length||missing.length)throw Error('Runtime inventory mismatch: '+JSON.stringify({unexpected,missing}));
  const manifest = [];
  for (const suffix of suffixes[target]) {
   const name = `OMH-Desktop-${version}-${suffix}`;
