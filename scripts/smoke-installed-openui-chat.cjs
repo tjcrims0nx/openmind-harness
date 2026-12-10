@@ -6,11 +6,16 @@ const { mkdtemp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, isAbsolute } = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
 function mark(name) { stage = name; console.log('OMH_ACCEPTANCE_STAGE=' + name); }
-async function main() {
+class ConfirmedGemini503 extends Error {
+  constructor(atStage) { super('Confirmed upstream Gemini 503'); this.atStage = atStage; }
+}
+async function main(attempt) {
+  mark('environment');
   const mode = process.env.OMH_TEST_CHAT_MODE || 'live';
   assert.ok(['fixture','live'].includes(mode), 'Unknown installed chat test mode');
   const controlled = mode === 'fixture';
@@ -95,6 +100,8 @@ async function main() {
     let transport = 'pending';
     response.finished().then(error => { transport = error ? 'failed' : 'finished'; }, () => { transport = 'failed'; });
     mark('http-status');
+    assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
+    assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
     if (!response.ok()) {
       const payload = await response.json().catch(() => null);
       const upstream = typeof payload?.error === 'string' &&
@@ -103,6 +110,9 @@ async function main() {
         status: response.status(), upstreamStatus: upstream ? Number(upstream[1]) : null,
         elapsedMs: Math.round(performance.now() - startedAt)
       }));
+      if (!controlled && provider === 'gemini' && response.status() === 502 && upstream?.[1] === '503') {
+        throw new ConfirmedGemini503(stage);
+      }
     }
     assert.ok(response.ok(), 'Live provider request failed');
     mark('stream-content-type');
@@ -156,6 +166,20 @@ async function main() {
         new Promise(resolve => { const timer = setTimeout(() => resolve('unavailable'), 3000); timer.unref(); })
       ]);
       console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, upstreamReason, upstreamStatus, partialLength: partial.length, ...state }));
+      if (!controlled && provider === 'gemini' && upstreamReason === 'upstream-error' && upstreamStatus === 503 &&
+          state.notice === 'provider-interrupted' && state.stopVisible === false && state.userCount === 1 &&
+          state.assistantCount === 1 && state.replyLength > 0) {
+        // Confirm recovery is correct before allowing a CI-only retry.
+        // Real user conversations are never replayed by this test policy.
+        await page.waitForFunction(expected => {
+          const checkpoint = window.omhDesktopChat?.read();
+          return checkpoint?.draft === expected && checkpoint.history?.length === 2 &&
+            checkpoint.history[0].role === 'user' && checkpoint.history[0].content === expected &&
+            checkpoint.history[0].incomplete === true && checkpoint.history[1].role === 'assistant' &&
+            checkpoint.history[1].incomplete === true && checkpoint.history[1].content.length > 0;
+        }, prompt, {timeout: 10000});
+        throw new ConfirmedGemini503(stage);
+      }
       throw error;
     }
     assert.equal(await page.locator('.message.user').count(), 1);
@@ -215,7 +239,7 @@ async function main() {
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
-      platform: process.platform, mode,
+      platform: process.platform, mode, attempt,
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
@@ -230,4 +254,22 @@ async function main() {
     }
   }
 }
-main().catch(() => { console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
+async function runAcceptance() {
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await main(attempt);
+      return;
+    } catch (error) {
+      if (!(error instanceof ConfirmedGemini503)) throw error;
+      const evidence = {attempt, stage: error.atStage, provider: 'gemini', upstreamStatus: 503, outcome: 'upstream-unavailable'};
+      await writeFile(join(process.env.OMH_TEST_OUTPUT, 'upstream-503-attempt-' + attempt + '.json'), JSON.stringify(evidence));
+      console.error('OMH_LIVE_UPSTREAM_ATTEMPT=' + JSON.stringify(evidence));
+      if (attempt === 3) throw error;
+      // Each attempt uses a fresh disposable profile and the identical full
+      // installed-binary assertions. No model switch, false success or replay
+      // into a user's existing conversation. Bound to two retries.
+      await delay(10000 * 2 ** (attempt - 1) + Math.floor(Math.random() * 1000));
+    }
+  }
+}
+runAcceptance().catch(() => { console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
