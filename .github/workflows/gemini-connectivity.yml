@@ -73,8 +73,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {release: v0.1.0-beta.1, os: ubuntu-22.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13}
-          - {release: v0.1.0-beta.1, os: ubuntu-22.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 62df82c2987e09689171bd872b89d31076d69c0db479d6f2c491c535444447ac}
+          - {release: v0.1.0-beta.1, os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13}
+          - {release: v0.1.0-beta.1, os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 62df82c2987e09689171bd872b89d31076d69c0db479d6f2c491c535444447ac}
           - {release: v0.1.0-beta.1, os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7}
           - {release: v0.1.0-beta.2, os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: e9d8b0d4cc829097232342c251564b6876052100b81e92c8ec494da0252c23ef}
           - {release: v0.1.0-beta.2, os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: d3d423a800c4623e2ab597cb0b570f083286c00c596ecdb72cf2daf8ae9c019a}
@@ -111,9 +111,7 @@ jobs:
       - name: Prepare Linux AppImage
         if: matrix.format == 'appimage'
         run: |
-          . /etc/os-release
-          if [[ "$VERSION_ID" == 22.04 ]]; then fuse=libfuse2; else fuse=libfuse2t64; fi
-          bash scripts/ci-ubuntu-install.sh xvfb xauth "$fuse"
+          bash scripts/ci-ubuntu-install.sh xvfb xauth libfuse2t64
           chmod +x "$PACKAGE"
           echo "OMH_TEST_APP=$PWD/$PACKAGE" >> "$GITHUB_ENV"
       - name: Install Windows NSIS
