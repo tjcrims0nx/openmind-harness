@@ -68,33 +68,16 @@ test('live gateway binds loopback on its default port', async t => {
   }
 });
 
-test('antigravity bridge binds loopback on its default host', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'omh-diag-ag-'));
+test('native dashboard binds loopback and answers HTTP on an ephemeral port', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'omh-diag-native-'));
   t.after(() => rm(root, {recursive: true, force: true}));
-  const port = await freePort();
-  const child = spawn(process.execPath, [fileURLToPath(new URL('../scripts/antigravity-bridge.mjs', import.meta.url))], {
-    env: {...process.env, ANTIGRAVITY_BRIDGE_PORT: String(port)},
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', chunk => { stdout += chunk; });
-  child.stderr.on('data', chunk => { stderr += chunk; });
-  const exit = new Promise(resolve => child.once('close', resolve));
-  try {
-    let listening = false;
-    for (let i = 0; i < 100; i++) {
-      if (stdout.includes(`listening on http://127.0.0.1:${port}`) || stderr.includes(`listening on http://127.0.0.1:${port}`)) { listening = true; break; }
-      if (child.exitCode !== null) break;
-      await delay(100);
-    }
-    assert.equal(listening, true, 'antigravity bridge did not report loopback listen: ' + stdout + stderr);
-    const probe = await fetch(`http://127.0.0.1:${port}/`);
-    assert.ok([200, 401, 404].includes(probe.status), 'bridge did not answer on loopback: ' + probe.status);
-  } finally {
-    if (child.exitCode === null) child.kill('SIGTERM');
-    await exit;
-  }
+  const {server} = await startDashboardServer(root, {port: 0});
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  assert.equal(server.address().address, '127.0.0.1');
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/session`);
+  assert.equal(response.status, 200);
+  const session = await response.json();
+  assert.ok(session.csrf, 'native dashboard must issue a CSRF token');
 });
 
 test('journal redacts an absolute path and a synthetic credential in a task error', async t => {
