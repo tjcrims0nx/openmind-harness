@@ -57,7 +57,7 @@ try{
  const doctor=JSON.parse(await run(process.execPath,[script,'doctor']));
  if(typeof doctor!=='object'||doctor===null)throw Error('Invalid doctor result');
  // Validate the actual distribution, not only its source tree.
- for(const path of ['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','dashboard']){
+ for(const path of ['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','dashboard','scripts/delete-env.sh','commands/delete-env.md','scripts/set-custom-endpoint.sh','commands/custom-endpoint.md','scripts/set-autonomy.sh','plugins/openmind-guard/index.js','eval/run.sh','scripts/antigravity-bridge.mjs','scripts/antigravity-login.mjs']){
   if(await access(join(out,path)).then(()=>true,()=>false))throw Error('Retired component shipped: '+path);
  }
  const marker='portable actual workspace read';
