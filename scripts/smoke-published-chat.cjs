@@ -1,4 +1,4 @@
-// For the pinned v0.1.0-beta.1 desktop packages, which ship the classic dashboard.
+// Beta.1 ships the classic dashboard. Beta.2 ships OpenUI.
 const { _electron } = require('playwright-core');
 const assert = require('node:assert/strict');
 const {join} = require('node:path');
@@ -17,13 +17,18 @@ function launch() {
 
 async function exercise() {
   assert.ok(process.env.GEMINI_API_KEY, 'Repository Gemini credential is required');
+  const openui = process.argv.includes('--openui');
+  const input = openui ? '#message' : '#chat-input';
+  const messages = openui ? '.message' : '.chat-message';
   const application = await launch();
   try {
     const page = await application.firstWindow();
     await page.locator('#chat-provider').selectOption('gemini');
-    await page.locator('#chat-input').fill('Reply with exactly the word ORBIT.');
-    await page.locator('#chat-send').click();
-    const reply = await page.locator('.chat-message.assistant p').innerText({timeout: 45000});
+    await page.locator(input).fill('Reply with exactly the word ORBIT.');
+    const send = openui ? page.getByRole('button', {name: 'Send ↑', exact: true}) : page.locator('#chat-send');
+    await send.click();
+    if (openui) await page.locator('.message.assistant').filter({hasText: /\bORBIT\b/i}).waitFor({timeout: 45000});
+    const reply = await page.locator(openui ? '.message.assistant' : '.chat-message.assistant p').innerText({timeout: 45000});
     assert.match(reply, /\bORBIT\b/i, 'Expected the requested word in the provider reply');
     console.log('The published Electron window displayed the requested Gemini reply.');
   } finally {
@@ -33,8 +38,8 @@ async function exercise() {
   try {
     const page = await restarted.firstWindow();
     await page.locator('#chat-provider').selectOption('gemini');
-    await page.locator('#chat-input').waitFor({state: 'visible'});
-    assert.equal(await page.locator('.chat-message').count(), 0);
+    await page.locator(input).waitFor({state: 'visible'});
+    assert.equal(await page.locator(messages).count(), 0);
     await page.screenshot({path: join(process.env.RUNNER_TEMP, 'omh-desktop-restart.png')});
     console.log('The restarted desktop window loaded a fresh conversation.');
   } finally {

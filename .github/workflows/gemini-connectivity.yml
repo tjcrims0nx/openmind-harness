@@ -130,3 +130,85 @@ jobs:
           name: desktop-chat-restart-${{ matrix.os }}
           path: ${{ runner.temp }}/omh-desktop-restart.png
           if-no-files-found: error
+
+  published-beta2:
+    if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_chat
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: e9d8b0d4cc829097232342c251564b6876052100b81e92c8ec494da0252c23ef}
+          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: d3d423a800c4623e2ab597cb0b570f083286c00c596ecdb72cf2daf8ae9c019a}
+          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 0499809ab44bbc5064025662db583e2edfd12d79bbea9c6454a75a5cd07877b9}
+          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: fb00b8fb3707e279bcef4085f59fa198f4b0f5d6ac86cfb90dccf9a0c49f19d1}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PACKAGE: ${{ matrix.file }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Download and verify the published Beta.2 package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -eu
+          gh release download v0.1.0-beta.2 --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE"
+          printf '%s  %s\n' "$SHA256" "$PACKAGE" | sha256sum --check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0
+      - name: Install Linux DEB
+        if: matrix.format == 'deb'
+        run: |
+          bash scripts/ci-ubuntu-install.sh xvfb xauth "./$PACKAGE"
+          echo "OMH_TEST_APP=/usr/bin/openmind-harness-desktop" >> "$GITHUB_ENV"
+      - name: Prepare Linux AppImage
+        if: matrix.format == 'appimage'
+        run: |
+          bash scripts/ci-ubuntu-install.sh xvfb xauth libfuse2t64
+          chmod +x "$PACKAGE"
+          echo "OMH_TEST_APP=$PWD/$PACKAGE" >> "$GITHUB_ENV"
+      - name: Install Windows NSIS
+        if: matrix.format == 'nsis'
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'omh-beta2'
+          if ((Start-Process ".\$env:PACKAGE" -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
+          "OMH_TEST_APP=$target\OpenMind Harness.exe" >> $env:GITHUB_ENV
+      - name: Select published Windows portable launcher
+        if: matrix.format == 'portable'
+        run: |
+          "OMH_TEST_APP=$((Resolve-Path $env:PACKAGE).Path)" >> $env:GITHUB_ENV
+      - name: Verify visible streaming, completion and fresh chat after restart
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a python desktop/smoke-installed.py "$OMH_TEST_APP" evidence
+          else
+            python desktop/smoke-installed.py "$OMH_TEST_APP" evidence
+          fi
+      - name: Verify installed Beta.2 live Gemini chat
+        if: matrix.format == 'deb' || matrix.format == 'nsis'
+        shell: bash
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          export NODE_PATH="$RUNNER_TEMP/driver/node_modules"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a node scripts/smoke-published-chat.cjs --openui
+          else
+            node scripts/smoke-published-chat.cjs --openui
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-beta2-${{ matrix.format }}
+          path: |
+            evidence/*.png
+            ${{ runner.temp }}/omh-desktop-restart.png
+          if-no-files-found: warn
