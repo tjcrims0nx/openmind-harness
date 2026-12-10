@@ -150,7 +150,7 @@ function startRuntime(){
  const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1',OMH_DESKTOP_PINNED_MCP:'1'};
  // The Electron binary can run its bundled Node runtime as an isolated child.
  // No shell or external remote host is used.
- const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
  runtime=child;
  const output=createInterface({input:child.stdout});
  let ready=false;
@@ -733,6 +733,17 @@ function createWindow({recovery=false}={}){
      assert.equal(JSON.stringify(chatCheckpoint),saved,'Runtime exit must preserve checkpoint');
      await writeFile(join(folder,'runtime-exit-recovery.json'),JSON.stringify({runtimeExited:true,workspaceTrustRevoked:true,checkpointPreserved:true,recoveryAccessDenied:true,noImplicitRestart:true}));
      console.log('OMH CI real runtime exit revoked workspace trust and preserved checkpoint');
+    }else{
+     const stoppingChild=runtime;
+     const evidenceStatus=await fetch(dashboardURL+'/api/plugins/omjb').then(r=>r.json());
+     assert.ok(evidenceStatus.connected&&Number.isInteger(evidenceStatus.pid)&&evidenceStatus.pid>0);
+     assert.equal(await shutdownRuntime(),true,'Bundled runtime must acknowledge graceful IPC shutdown and exit cleanly');
+     assert.equal(stoppingChild.exitCode,0);
+     assert.equal(runtime,null);
+     assert.equal(dashboardURL,undefined);
+     await waitFor(()=>{try{process.kill(evidenceStatus.pid,0);return false;}catch(error){return error.code==='ESRCH';}},'Evidence MCP child survived graceful shutdown');
+     await writeFile(join(folder,'runtime-shutdown.json'),JSON.stringify({gracefulIpcShutdown:true,runtimeExited:true,evidenceChildExited:true,workspaceTrustRevoked:true}));
+     console.log('OMH CI graceful IPC shutdown terminated runtime and real evidence MCP child');
     }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
@@ -773,13 +784,53 @@ function menu(){
  ];
  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-function stopRuntime(){
+let runtimeShutdown;
+function shutdownRuntime(){
  quitting=true;
  dashboardURL=undefined;
- if(runtime&&!runtime.killed){
-  runtime.kill();
-  runtime=null;
- }
+ if(runtimeShutdown)return runtimeShutdown;
+ const child=runtime;
+ if(!child)return Promise.resolve(true);
+ runtimeShutdown=new Promise(resolve=>{
+  let acknowledged=false,forced=false,finished=false;
+  let deadline,hardDeadline;
+  const complete=ok=>{
+   if(finished)return;
+   finished=true;
+   clearTimeout(deadline);clearTimeout(hardDeadline);
+   child.off('message',onMessage);
+   child.off('exit',onExit);
+   resolve(ok);
+  };
+  const onMessage=message=>{
+   if(message&&Object.keys(message).length===1&&message.type==='omh-shutdown-complete')acknowledged=true;
+  };
+  const onExit=(code,signal)=>complete(acknowledged&&!forced&&code===0&&signal===null);
+  child.on('message',onMessage);
+  child.once('exit',onExit);
+  if(child.exitCode!==null||child.signalCode!==null){complete(false);return;}
+  // IPC is portable; Windows console signals can terminate without cleanup.
+  // A bounded emergency kill is not a successful graceful shutdown.
+  deadline=setTimeout(()=>{
+   forced=true;
+   console.error('OMH runtime graceful shutdown timed out');
+   try{child.kill();}catch{}
+   hardDeadline=setTimeout(()=>complete(false),3000);
+  },15000);
+  if(child.connected)child.send({type:'omh-shutdown'},error=>{
+   if(error&&!finished)console.error('OMH runtime shutdown IPC unavailable');
+  });
+ });
+ return runtimeShutdown;
+}
+function stopRuntime(event){
+ if(!runtime){quitting=true;dashboardURL=undefined;return;}
+ event.preventDefault();
+ if(quitting)return;
+ void shutdownRuntime().then(ok=>{
+  if(ok)app.quit();
+  else{console.error('OMH runtime shutdown was not confirmed');app.exit(1);}
+ });
 }
 // Chromium's native singleton lock is scoped to the Electron user-data
 // profile. Acquire it before checkpoint restoration or runtime creation.

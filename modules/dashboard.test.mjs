@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdtemp, rm, symlink} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, writeFile, rm, symlink} from 'node:fs/promises';
 import {createServer, request} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -155,4 +155,46 @@ test('dashboard CLI exits cleanly with a clear message when its port is already 
     await exit;
     await new Promise(resolve => occupier.close(resolve));
   }
+});
+
+test('real dashboard IPC shutdown drains its registered evidence child and closes loopback', async t => {
+  const root=await mkdtemp(join(tmpdir(),'omh-dashboard-ipc-'));
+  const config=join(root,'config','openmind-harness');
+  await mkdir(config,{recursive:true});
+  const db=join(root,'evidence.db');
+  await writeFile(db,'');
+  await writeFile(join(config,'evidence.json'),JSON.stringify({mcp:{'omjb-evidence':{
+    type:'local',command:[process.execPath,fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url))],
+    enabled:true,environment:{OMJB_DB_PATH:db}
+  }}}));
+  const child=spawn(process.execPath,[fileURLToPath(new URL('../scripts/omh-dashboard.mjs',import.meta.url))],{
+    env:{...process.env,XDG_CONFIG_HOME:join(root,'config'),OMH_STATE_DIR:join(root,'state'),OMH_WORKSPACE:root,OMH_DASHBOARD_PORT:'0'},
+    stdio:['ignore','pipe','pipe','ipc']
+  });
+  const exited=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal}));});
+  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited.catch(()=>{});await rm(root,{recursive:true,force:true});});
+  const ready=new Promise((resolve,reject)=>{
+    let output='';
+    child.stdout.on('data',chunk=>{
+      output+=String(chunk);
+      const match=/OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)/.exec(output);
+      if(match)resolve(match[1]);
+    });
+    child.once('exit',()=>reject(Error('Dashboard exited before readiness')));
+  });
+  const base=await Promise.race([ready,delay(15000,undefined,{ref:false}).then(()=>{throw Error('Dashboard readiness timeout');})]);
+  const status=await fetch(base+'/api/plugins/omjb').then(r=>r.json());
+  assert.equal(status.connected,true);
+  assert.ok(Number.isInteger(status.pid)&&status.pid>0);
+  assert.doesNotThrow(()=>process.kill(status.pid,0));
+  // An extra field is not an authorized shutdown message.
+  child.send({type:'omh-shutdown',extra:true});
+  assert.equal((await fetch(base+'/api/plugins/omjb')).status,200);
+  const acknowledgement=new Promise(resolve=>child.on('message',message=>{if(message?.type==='omh-shutdown-complete')resolve(message);}));
+  child.send({type:'omh-shutdown'});
+  const result=await Promise.race([Promise.all([acknowledgement,exited]),delay(15000,undefined,{ref:false}).then(()=>{throw Error('IPC shutdown timeout');})]);
+  assert.deepEqual(result,[{type:'omh-shutdown-complete'},{code:0,signal:null}]);
+  assert.throws(()=>process.kill(status.pid,0),{code:'ESRCH'});
+  await assert.rejects(readFile(join(config,'omh-evidence-mcp.pid')),{code:'ENOENT'});
+  await assert.rejects(fetch(base+'/api/plugins/omjb'));
 });

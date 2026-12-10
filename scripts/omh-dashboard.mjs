@@ -406,14 +406,40 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
   }
   // The evidence MCP starts with OMH when the operator enabled it, and
   // stops with OMH. A failed start must never prevent the dashboard itself.
-  await evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',errorDiagnostic(error)));
+  const starting=evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',errorDiagnostic(error)));
+  let shuttingDown=false;
   const shutdown=async()=>{
-    await evidence.stop().catch(()=>{});
-    server.close(()=>process.exit(0));
-    setTimeout(()=>process.exit(0),3000).unref();
+    if(shuttingDown)return;
+    shuttingDown=true;
+    // Stop accepting new requests before draining the evidence lifecycle.
+    const closed=new Promise(resolve=>server.close(resolve));
+    const deadline=setTimeout(()=>{console.error('OMH dashboard shutdown timed out');process.exit(1);},12000);
+    try{
+      await starting;
+      await evidence.stop();
+      server.closeAllConnections();
+      await closed;
+      if(process.connected&&typeof process.send==='function'){
+        await new Promise((resolve,reject)=>process.send({type:'omh-shutdown-complete'},error=>error?reject(error):resolve()));
+      }
+      clearTimeout(deadline);
+      process.exit(0);
+    }catch(error){
+      console.error('OMH dashboard shutdown failed:',errorDiagnostic(error));
+      clearTimeout(deadline);
+      process.exit(1);
+    }
   };
   process.on('SIGINT',shutdown);
   process.on('SIGTERM',shutdown);
+  if(isMainModule(import.meta)&&typeof process.send==='function'){
+    process.on('message',message=>{
+      if(message&&typeof message==='object'&&!Array.isArray(message)&&Object.keys(message).length===1&&message.type==='omh-shutdown')void shutdown();
+    });
+    process.on('disconnect',shutdown);
+    if(!process.connected)void shutdown();
+  }
+  await starting;
   return {server,evidence};
 }
 
@@ -429,11 +455,12 @@ if (isMainModule(import.meta)) {
       bridgeFactory:(await import(new URL('../desktop/bridge-sdk/dist/bridge.mjs',import.meta.url).href)).connectSupervisedBridge
     }):undefined;
     const {server}=await startDashboardServer(state,{port,evidenceMcp});
-    console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
+    if(server.listening)console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
   }catch(error){
     // Report a startup failure cleanly: a raw stack trace hides the
     // actionable cause (notably an occupied port) from the operator.
     process.stderr.write('OMH dashboard: '+errorDiagnostic(error)+'\n');
     process.exitCode=1;
+    if(process.connected&&typeof process.disconnect==='function')process.disconnect();
   }
 }
