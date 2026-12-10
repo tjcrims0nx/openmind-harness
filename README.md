@@ -58,7 +58,7 @@ The Windows and Linux desktop packages include the streaming OpenUI dashboard. S
 
 ### ⚡ Overview
 
-**OMH** brings together [OpenCode](https://opencode.ai), configurable model providers, an independent Node.js orchestration runtime, a scoped MCP bridge and a local dashboard.
+**OMH Desktop** brings together a single OpenUI workspace, native configurable model providers, an independent Node.js orchestration runtime and a scoped MCP bridge. OpenCode is not a desktop dependency.
 
 - 🤖 **Agents** — configured planner, implementer, tester, reviewer and fast roles.
 - 🌐 **Models** — hosted, gateway, local and custom provider configurations.
@@ -67,11 +67,16 @@ The Windows and Linux desktop packages include the streaming OpenUI dashboard. S
 - 📊 **Dashboard** — local activity and observed state at `127.0.0.1:4177`.
 - 🛡️ **Controls** — schema validation, scoped permissions, reviewed changes and platform-dependent sandbox checks.
 
-<sub>OpenCode handles its own model conversations and native tool loop. OMH's separate orchestration modules are experimental; they are not all wired into OpenCode's standard execution loop.</sub>
+<sub>The older source-checkout CLI still contains OpenCode-dependent agent execution. It is not part of the desktop installer and is pending migration.</sub>
 
 ### 🚀 Quick start
 
 **Desktop beta:** [v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
+
+For desktop, use the native packages above. Configure providers inside OpenUI. Do not run the older OpenCode setup scripts to install desktop.
+
+<details>
+<summary>Legacy source-checkout CLI setup (not desktop)</summary>
 
 **Choose your platform** ([full installation guide](INSTALL.md)).
 
@@ -123,9 +128,11 @@ node scripts/omh-dashboard.mjs
 
 **OMH dashboard:** `http://127.0.0.1:4177` · Local state normally lives in `.omh/`. See [runtime docs](docs/omh-runtime.md).
 
+</details>
+
 ### 🌐 Providers
 
-Use the providers supported by your OpenCode installation and the settings in [`opencode.json`](opencode.json).
+For desktop, configure a provider in OpenUI. The following OpenCode configuration applies only to the older source-checkout CLI.
 
 | 🔑 Hosted | 🔀 Gateways | 💻 Local |
 | --- | --- | --- |
@@ -144,7 +151,7 @@ opencode auth login
 
 ### 🔌 MCP & plugins
 
-Register OMH's local MCP bridge:
+Desktop manages its evidence MCP bridge in Plugins. The following registration commands apply only to the older source-checkout CLI:
 
 ```bash
 node scripts/install-omh-runtime.mjs
