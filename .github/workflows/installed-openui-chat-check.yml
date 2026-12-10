@@ -60,8 +60,7 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           packages=(OMH-Desktop-*-linux-amd64.deb)
           test "${#packages[@]}" -eq 1
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth gnome-keyring dbus-x11 "./${packages[0]}"
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           echo "OMH_TEST_APP=$app" >> "$GITHUB_ENV"
