@@ -18,7 +18,7 @@ For the published beta:
 - **Linux AppImage** · Verify `OMH-Desktop-0.1.0-linux-x86_64.AppImage` with `sha256sum`, then run `chmod +x OMH-Desktop-0.1.0-linux-x86_64.AppImage` and `./OMH-Desktop-0.1.0-linux-x86_64.AppImage`. Quit and delete the file to remove it.
 - **Linux amd64** · Check the DEB with `sha256sum OMH-Desktop-0.1.0-linux-amd64.deb`. On Ubuntu, install with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`, launch `openmind-harness-desktop`, and remove with `sudo apt purge openmind-harness-desktop`.
 
-Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The packaging screenshots show the initial chat screen. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle the OpenCode binary, an AI model, Ollama, or a background worker service.
+Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The packaging screenshots show the initial chat screen. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle an AI model, Ollama, or a background worker service.
 
 Beta 2 includes the streaming OpenUI dashboard. Clean Windows and Linux runners installed the NSIS and DEB packages, displayed a reply in two chunks on first launch and after restart, then verified removal. [Installed-app checks and screenshots](https://github.com/tjcrims0nx/openmind-harness/actions/runs/47163321483)
 
@@ -50,9 +50,9 @@ The desktop app's **Chat** tab communicates with the local dashboard's `/api/cha
 - `GROQ_API_KEY`, `TOGETHER_API_KEY`, `OPENROUTER_API_KEY`
 - `ZAI_API_KEY`, `MOONSHOT_API_KEY`, `DASHSCOPE_API_KEY`
 
-The Chat selector shows only configured providers as available; it requires explicit provider selection and does not silently sign you in to a hosted AI service. Server-side model overrides are optional (for example `OMH_CHAT_OPENAI_MODEL`). Model names and provider billing/availability must be verified for your account. This chat endpoint is independent from OpenCode's own provider auth; you do not need a ChatGPT login first.
+The Chat selector shows only configured providers as available; it requires explicit provider selection and does not silently sign you in to a hosted AI service. Server-side model overrides are optional (for example `OMH_CHAT_OPENAI_MODEL`). Model names and provider billing/availability must be verified for your account. This chat endpoint uses native provider authentication; you do not need a ChatGPT login first.
 
-**Local runtime:** The app starts the bundled local dashboard service and reads the OMH state from `OMH_STATE_DIR` or `<app data>/workspace/.omh`. To show your existing tasks and queues, set `OMH_STATE_DIR` before launch. The desktop app does not automatically start agent jobs or the OpenCode daemon. The optional read-only evidence MCP starts when enabled and stops with the dashboard; bounded retries stop on shutdown. See [plugin documentation](../plugins/omjb-mcp/README.md).
+**Local runtime:** The app starts the bundled local dashboard service and reads the OMH state from `OMH_STATE_DIR` or `<app data>/workspace/.omh`. To show your existing tasks and queues, set `OMH_STATE_DIR` before launch. The desktop app does not automatically start agent jobs . The optional read-only evidence MCP starts when enabled and stops with the dashboard; bounded retries stop on shutdown. See [plugin documentation](../plugins/omjb-mcp/README.md).
 
 
 ## Security and limits
@@ -63,7 +63,7 @@ The Chat selector shows only configured providers as available; it requires expl
 - Electron cannot access the Node process from its renderer. The spawned runtime is terminated on application quit.
 - App installers are **unsigned** until official platform signing certificates and release verification are configured.
 
-The current desktop package is a standalone shell with local provider chat and runtime visibility—not the complete OpenCode executable or all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
+The current desktop package is a standalone shell with local provider chat and runtime visibility—not all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
 
 ### Signing and package identity
 
