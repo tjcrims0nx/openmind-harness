@@ -12,6 +12,7 @@ on:
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
       - '.github/workflows/desktop-packages.yml'
+      - 'scripts/ci-ubuntu-install.sh'
   pull_request:
     paths:
       - 'desktop/**'
@@ -21,6 +22,7 @@ on:
       - 'lib/omh-chat.mjs'
       - 'scripts/omh-dashboard.mjs'
       - '.github/workflows/desktop-packages.yml'
+      - 'scripts/ci-ubuntu-install.sh'
 permissions:
   contents: read
 jobs:
@@ -172,11 +174,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y xvfb
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
-          sudo apt-get install -y "${packages[0]}"
+          bash ../scripts/ci-ubuntu-install.sh xvfb "${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           fixture=$(mktemp -d)
@@ -279,8 +279,7 @@ jobs:
           npm run build
       - name: Install Linux GUI dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
+          bash ../scripts/ci-ubuntu-install.sh --no-install-recommends xvfb libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
       - name: Configure Electron sandbox helper on CI runner
         run: |
           node node_modules/electron/install.js
