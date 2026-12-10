@@ -25,8 +25,10 @@ async function main() {
   await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
   let app;
   let upstreamReason = 'unavailable';
+  let upstreamStatus = null;
   async function launch() {
     upstreamReason = 'unavailable';
+    upstreamStatus = null;
     mark('electron-launch');
     app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
       args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
@@ -35,8 +37,12 @@ async function main() {
     let stderrTail = '';
     app.process().stderr?.on('data', chunk => {
       stderrTail = (stderrTail + String(chunk)).slice(-4096);
-      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: gemini (incomplete|invalid-event|upstream-error|oversized|transport)(?=\s|$)/g)];
-      if (matches.length) upstreamReason = matches.at(-1)[1];
+      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: gemini (incomplete|invalid-event|upstream-error|oversized|transport)(?: upstream-status=([45]\d{2}))?(?=\s|$)/g)];
+      if (matches.length) {
+        const last = matches.at(-1);
+        upstreamReason = last[1];
+        upstreamStatus = last[2] ? Number(last[2]) : null;
+      }
     });
     mark('first-window');
     const page = await app.firstWindow({ timeout: 45000 });
@@ -136,7 +142,7 @@ async function main() {
         }).catch(() => 'unavailable'),
         new Promise(resolve => { const timer = setTimeout(() => resolve('unavailable'), 3000); timer.unref(); })
       ]);
-      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, upstreamReason, partialLength: partial.length, ...state }));
+      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, upstreamReason, upstreamStatus, partialLength: partial.length, ...state }));
       throw error;
     }
     assert.equal(await page.locator('.message.user').count(), 1);
