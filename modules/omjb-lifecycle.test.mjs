@@ -598,6 +598,54 @@ test('real supervised MCP calls enforce per-call permission, audit integrity and
 });
 
 
+test('real evidence follow-up waits for a cancelling audit writer without bypassing the lock', {timeout:60000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of ['python3','python']){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python required for real evidence integration');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ execFileSync(python,['-c',"import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('CREATE TABLE runs(id INTEGER PRIMARY KEY); CREATE TABLE results(id INTEGER PRIMARY KEY); INSERT INTO runs VALUES(1);'); c.close()",f.db],{timeout:5000});
+ const original=await readFile(f.db);
+ const c=f.client();
+ assert.equal((await c.start()).connected,true);
+ const pid=c.status().pid;
+ const auditPath=join(f.root,'opencode','omh-evidence-audit','calls.jsonl');
+ const {verifyJournal,openAuditJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const controller=new AbortController();
+ const gate=Promise.withResolvers(), entered=Promise.withResolvers();
+ const cancelled=assert.rejects(c.callEvidence('omjb_status',{}, {signal:controller.signal,authorize:async()=>{
+  entered.resolve(); await gate.promise; return true;
+ }}),{code:'EVIDENCE_CANCELLED'});
+ let following;
+ try{
+  await entered.promise;
+  // Hold a real journal writer in the authorization stage, then submit a
+  // real follow-up before cancellation cleanup can release its file lock.
+  controller.abort();
+  let settled=false;
+  following=c.callEvidence('omjb_status',{}, {authorize:()=>true}).then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(settled,false,'Follow-up must wait rather than fail on our own writer lock');
+ }finally{gate.resolve();await cancelled;}
+ const result=await following;
+ assert.ifError(result.error);
+ assert.deepEqual(result.value,{configured:true,runs:1,observations:0,read_only:true});
+ assert.equal(c.status().pid,pid);
+ const raw=await readFile(auditPath,'utf8');
+ assert.equal(verifyJournal(raw).count,6);
+ assert.deepEqual(raw.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),['attempted','permitted','cancelled','attempted','permitted','completed']);
+ // A separately acquired journal lock is not ours to bypass or remove.
+ const external=await openAuditJournal(auditPath);
+ try{await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),{code:'EEXIST'});}
+ finally{await external.close();}
+ assert.deepEqual(await readFile(f.db),original);
+});
+
 test('explicit evidence preference survives complete client recreation without modifying unrelated configuration',async t=>{
  const f=await fixture();
  t.after(f.cleanup);
