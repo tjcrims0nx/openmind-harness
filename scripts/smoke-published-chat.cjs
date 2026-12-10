@@ -58,8 +58,7 @@ async function exercise() {
       await send.click();
     }
     stage = 'reply-content';
-    if (openui) await page.locator('.message.assistant').filter({hasText: /\bORBIT\b/i}).waitFor({timeout: 45000});
-    const reply = await page.locator(openui ? '.message.assistant' : '.chat-message.assistant p').innerText({timeout: 45000});
+    const reply = await page.locator(openui ? '.message.assistant > div' : '.chat-message.assistant p').innerText({timeout: 45000});
     assert.match(reply, /\bORBIT\b/i, 'Expected the requested word in the provider reply');
     console.log('The published Electron window displayed the requested Gemini reply.');
   } finally {
