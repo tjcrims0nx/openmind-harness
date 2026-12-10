@@ -83,8 +83,10 @@ jobs:
           if ($setup.ExitCode -ne 0 -or -not (Test-Path $app)) { throw 'Installation failed' }
           "OMH_TEST_APP=$app" >> $env:GITHUB_ENV
           "OMH_TEST_PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
-      - name: Exercise real installed OpenUI with live Gemini
+      - name: Exercise real installed OpenUI with selected live provider
         env:
+          OMH_LIVE_CHAT_PROVIDER: ${{ vars.OMH_LIVE_CHAT_PROVIDER }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NODE_PATH: ${{ runner.temp }}/driver/node_modules
           OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-live-chat
