@@ -2,7 +2,7 @@
 // Run against an actual installed candidate, never a mock API or source Electron.
 const assert = require('node:assert/strict');
 const { _electron } = require('playwright-core');
-const { mkdtemp, mkdir, writeFile, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, isAbsolute } = require('node:path');
 
@@ -42,6 +42,19 @@ async function main() {
   }
   try {
     const page = await launch();
+    mark('provider-metadata-isolation');
+    const metadata = await page.evaluate(async () => {
+      const res = await fetch('/api/chat', {cache:'no-store'});
+      return {status:res.status,cacheControl:res.headers.get('cache-control'),body:await res.text()};
+    });
+    assert.equal(metadata.status, 200);
+    assert.ok(metadata.cacheControl?.includes('no-store'), 'Provider metadata must not be cached');
+    assert.ok(!metadata.body.includes(key), 'Credential exposed by provider metadata');
+    const providers = JSON.parse(metadata.body).providers;
+    assert.ok(Array.isArray(providers) && providers.some(p => p.id === 'gemini' && p.available === true));
+    for (const provider of providers) {
+      assert.ok(Object.keys(provider).sort().join(',') === 'available,id,label,model', 'Unexpected provider metadata fields');
+    }
     mark('select-provider');
     await page.locator('#chat-provider').selectOption('gemini');
     const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
@@ -134,6 +147,14 @@ async function main() {
     const draft = 'Unsaved live-chat test draft';
     await page.locator('#message').fill(draft);
     await page.waitForFunction(draft => window.omhDesktopChat.read()?.draft === draft, draft);
+    mark('encrypted-checkpoint-file');
+    const userData = await app.evaluate(({app}) => app.getPath('userData'));
+    const ciphertext = await readFile(join(userData, 'chat-checkpoint.v1'));
+    assert.ok(ciphertext.length > 0, 'Checkpoint ciphertext missing');
+    for (const secret of [key, draft, prompt, reply]) {
+      assert.ok(!ciphertext.includes(Buffer.from(secret, 'utf8')), 'Plaintext found in encrypted checkpoint');
+      assert.ok(!ciphertext.includes(Buffer.from(secret, 'utf16le')), 'UTF-16 plaintext found in encrypted checkpoint');
+    }
     mark('renderer-reload');
     await page.reload();
     await page.waitForFunction(() => {
@@ -162,7 +183,7 @@ async function main() {
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, liveProvider: 'gemini', liveReplyRendered: true,
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true
     }, null, 2));
     console.log('PASS: installed OpenUI real Gemini incremental stream, cancellation, credential isolation and durable restart.');
   } finally {
