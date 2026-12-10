@@ -176,7 +176,7 @@ jobs:
           set -euo pipefail
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
-          bash ../scripts/ci-ubuntu-install.sh xvfb "${packages[0]}"
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           fixture=$(mktemp -d)
@@ -206,10 +206,12 @@ jobs:
           echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
           export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
           export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
+          app=$1
           for launch in first restart; do
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
             mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
-            timeout 90 xvfb-run -a "$app" --disable-gpu
+            timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
             python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
           import json, sys
           with open(sys.argv[1]) as f:
@@ -230,6 +232,7 @@ jobs:
           assert all(p>0 for p in pids) and len(set(pids))==3
           PY
           done
+          LAUNCH_INSIDE_KEYRING
           test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
           python3 - "$OMJB_DB_PATH" <<'PY'
           import sqlite3, sys
@@ -279,7 +282,7 @@ jobs:
           npm run build
       - name: Install Linux GUI dependencies
         run: |
-          bash ../scripts/ci-ubuntu-install.sh --no-install-recommends xvfb libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
+          bash ../scripts/ci-ubuntu-install.sh --no-install-recommends xvfb xauth gnome-keyring dbus-x11 libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
       - name: Configure Electron sandbox helper on CI runner
         run: |
           node node_modules/electron/install.js
@@ -290,7 +293,7 @@ jobs:
           OMH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}/omh-desktop-capture
         run: |
           node make-icon.cjs
-          xvfb-run -a --server-args="-screen 0 1680x1050x24" npx electron . --disable-gpu
+          bash ../scripts/ci-linux-secure-storage.sh xvfb-run -a --server-args="-screen 0 1680x1050x24" npx electron . --disable-gpu --password-store=gnome-libsecret
       - name: Publish desktop and mobile screenshots
         uses: actions/upload-artifact@v4
         with:

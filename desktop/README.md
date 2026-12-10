@@ -59,6 +59,8 @@ The Chat selector shows only configured providers as available; it requires expl
 
 ## Security and limits
 
+The dashboard process claims a local ownership record named `dashboard-owner.lock` in both its canonical state directory and native evidence configuration directory. A competing desktop or standalone CLI dashboard using either directory is rejected before it can start MCP. The records intentionally remain after exit; a subsequent dashboard may replace them only after the recorded PID is proven dead. Unreadable or live owners fail closed. Use separate local state and configuration directories for independent profiles; do not remove an ownership record while its owner is live or use this protection as a network-filesystem lock. Older versions do not participate in this protocol, so close them before upgrading. The worker daemon retains its own independent lock.
+
 - Local dashboard binds to `127.0.0.1`; chat POSTs require same-origin and a fresh CSRF token.
 - Provider model IDs are fixed or read from validated **server-side** settings; the browser cannot choose arbitrary upstream URLs, submit tool-call roles or gain shell access.
 - Conversation history and unsent drafts are checkpointed by Electron's main process in `chat-checkpoint.v1` under the Electron user-data directory. The file uses OS-backed `safeStorage` encryption and a temporary-file write, sync and rename. On Linux, only `gnome_libsecret`, `kwallet`, `kwallet5` or `kwallet6` are accepted; insecure fallback storage is rejected. If encryption or persistence is unavailable, recent changes remain in memory with a warning; existing corrupt or unreadable checkpoints are preserved, not silently replaced. The selected provider receives submitted chat messages; local encryption does not restrict its retention policy.
@@ -128,4 +130,19 @@ The separate installed live-chat workflow checks the configured live provider on
 
 For CI only, a confirmed Gemini 503 may trigger up to two full acceptance retries, with 10- and 20-second backoff plus jitter. A midstream retry requires the UI to report interruption and preserve the partial reply and original draft in its checkpoint first. Each retry launches a fresh disposable test profile, repeats the full assertions and saves sanitized attempt evidence. Non-503 failures, failed recovery assertions or exhausted retries remain failures. No live provider substitution occurs. This is not an automatic retry of a real user's conversation.
 
-Verified baseline [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): [live acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394) passed on Windows and Linux. Windows experienced a real midstream 503, verified partial recovery and passed on attempt two; Linux passed on attempt one. [Release verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) also passed. Controlled loopback tests are deterministic transport fixtures, not live inference or substitutes for real MCP acceptance. Optional older published-binary checks were skipped. The separate singleton change in PR #90 is not included in this integration baseline.
+Verified baseline [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): [live acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394) passed on Windows and Linux. Windows experienced a real midstream 503, verified partial recovery and passed on attempt two; Linux passed on attempt one. [Release verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) also passed. Controlled loopback tests are deterministic transport fixtures, not live inference or substitutes for real MCP acceptance. Optional older published-binary checks were skipped. That historical run predates the singleton and privacy changes in the current candidate.
+
+### Chat privacy
+
+Saving is off until you choose **Settings → Chat privacy → Enable encrypted
+saving** and confirm. Without consent, chats and drafts stay in app memory and
+can survive a renderer reload but not a full quit. When enabled, the encrypted
+local checkpoint also keeps prior conversations when you start a new chat.
+Open or delete a saved conversation from Settings.
+
+**Turn off saving** removes the saved checkpoint and clears the active chat,
+draft, and saved list. **Delete all chats and drafts** clears the same data
+without turning off a previously enabled setting. Neither action changes
+provider credentials. Older prerelease checkpoints without an explicit consent
+record are not restored; choosing to enable saving replaces such a checkpoint
+with the current conversation. Deletion is not a secure erase of backups.

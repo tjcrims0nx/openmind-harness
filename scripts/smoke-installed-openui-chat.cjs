@@ -74,7 +74,32 @@ async function main(attempt) {
   }
   try {
     if (controlled) fixture = await startFixture(key);
-    const page = await launch();
+    let page = await launch();
+    const checkpointFile = join(await app.evaluate(({app}) => app.getPath('userData')), 'chat-checkpoint.v1');
+    const settings = async page => page.getByRole('button',{name:'Settings',exact:true}).click();
+    const choose = async (page, action) => {
+      await page.locator('[data-chat-privacy='+action+']').click();
+      await page.locator('[data-chat-privacy=confirm]').click();
+    };
+    const modeIs = (page, enabled) => page.waitForFunction(enabled => window.omhDesktopChat.privacy().enabled===enabled, enabled);
+    const closeSettings = page => page.getByRole('button',{name:'Done',exact:true}).click();
+    mark('default-memory-only');
+    await modeIs(page,false);
+    await page.locator('#message').fill('not opted in yet');
+    await page.waitForFunction(()=>window.omhDesktopChat.read()?.draft==='not opted in yet');
+    await assert.rejects(readFile(checkpointFile),{code:'ENOENT'});
+    await app.close();app=null;
+    page=await launch();
+    await modeIs(page,false);
+    assert.equal(await page.locator('#message').inputValue(),'');
+    await settings(page);
+    await page.locator('[data-chat-privacy=enable]').click();
+    await page.getByRole('button',{name:'Cancel',exact:true}).click();
+    await modeIs(page,false);
+    await assert.rejects(readFile(checkpointFile),{code:'ENOENT'});
+    await choose(page,'enable');
+    await modeIs(page,true);
+    await closeSettings(page);
     mark('provider-metadata-isolation');
     const metadata = await page.evaluate(async () => {
       const res = await fetch('/api/chat', {cache:'no-store'});
@@ -236,6 +261,48 @@ async function main(attempt) {
     assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
     mark('restart-isolation-verified');
     await restarted.screenshot({ path: join(output, 'full-restart.png') });
+    mark('delete-one-chat');
+    await restarted.getByRole('button',{name:'+ New',exact:true}).click();
+    const survivor='Unrelated saved draft';
+    await restarted.locator('#message').fill(survivor);
+    await restarted.waitForFunction(draft=>window.omhDesktopChat.read()?.draft===draft,survivor);
+    await settings(restarted);
+    const staleRevision=await restarted.evaluate(()=>window.omhDesktopChat.privacy().revision);
+    await restarted.getByRole('button',{name:/^Delete Start with ORBIT/}).click();
+    await restarted.locator('[data-chat-privacy=confirm]').click();
+    await restarted.getByRole('button',{name:/^Delete Start with ORBIT/}).waitFor({state:'detached'});
+    assert.equal(await restarted.evaluate(revision=>window.omhDesktopChat.write({providerId:'',draft:'stale renderer checkpoint',history:[]},revision),staleRevision),false);
+    await app.close();app=null;
+    let privatePage=await launch();
+    await modeIs(privatePage,true);
+    await privatePage.waitForFunction(draft=>document.querySelector('#message')?.value===draft,survivor);
+    assert.equal(await privatePage.locator('.message').count(),0);
+    await settings(privatePage);
+    assert.equal(await privatePage.getByRole('button',{name:/^Delete Start with ORBIT/}).count(),0);
+    mark('delete-all-chats-and-drafts');
+    await choose(privatePage,'delete-all');
+    await privatePage.waitForFunction(()=>window.omhDesktopChat.privacy().conversations.length===0&&window.omhDesktopChat.read()?.draft==='');
+    await app.close();app=null;
+    privatePage=await launch();
+    await modeIs(privatePage,true);
+    assert.equal(await privatePage.locator('#message').inputValue(),'');
+    assert.equal(await privatePage.locator('.message').count(),0);
+    assert.equal(await privatePage.evaluate(()=>window.omhDesktopChat.privacy().conversations.length),0);
+    mark('disable-durable-chat-saving');
+    await privatePage.locator('#message').fill('draft to remove on disable');
+    await privatePage.waitForFunction(()=>window.omhDesktopChat.read()?.draft==='draft to remove on disable');
+    await settings(privatePage);
+    await choose(privatePage,'disable');
+    await modeIs(privatePage,false);
+    await assert.rejects(readFile(checkpointFile),{code:'ENOENT'});
+    await app.close();app=null;
+    privatePage=await launch();
+    await modeIs(privatePage,false);
+    assert.equal(await privatePage.locator('#message').inputValue(),'');
+    assert.equal(await privatePage.locator('.message').count(),0);
+    const afterDelete = await privatePage.evaluate(async ()=>(await fetch('/api/chat',{cache:'no-store'})).text());
+    assert.ok(!afterDelete.includes(key));
+    assert.ok(JSON.parse(afterDelete).providers.some(p=>p.id===provider&&p.available),'Provider configuration changed');
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
@@ -243,7 +310,7 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, privacyControls: {defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
     }, null, 2));
     console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
   } finally {

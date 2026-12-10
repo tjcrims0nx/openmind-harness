@@ -10,6 +10,6 @@ OMH Desktop uses a single OpenUI workspace and an independent native Node.js run
 - Administrator-authorized read-only evidence MCP with strict argument validation and audited calls.
 - Linux Bubblewrap isolation where verified; unsupported sandbox execution fails closed.
 
-Candidate scope: [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91), based on verified code `907ce8c`. Windows NSIS and Linux DEB installed live Gemini tests passed; other providers and mobile/macOS are not proven by these results. The latest candidate is not a published release.
+Candidate scope: [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91), with historical verification at `907ce8c` and subsequent privacy integration at `9fc5316`. Windows NSIS and Linux DEB installed live Gemini tests passed; other providers and mobile/macOS are not proven by these results. The latest candidate is not a published release.
 
 See [provider overview](../README.md#-providers), [installation](../INSTALL.md), [desktop documentation](../desktop/README.md) and [runtime guide](omh-runtime.md) for supported configuration and limitations. Preserve existing profiles, credentials and data during upgrades. Historical execution engines are retired.
