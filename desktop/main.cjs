@@ -260,6 +260,23 @@ function createWindow({recovery=false}={}){
     })()`);
     layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
     console.log('OMH CI real checkpoint IPC invalid payload rejection passed');
+    // A different WebContents at the exact trusted URL must not gain checkpoint IPC access.
+    const checkpointBefore=JSON.stringify(chatCheckpoint);
+    const foreignWindow=new BrowserWindow({show:false,webPreferences:{
+     nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,
+     preload:join(__dirname,'chat-preload.cjs')
+    }});
+    try{
+     await foreignWindow.loadURL(dashboardURL+'/');
+     layoutAssert.equal(foreignWindow.webContents.getURL(),dashboardURL+'/');
+     const foreignEvidence=await foreignWindow.webContents.executeJavaScript(`(()=>{
+      const api=window.omhDesktopChat;
+      return {read:api.read(),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]})};
+     })()`);
+     layoutAssert.deepEqual(foreignEvidence,{read:null,write:false});
+     layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
+    }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
+    console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
     const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
      const visible=(selector,clipSelector)=>{
       const el=document.querySelector(selector);
