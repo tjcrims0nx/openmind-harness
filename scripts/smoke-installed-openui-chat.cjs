@@ -24,10 +24,20 @@ async function main() {
   await mkdir(output, { recursive: true });
   await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
   let app;
+  let upstreamReason = 'unavailable';
   async function launch() {
+    upstreamReason = 'unavailable';
     mark('electron-launch');
     app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
       args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
+    // The runtime emits a fixed, sanitized category on stderr. Capture only
+    // that category, not raw provider data, prompts, or credentials.
+    let stderrTail = '';
+    app.process().stderr?.on('data', chunk => {
+      stderrTail = (stderrTail + String(chunk)).slice(-4096);
+      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: gemini (incomplete|invalid-event|upstream-error|oversized|transport)(?=\s|$)/g)];
+      if (matches.length) upstreamReason = matches.at(-1)[1];
+    });
     mark('first-window');
     const page = await app.firstWindow({ timeout: 45000 });
     mark('composer-ready');
@@ -91,7 +101,12 @@ async function main() {
     assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
     mark('completed-reply');
     try {
-      await page.waitForFunction(() => document.querySelector('.notice')?.textContent?.startsWith('Response from '), null, { timeout: 90000 });
+      await page.waitForFunction(() => {
+        const notice = document.querySelector('.notice')?.textContent || '';
+        return notice.startsWith('Response from ') ||
+          ['Provider response timed out.', 'Provider stream interrupted.', 'Reply ended before completion.'].includes(notice);
+      }, null, { timeout: 90000 });
+      assert.ok((await page.locator('.notice').innerText()).startsWith('Response from '), 'Live stream did not complete');
     } catch (error) {
       // Emit only fixed categories and counts, never provider messages, prompts,
       // response text, request headers, or credentials.
@@ -121,7 +136,7 @@ async function main() {
         }).catch(() => 'unavailable'),
         new Promise(resolve => { const timer = setTimeout(() => resolve('unavailable'), 3000); timer.unref(); })
       ]);
-      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, partialLength: partial.length, ...state }));
+      console.error('OMH_COMPLETION_DIAGNOSTICS=' + JSON.stringify({ transport, interruption, upstreamReason, partialLength: partial.length, ...state }));
       throw error;
     }
     assert.equal(await page.locator('.message.user').count(), 1);
