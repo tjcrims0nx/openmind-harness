@@ -75,6 +75,11 @@ jobs:
           node-version: '22'
       - name: Portable module tests
         run: node --test modules/doctor.test.mjs modules/mcp.test.mjs modules/mcp-stdio.test.mjs modules/smart-router.test.mjs modules/runtime-health.test.mjs modules/task-queue.test.mjs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify real MCP cancellation and Python process termination on Windows
+        run: node --test modules/omjb-cancellation.test.mjs
       - name: Verify runtime status and diagnostics
         run: |
           node scripts/omh-runtime.mjs status
@@ -91,7 +96,7 @@ jobs:
         browser: [chromium, webkit]
     runs-on: ubuntu-24.04
     # WebKit also downloads Ubuntu packages, which can be slow on hosted mirrors.
-    timeout-minutes: ${{ matrix.browser == 'webkit' && 15 || 6 }}
+    timeout-minutes: ${{ matrix.browser == 'webkit' && 25 || 15 }}
     permissions:
       contents: read
     steps:
@@ -109,8 +114,13 @@ jobs:
       - name: Install WebKit and its system libraries
         if: matrix.browser == 'webkit'
         run: python -m playwright install --with-deps webkit
+      - name: Build unified OpenUI for installed runtime
+        working-directory: frontend-next
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
       - name: Exercise the installed dashboard
-        timeout-minutes: 3
+        timeout-minutes: 5
         env:
           OMH_SMOKE_BROWSER: ${{ matrix.browser }}
         run: |

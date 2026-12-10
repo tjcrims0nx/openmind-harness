@@ -1,0 +1,9 @@
+{
+  "name": "omh-desktop-pinned-bridge",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs"},
+  "dependencies": {"@modelcontextprotocol/sdk": "1.29.0"},
+  "devDependencies": {"esbuild": "0.25.12"}
+}

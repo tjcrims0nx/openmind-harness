@@ -1,6 +1,34 @@
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {NativeApprovals} from './NativeApprovals';
 
 type RecordLike=Record<string,unknown>;
+type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean};
+type PendingAction={kind:'evidence';action:'enable'|'disable'|'retry';label:string;admin:boolean}|{kind:'record';action:RecordAction;label:string;admin:boolean};
+function ActionDialog({action,onDismiss,onConfirm}:{action:PendingAction;onDismiss:()=>void;onConfirm:(token:string)=>void}){
+ const ref=useRef<HTMLDialogElement>(null);
+ useLayoutEffect(()=>{
+  const dialog=ref.current!;
+  dialog.showModal();
+  return ()=>dialog.close();
+ },[]);
+ return <dialog ref={ref} className="dialog-cover" aria-labelledby="runtime-action-title"
+  onCancel={event=>{event.preventDefault();onDismiss();}}>
+  <form className="connect-dialog" onSubmit={event=>{
+   event.preventDefault();
+   const form=event.currentTarget;
+   const value=action.admin?new FormData(form).get('admin-token'):'';
+   if(action.admin&&(typeof value!=='string'||!value))return;
+   form.reset();
+   onConfirm(typeof value==='string'?value:'');
+  }}>
+   <h2 id="runtime-action-title">{action.label}?</h2>
+   {action.admin&&<><label htmlFor="runtime-admin-token">Local administrator token</label>
+    <input id="runtime-admin-token" name="admin-token" type="password" autoComplete="off" spellCheck={false} required/></>}
+   <div className="dialog-actions"><button type="button" onClick={onDismiss}>Cancel</button>
+    <button type="submit" className="primary">Confirm action</button></div>
+  </form>
+ </dialog>;
+}
 type EvidenceMcp={
   name?:string;
   enabled?:boolean;
@@ -29,7 +57,7 @@ type RuntimeState={
   evidenceMcp?:EvidenceMcp|null;
   adminActionsAvailable?:boolean;
 };
-type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs';
+type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs'|'Schedules'|'Skills';
 type Props={view:View; token:string; local:boolean; onConnect:()=>void};
 
 const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string}>={
@@ -39,6 +67,8 @@ const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string
  Memory:{key:'memory',heading:'Memory',description:'Scoped notes and context metadata'},
  Workflows:{key:'workflowSteps',heading:'Workflows',description:'Dependent task steps and execution'},
  Plugins:{key:'plugins',heading:'Plugins',description:'Registered OMH capabilities'},
+ Schedules:{key:'schedules',heading:'Schedules',description:'Manage scheduled work'},
+ Skills:{key:'skills',heading:'Skills',description:'Review skill proposals'},
  Logs:{key:'traces',heading:'Logs',description:'Recent redacted runtime events'}
 };
 function field(value:unknown){
@@ -53,7 +83,7 @@ function normalizedStatus(value:unknown){
  return ['queued','running','completed','failed','cancelled','enabled','disabled'].includes(status)?status:'unknown';
 }
 function cardTitle(item:RecordLike,view:View){
- const choices=view==='Agents'?['name']:view==='Memory'?['title','id']:view==='Plugins'?['name']:view==='Logs'?['type','kind']:['kind','name','id'];
+ const choices=view==='Agents'?['name']:view==='Memory'?['title','id']:(view==='Plugins'||view==='Skills')?['name']:view==='Logs'?['type','kind']:['kind','name','id'];
  return field(pick(item,choices));
 }
 function secondary(item:RecordLike){
@@ -67,6 +97,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
+ const [pendingAction,setPendingAction]=useState<PendingAction|null>(null);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
   try{
@@ -79,28 +110,84 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   finally{setLoading(false);}
  },[local,token]);
  useEffect(()=>{void refresh();},[refresh]);
- const evidenceAction=useCallback(async(action:'enable'|'disable'|'retry')=>{
-  if(!local)return;
+ const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry',adminToken:string)=>{
+  if(!local||(action==='enable'&&!adminToken))return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
    if(!session.ok)throw Error('Local session is not available.');
    const payload=await session.json() as {csrf:string};
    const response=await fetch('/api/plugins/omjb/'+action,{method:'POST',
-    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf},
+    headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf,...(adminToken?{'X-OMH-Admin-Token':adminToken}:{})},
     body:'{}',signal:AbortSignal.timeout(12000)});
    if(!response.ok){
     const text=await response.text().catch(()=> '');
     throw Error(response.status===403
-     ?'Administrator authorization required. Enable it with the installer instead: OMJB_DB_PATH=<path> node scripts/install-omh-runtime.mjs --enable-omjb-evidence'
+     ?'Administrator authorization required. Check the local administrator token and try again.'
      :response.status===409
-     ?(text||'No installer-managed evidence registration. Enable it with the installer first.')
+     ?(text||'No native evidence registration. Run the native evidence setup before enabling.')
      :(text||'Request failed (HTTP '+response.status+')'));
    }
    await refresh();
   }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
  },[local,refresh]);
+ const executeRecordAction=async(action:RecordAction,adminToken:string)=>{
+  if(!local||busy||(action.admin&&!adminToken))return;
+  setBusy(true);setActionError('');
+  try{
+   const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
+   if(!session.ok)throw Error('Local session is not available.');
+   const payload=await session.json() as {csrf:string};
+   const headers:Record<string,string>={'Content-Type':'application/json','X-OMH-CSRF':payload.csrf};
+   if(adminToken)headers['X-OMH-Admin-Token']=adminToken;
+   const response=await fetch(action.endpoint,{method:'POST',headers,body:JSON.stringify(action.body),signal:AbortSignal.timeout(12000)});
+   if(!response.ok)throw Error('Runtime action rejected (HTTP '+response.status+').');
+   await refresh();
+  }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
+  finally{setBusy(false);}
+ };
+ function evidenceAction(action:'enable'|'disable'|'retry'){
+  if(!local||busy||pendingAction)return;
+  setActionError('');
+  setPendingAction({kind:'evidence',action,label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':'Retry evidence MCP connection',admin:action==='enable'});
+ }
+ function recordAction(action:RecordAction){
+  if(!local||busy||pendingAction)return;
+  setActionError('');
+  setPendingAction({kind:'record',action,label:action.label,admin:!!action.admin});
+ }
+ function confirmAction(adminToken:string){
+  const action=pendingAction;
+  if(!action||busy||!local)return;
+  setPendingAction(null);
+  if(action.kind==='evidence')void executeEvidenceAction(action.action,adminToken);
+  else void executeRecordAction(action.action,adminToken);
+ }
+ function actionsFor(item:RecordLike){
+  const actions:{label:string;endpoint:string;body:RecordLike;admin?:boolean}[]=[];
+  if(!local)return actions;
+  const add=(label:string,endpoint:string,body:RecordLike,admin=false)=>{
+   if(!admin||state?.adminActionsAvailable)actions.push({label,endpoint,body,admin});
+  };
+  if(view==='Tasks'&&typeof item.id==='string'){
+   if(item.status==='queued')add('Cancel queued task','/api/tasks/cancel',{id:item.id});
+   if(item.status==='failed'&&item.kind==='workspace.read'&&typeof item.attempts==='number'&&item.attempts<3)add('Retry read','/api/tasks/retry',{id:item.id});
+  }
+  if(view==='Schedules'&&typeof item.id==='string'){
+   if(item.enabled===true)add('Pause schedule','/api/schedules/pause',{id:item.id});
+   if(item.enabled===false)add('Resume schedule (admin)','/api/schedules/resume',{id:item.id},true);
+  }
+  if(view==='Plugins'&&typeof item.name==='string'){
+   if(item.enabled===true)add('Disable plugin','/api/plugins/disable',{name:item.name});
+   if(item.enabled===false)add('Enable plugin (admin)','/api/plugins/enable',{name:item.name},true);
+  }
+  if(view==='Skills'&&typeof item.id==='string'&&item.status==='pending'){
+   add('Reject proposal','/api/skills/reject',{id:item.id});
+   add('Accept proposal (admin)','/api/skills/accept',{id:item.id},true);
+  }
+  return actions;
+ }
  const info=DATA[view];
  const entries=state?.[info.key];
  const list=Array.isArray(entries)?entries:[];
@@ -122,25 +209,26 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
    <span>These views require an OMH runtime. The model chat API is configured separately.</span>
   </div>:null}
+  {actionError&&<p role="alert">{actionError}</p>}
   {state&&<>{state.recovery?.warning&&<div className="runtime-offline" role="alert"><strong>State recovered</strong><p>{state.recovery.warning}</p></div>}
    {view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
    {['queued','running','completed','failed','cancelled'].map(status=><div key={status} className="runtime-metric"><span>{status}</span><strong>{state.counts?.[status]??0}</strong></div>)}
    </section>}
+   {view==='Tasks'&&local&&<><NativeApprovals available={state.adminActionsAvailable===true}/><NativeApprovals create available={state.adminActionsAvailable===true}/></>}
    {view==='Plugins'&&evidence&&<section className="runtime-list evidence-card" aria-label="OpenMind Jailbreak Lab evidence plugin">
     <div className="runtime-list-title"><strong>OpenMind Jailbreak Lab</strong><span>Evidence MCP · read-only</span></div>
     <article className="runtime-record">
      <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.name||'OpenMind Jailbreak Lab'}</strong>
       <p>{evidenceDetail}</p>
       {evidence.lastError&&<p>Last error: {evidence.lastError}</p>}
-      {actionError&&<p role="alert">{actionError}</p>}
-      {!evidence.dbPath&&<p>Not registered. Enable it with the installer: OMJB_DB_PATH=&lt;path&gt; node scripts/install-omh-runtime.mjs --enable-omjb-evidence</p>}
+      {!evidence.dbPath&&<p>Not registered. Run the bundled provision-native-evidence.mjs with the absolute path to your evidence database, then restart OpenMind Harness and select Enable.</p>}
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
     </article>
     {local&&<div className="evidence-actions">
      {evidence.enabled
       ?<button disabled={busy} onClick={()=>void evidenceAction('disable')}>Disable</button>
-      :<button disabled={busy||!evidence.dbPath} onClick={()=>void evidenceAction('enable')}>Enable</button>}
+      :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
     </div>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
@@ -154,8 +242,10 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      return <article className="runtime-record" key={field(item.id??item.name??index)}>
       <div><strong>{cardTitle(item,view)}</strong><p>{secondary(item)}</p></div>
       {status!=null&&<span className={'runtime-status '+normalizedStatus(status)}>{field(status)}</span>}
+      {actionsFor(item).length>0&&<div className="evidence-actions">{actionsFor(item).map(action=><button key={action.endpoint} disabled={busy||loading} onClick={()=>void recordAction(action)}>{action.label}</button>)}</div>}
      </article>;
     })}
    </section></>}
+  {pendingAction&&<ActionDialog action={pendingAction} onDismiss={()=>setPendingAction(null)} onConfirm={confirmAction}/>}
  </main>;
 }

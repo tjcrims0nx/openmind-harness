@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {diagnose,sandboxProbeFailure} from './doctor.mjs';
-const ok=(cmd)=>({status:0,stdout:cmd==='opencode'?'1.19.6':'bubblewrap 0.9.0'});
+const ok=(cmd)=>{assert.equal(cmd,'bwrap');return {status:0,stdout:'bubblewrap 0.9.0'};};
 test('doctor reports unsupported platform without pretending sandbox is available',async()=>{
  const d=await diagnose({platform:'darwin',nodeVersion:'22.1.0',spawn:ok});
  assert.equal(d.node.supported,true);
@@ -45,4 +45,13 @@ test('successful exit with timeout still fails diagnostic capability verificatio
 });
 test('other host namespace denials are distinct from missing Bubblewrap',()=>{
  assert.match(sandboxProbeFailure({stderr:'bwrap: Creating new namespace failed: Permission denied'}),/host denied/);
+});
+
+test('native diagnostics do not probe or require a legacy agent executable',async()=>{
+ const commands=[];
+ const d=await diagnose({platform:'win32',nodeVersion:'22.1.0',spawn:cmd=>{commands.push(cmd);throw Error('unexpected subprocess');}});
+ assert.deepEqual(commands,[]);
+ assert.equal(Object.hasOwn(d,'opencode'),false);
+ assert.equal(d.node.supported,true);
+ assert.ok(!d.warnings.some(s=>/opencode/i.test(s)));
 });

@@ -9,8 +9,10 @@ import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
+// Bound concurrent SQLite subprocesses; cancellation and ping remain responsive.
+const MAX_ACTIVE_QUERIES=4;
 const PY_QUERY=fileURLToPath(new URL('./query.py',import.meta.url));
-const TOOL_DEFS=[
+export const TOOL_DEFS=[
  {name:'omjb_status',description:'Inspect configured local evidence-store counts; read-only.',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}},
  {name:'omjb_list_runs',description:'List recent evidence run IDs and counts, excluding prompts, targets and credentials.',inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:50}},required:[],additionalProperties:false}},
  {name:'omjb_run_summary',description:'Read aggregate detector and human adjudication counts for a run.',inputSchema:{type:'object',properties:{run_id:{type:'integer',minimum:1,maximum:100000000}},required:['run_id'],additionalProperties:false}},
@@ -36,17 +38,18 @@ function checkArgs(name,args){
  }
  return args;
 }
-export function queryEvidence(name,args={}){
+export function startEvidenceQuery(name,args={},signal){
  const valid=checkArgs(name,args);
  if(!process.env.OMJB_DB_PATH)
-  return Promise.resolve({configured:false,note:'Set OMJB_DB_PATH to an existing OpenMind Jailbreak Lab SQLite database.'});
+  return {child:null,result:Promise.resolve({configured:false,note:'Set OMJB_DB_PATH to an existing OpenMind Jailbreak Lab SQLite database.'})};
  const [cmd,makeArgs]=COMMANDS[name],numbers=makeArgs(valid);
  const python=process.env.OMJB_PYTHON||'python3';
  // No shell, no user-supplied command or path arguments. The Python helper
  // opens only the operator-configured SQLite file with mode=ro.
- return new Promise((resolve,reject)=>{
-  execFile(python,['-I',PY_QUERY,cmd,...numbers.map(String)],
-   {timeout:4000,maxBuffer:32768,windowsHide:true,env:{PATH:process.env.PATH||'',SYSTEMROOT:process.env.SYSTEMROOT||'',OMJB_DB_PATH:process.env.OMJB_DB_PATH||''}},
+ let child;
+ const result=new Promise((resolve,reject)=>{
+  child=execFile(python,['-I',PY_QUERY,cmd,...numbers.map(String)],
+   {signal,timeout:4000,maxBuffer:32768,windowsHide:true,env:{PATH:process.env.PATH||'',SYSTEMROOT:process.env.SYSTEMROOT||'',OMJB_DB_PATH:process.env.OMJB_DB_PATH||''}},
    (err,stdout)=>{
     try{
      if(err&&!stdout)throw Error('OMJB evidence query unavailable');
@@ -56,8 +59,15 @@ export function queryEvidence(name,args={}){
     }catch(error){reject(error);}
    });
  });
+ // execFile's abort callback may fire before the OS child has exited.
+ // Hold the active request slot until the actual process closes.
+ const closed=child?new Promise(resolve=>child.once('close',resolve)):Promise.resolve();
+ return {child,result:result.then(async value=>{await closed;return value;},async error=>{await closed;throw error;})};
 }
-export async function handleRPC(msg){
+export function queryEvidence(name,args={},signal){
+ return startEvidenceQuery(name,args,signal).result;
+}
+export async function handleRPC(msg,signal){
  if(!msg||msg.jsonrpc!=='2.0'||typeof msg.method!=='string'||!Object.hasOwn(msg,'id'))return null;
  const id=msg.id;
  if(msg.method==='initialize')return {jsonrpc:'2.0',id,result:{
@@ -67,7 +77,7 @@ export async function handleRPC(msg){
  if(msg.method==='tools/list')return {jsonrpc:'2.0',id,result:{tools:TOOL_DEFS}};
  if(msg.method==='tools/call'){
   try{
-   const result=await queryEvidence(msg.params?.name,msg.params?.arguments??{});
+   const result=await queryEvidence(msg.params?.name,msg.params?.arguments??{},signal);
    return {jsonrpc:'2.0',id,result:{content:[{type:'text',text:JSON.stringify(result)}],isError:false}};
   }catch(error){
    return {jsonrpc:'2.0',id,result:{content:[{type:'text',text:String(error.message).slice(0,180)}],isError:true}};
@@ -77,9 +87,32 @@ export async function handleRPC(msg){
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
  const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
+ const active=new Map();
  for await(const line of lines){
   if(Buffer.byteLength(line)>16384)continue;
-  try{const response=await handleRPC(JSON.parse(line));if(response)process.stdout.write(JSON.stringify(response)+'\n');}
-  catch{process.stderr.write('OMJB MCP invalid input\n');}
+  try{
+   const msg=JSON.parse(line);
+   if(msg?.jsonrpc==='2.0'&&msg.method==='notifications/cancelled'&&!Object.hasOwn(msg,'id')){
+    active.get(msg.params?.requestId)?.abort();
+    continue;
+   }
+   if(msg?.jsonrpc==='2.0'&&msg.method==='tools/call'&&Object.hasOwn(msg,'id')){
+    if(active.has(msg.id))continue;
+    if(active.size>=MAX_ACTIVE_QUERIES){
+     process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,error:{code:-32000,message:'Evidence server busy; retry later'}})+'\n');
+     continue;
+    }
+    const controller=new AbortController();
+    active.set(msg.id,controller);
+    void handleRPC(msg,controller.signal).then(response=>{
+     if(response&&!controller.signal.aborted)process.stdout.write(JSON.stringify(response)+'\n');
+    }).catch(()=>{process.stderr.write('OMJB MCP query failed\n');})
+     .finally(()=>active.delete(msg.id));
+    continue;
+   }
+   const response=await handleRPC(msg);
+   if(response)process.stdout.write(JSON.stringify(response)+'\n');
+  }catch{process.stderr.write('OMJB MCP invalid input\n');}
  }
+ for(const controller of active.values())controller.abort();
 }

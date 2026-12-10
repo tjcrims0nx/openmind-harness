@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {handleChat,listChatProviders} from '../lib/omh-chat.mjs';
+import {handleChat,listChatProviders,geminiRetryDelay,makeRequest} from '../lib/omh-chat.mjs';
 import {createDashboardServer} from '../scripts/omh-dashboard.mjs';
 function response(){
  return {statusCode:200,headers:{},payload:null,
@@ -98,4 +98,39 @@ test('switching providers uses the selected protocol and only its credential',as
  assert.equal(res.statusCode,200);
  assert.equal(res.payload.text,'Anthropic reply');
  assert.equal(res.payload.provider,'anthropic');
+});
+
+test('Gemini retry policy is bounded and honors Retry-After within remaining budget',()=>{
+ const now=Date.UTC(2026,0,1,0,0,0);
+ assert.equal(geminiRetryDelay(null,0,10000,now),1000);
+ assert.equal(geminiRetryDelay(null,1,10000,now),2000);
+ assert.equal(geminiRetryDelay('0',0,10000,now),0);
+ assert.equal(geminiRetryDelay('4',0,10000,now),4000);
+ assert.equal(geminiRetryDelay(new Date(now+5000).toUTCString(),1,10000,now),5000);
+ assert.equal(geminiRetryDelay(new Date(now-5000).toUTCString(),0,10000,now),0);
+ assert.equal(geminiRetryDelay('60',0,10000,now),null);
+ assert.equal(geminiRetryDelay('9',0,10000,now),null);
+ assert.equal(geminiRetryDelay('0',2,10000,now),null);
+ assert.equal(geminiRetryDelay('invalid',0,10000,now),1000);
+ assert.equal(geminiRetryDelay('9'.repeat(400),0,10000,now),null);
+ assert.equal(geminiRetryDelay(null,0,1000,now),null);
+});
+
+test('Gemini defaults to native streaming and compatibility is an explicit operator override',()=>{
+ const c={id:'gemini',url:'https://generativelanguage.googleapis.com/v1beta/models/'};
+ const messages=[{role:'user',content:'Hello'}];
+ const request=makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply','compatible');
+ assert.equal(request.url,'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions');
+ assert.equal(request.headers.Authorization,'Bearer server-only');
+ assert.equal(request.streamProtocol,'gemini-compatible');
+ assert.deepEqual(request.body,{model:'gemini-3.5-flash-lite',messages:[{role:'system',content:'Reply'},...messages],max_tokens:4096,stream:true});
+ const native=makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply');
+ assert.deepEqual(native,makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply','native'));
+ assert.deepEqual(native,makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,true,'Reply','unknown'));
+ assert.equal(native.url,c.url+'gemini-3.5-flash-lite:streamGenerateContent?alt=sse');
+ assert.equal(native.headers['x-goog-api-key'],'server-only');
+ assert.equal(native.headers.Authorization,undefined);
+ assert.deepEqual(native.body,{systemInstruction:{parts:[{text:'Reply'}]},contents:[{role:'user',parts:[{text:'Hello'}]}],generationConfig:{maxOutputTokens:4096}});
+ assert.equal(makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,false,'Reply').body.generationConfig.maxOutputTokens,1024);
+ assert.equal(makeRequest(c,'server-only','gemini-3.5-flash-lite',messages,undefined,false,'Reply').url,c.url+'gemini-3.5-flash-lite:generateContent');
 });

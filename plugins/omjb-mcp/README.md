@@ -2,41 +2,13 @@
 
 This opt-in integration exposes **only bounded, schema-validated, redacted evidence summaries** from a local OpenMind Jailbreak Lab SQLite database. It never executes cases or campaigns, invokes providers, accepts prompts, or writes evidence. The integration remains disabled until explicitly registered by an authorized operator.
 
-## Requirements
+## Requirements and native setup
 
-- Node.js **22+** and Python **3.10+** (Python's standard library SQLite module).
-- A local SQLite evidence database produced by OpenMind Jailbreak Lab, using its OMJB schema.
-- An OpenCode/OMH installation where you are permitted to edit the MCP config.
+- Node.js **22+** and Python **3.10+** (Python standard-library SQLite).
+- An existing OMJB SQLite evidence database, not the prompt corpus.
+- An installed native OMH runtime and an authorized local administrator.
 
-## Setup
-
-Clone the repositories separately, or use the bundled `plugins/omjb-mcp` directory from an OMH portable runtime package. Point `OMJB_DB_PATH` to your existing Lab `openmind.db` (not to the prompt corpus). No database is created.
-
-The server is at `plugins/omjb-mcp/server.mjs`. In OpenCode's `opencode.json` add an **explicit opt-in** entry under `mcp` (merging with existing MCP entries):
-
-```json
-{
-  "mcp": {
-    "omjb-evidence": {
-      "type": "local",
-      "command": ["node", "/ABSOLUTE/PATH/openmind-harness/plugins/omjb-mcp/server.mjs"],
-      "enabled": true,
-      "timeout": 10000
-    }
-  }
-}
-```
-
-Set `OMJB_DB_PATH=/ABSOLUTE/PATH/OpenMind-Jailbreak-Lab/openmind.db` in the trusted environment that launches OpenCode. To choose an explicit Python interpreter, set `OMJB_PYTHON` (default `python3`). Do not supply keys or secrets to this plugin. OpenCode's effective environment must expose the path to the MCP subprocess. Do not serve the database or OpenCode web endpoint on a public network.
-
-The OMH installer **copies** the plugin into the installed runtime. Registration is disabled by default. For explicit, persistent opt-in, run from the repository root:
-
-```sh
-OMJB_DB_PATH=/absolute/path/openmind.db node scripts/install-omh-runtime.mjs --enable-omjb-evidence
-node scripts/install-omh-runtime.mjs --disable-omjb-evidence
-```
-
-The enabled local MCP entry persists in OpenCode configuration across restarts. The OpenCode MCP client can initialize the plugin when OpenCode runs. Restart the client after changing preferences. A missing database prevents enablement. Existing custom registrations are not overwritten. No provider API key is needed. The installer does not register an execution bridge.
+Use the native installer in [INSTALL.md](../../INSTALL.md). For desktop, configure the evidence plugin through OpenUI's Plugins controls. Registration is disabled by default; enable only after selecting an existing evidence database and authorizing the action. For an existing legacy evidence profile, follow the offline migration instructions in the [runtime guide](../../docs/omh-runtime.md) before activation. Do not delete or overwrite existing audit history or credentials. No provider API key is required. The evidence database must remain local and read-only.
 
 ## Standalone app lifecycle
 
@@ -46,10 +18,10 @@ Clean shutdown is a mandatory release requirement:
 
 - **No orphaned OMH-owned processes.** Stopping OMH kills the evidence server. If OMH itself is killed outright (SIGKILL), the server exits on its own when its stdin pipe closes.
 - **No background reconnect loops.** An unexpected disconnect is retried with backoff, at most 5 times; after that the plugin reports `failed` and waits for a manual retry or the next OMH launch.
-- **No duplicate instances on relaunch.** The dashboard binds its port before starting the server, so a second OMH on a taken port exits without spawning anything. A stale server left behind by an earlier run is stopped before a new one starts (tracked by a pid file next to the OpenCode config; only a process positively identified as this server is ever stopped).
+- **Port collision protection.** The standalone dashboard binds its port before starting the server, so a second dashboard on a taken port exits without spawning anything. The desktop selects a random port; this port check alone does not enforce a per-profile desktop singleton. A stale evidence server left behind by an earlier run is stopped only when positively identified as this server using the managed runtime PID record.
 - **Saved settings and evidence remain intact.** The registration and the database are never rewritten by startup or shutdown; the database is only ever opened read-only.
 
- Installed path: `~/.config/opencode/omh-runtime/plugins/omjb-mcp/server.mjs` (or under `XDG_CONFIG_HOME`).
+ The native installer bundles the evidence server under the installed runtime's `plugins/omjb-mcp/` directory.
 
 ## MCP tools
 
@@ -75,6 +47,8 @@ node --test modules/*.test.mjs
 The read-only tests construct a temporary evidence store with private sentinel strings and confirm they never appear in MCP responses. The test also checks that SQLite remains unchanged and rejects non-allowlisted tool calls, extra arguments and invalid IDs.
 
 ## Security and provenance
+
+Desktop bridge integration and Blackfrost-AI's Apache-2.0 upstream audit/schema contributions are documented in [UPSTREAM.md](../../modules/bridge-audit/UPSTREAM.md). The desktop candidate uses the separate SDK transport pinned to [OMH MCP Bridge `39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367) over supervised stdio, not a public HTTPS listener. Administrator authorization and same-origin/CSRF validation precede calls. Calls are allowlisted, audit transactions serialized through writer close, and real cancellation/reconnection verified in installed-app acceptance. Audit hash chaining detects internal corruption but is not an authenticated external attestation or proof against a rewritten or truncated journal.
 
 - Lab repo and its independent license stay separate. No source dataset or external license is silently bundled.
 - The evidence adapter only reads an operator-specified SQLite file and returns metadata. No execution adapter is included.

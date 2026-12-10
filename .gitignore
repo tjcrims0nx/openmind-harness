@@ -26,3 +26,5 @@ frontend-next/node_modules/
 frontend-next/dist/
 frontend-next/public/
 frontend-next/*.tsbuildinfo
+desktop/bridge-sdk/node_modules/
+desktop/bridge-sdk/dist/

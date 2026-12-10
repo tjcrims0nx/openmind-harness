@@ -2,15 +2,16 @@
 import {createDiscovery} from '../modules/runtime-discovery.mjs';
 import {createServer} from 'node:http';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
-import {readFile, readdir} from 'node:fs/promises';
-import {join, resolve, extname} from 'node:path';
+import {readFile, readdir, mkdir, realpath} from 'node:fs/promises';
+import {join, resolve, extname, dirname} from 'node:path';
 import {isMainModule} from '../modules/main-module.mjs';
-import {OMH_AGENTS} from '../modules/agent-runner.mjs';
+import {OMH_AGENTS} from '../modules/agent-roles.mjs';
 import {PluginRegistry} from '../modules/plugin-registry.mjs';
 import {SkillProposalStore} from '../modules/skill-proposals.mjs';
 import {MemoryStore} from '../modules/memory.mjs';
 import {Scheduler} from '../modules/scheduler.mjs';
 import {TaskQueue} from '../modules/task-queue.mjs';
+import {NativeReadApprovals,NativeCreateApprovals} from '../modules/native-read-approvals.mjs';
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {redact, errorDiagnostic} from '../modules/trace.mjs';
 import {WorkspaceManager} from '../modules/workspaces.mjs';
@@ -19,7 +20,8 @@ import {readHeartbeat} from '../modules/runtime-health.mjs';
 import {listQuarantinedFiles} from '../modules/state-recovery.mjs';
 import {connectorStatuses,verifyConnector} from '../modules/provider-auth.mjs';
 import {handleChat} from '../lib/omh-chat.mjs';
-import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled} from '../modules/omjb-lifecycle.mjs';
+import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled,evidenceConfigPath} from '../modules/omjb-lifecycle.mjs';
+import {acquireDaemonLock} from '../modules/daemon-lock.mjs';
 
 const HOST = '127.0.0.1';
 const JSON_LIMIT = 4096;
@@ -32,18 +34,7 @@ async function readJson(request,limit=JSON_LIMIT){
  return value;
 }
 
-const ASSETS = [
-  ['/', 'index.html', 'text/html; charset=utf-8'],
-  ['/dashboard.css', 'dashboard.css', 'text/css; charset=utf-8'],
-  ['/app-icon.webp', 'app-icon.webp', 'image/webp'],
-  ['/orbit.webp', 'orbit.webp', 'image/webp'],
-  ['/orbitron.ttf', 'orbitron.ttf', 'font/ttf'],
-  ['/icons.svg', 'icons.svg', 'image/svg+xml'],
-  ['/dashboard.js', 'dashboard.js', 'text/javascript; charset=utf-8'],
-];
-// OpenUI is the primary interface; the classic dashboard stays at /classic.
-// The built OpenUI (frontend-next/dist) is read at startup when present; if
-// it is absent (not built yet) the classic dashboard remains the home page.
+// OpenUI is the only served workspace. API-only installations remain supported.
 const OPENUI_DIST = new URL('../frontend-next/dist/', import.meta.url);
 const OPENUI_TYPES = {'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.json':'application/json; charset=utf-8'};
 async function loadOpenUI() {
@@ -64,7 +55,7 @@ async function loadOpenUI() {
   } catch { /* assets dir optional */ }
   try {
     entries.set('/app-icon.webp', {type: 'image/webp', body: await readFile(new URL('app-icon.webp', OPENUI_DIST))});
-  } catch { /* fall back to the dashboard icon below */ }
+  } catch { /* no fallback: the icon is served only from the built frontend (copy-assets.mjs, from assets/brand/app-icon.webp) */ }
   return entries;
 }
 const LIMIT = 50;
@@ -159,24 +150,12 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const discover = createDiscovery('dashboard', discoveryToken);
   const evidence=evidenceMcp??new EvidenceMcpClient({});
   const adminEnabled=adminToken!==undefined;
+  const nativeApprovals=new NativeReadApprovals(state);
+  const nativeCreateApprovals=new NativeCreateApprovals(state);
   const csrf = randomBytes(32).toString('hex');
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
-  const classic = new Map(await Promise.all(ASSETS.map(async ([route, file, type]) => [
-    route, {type, body: await readFile(new URL(`../dashboard/${file}`, import.meta.url))},
-  ])));
-  // The classic dashboard is always available at /classic (and its assets
-  // keep their root paths so its absolute references still resolve).
-  // OpenUI is primary when built; without a built frontend the classic
-  // dashboard remains the home page.
-  const assets = new Map(classic);
-  assets.set('/classic', classic.get('/'));
-  for (const [route, entry] of classic) {
-    if (route !== '/') assets.set(`/classic${route}`, entry);
-  }
-  if (openui) {
-    for (const [route, entry] of openui) assets.set(route, entry);
-  }
+  const assets = openui || new Map();
   const server = createServer(async (request, response) => {
     function send(status, body, type = 'text/plain; charset=utf-8', headers = {}) {
       response.writeHead(status, {...HEADERS, ...headers, 'Content-Type': type});
@@ -226,6 +205,59 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         if(typeof body.id!=='string'||Object.keys(body).length!==1)return send(400,'Invalid provider');
         return send(200,JSON.stringify(await verifyConnector(body.id)),'application/json; charset=utf-8');
       }catch{return send(400,'Invalid verification request');}
+    }
+    // Native operation proposals remain private to the authenticated operator.
+    // Decisions are one-use and bound to the exact pending operation, not a task flag.
+    if(request.method==='POST'&&['/api/native/approvals/list','/api/native/approvals/decide','/api/native/create-approvals/list','/api/native/create-approvals/decide'].includes(request.url)){
+      const port=server.address().port;
+      if(request.headers.origin!==`http://${HOST}:${port}`||
+         !safeEqual(request.headers['x-omh-csrf'],csrf)||
+         request.headers['content-type']?.split(';')[0].trim()!=='application/json'||
+         !adminEnabled||!safeEqual(request.headers['x-omh-admin-token'],adminToken))
+        return send(403,'Native approval not authorized');
+      try{
+        const body=await readJson(request);
+        const store=request.url.startsWith('/api/native/create-approvals/')?nativeCreateApprovals:nativeApprovals;
+        if(request.url.endsWith('/list')){
+          if(Object.keys(body).length!==0)return send(400,'Invalid approval list request');
+          return send(200,JSON.stringify({requests:await store.list()}),'application/json; charset=utf-8');
+        }
+        if(Object.keys(body).sort().join(',')!=='binding,decision,id')return send(400,'Invalid native approval decision');
+        if(!await store.decide(body))return send(409,'Native approval expired, mismatched or already decided');
+        return send(200,JSON.stringify({accepted:true}),'application/json; charset=utf-8');
+      }catch(error){
+        if(error instanceof TypeError||error instanceof SyntaxError||['Request too large','Object required'].includes(error.message))
+          return send(400,'Invalid native approval request');
+        return send(503,'Native approval store unavailable');
+      }
+    }
+    // A narrow local, operator-authorized evidence surface, not a generic MCP
+    // endpoint. No bearer/model access, arbitrary commands, paths or tool registry.
+    if(request.method==='POST'&&request.url==='/api/plugins/omjb/call'){
+      const port=server.address().port;
+      if(request.headers.origin!==`http://${HOST}:${port}`||
+         !safeEqual(request.headers['x-omh-csrf'],csrf)||
+         request.headers['content-type']?.split(';')[0].trim()!=='application/json'||
+         !adminEnabled||!safeEqual(request.headers['x-omh-admin-token'],adminToken))
+        return send(403,'Evidence call not authorized');
+      let body;
+      try{body=await readJson(request);}
+      catch{return send(400,'Invalid evidence request');}
+      if(Object.keys(body).sort().join(',')!=='arguments,tool'||typeof body.tool!=='string')
+        return send(400,'Invalid evidence request');
+      const controller=new AbortController();
+      const cancelCall=()=>{if(!response.writableEnded)controller.abort();};
+      response.once('close',cancelCall);
+      if(response.destroyed)cancelCall();
+      try{
+        const data=await evidence.callEvidence(body.tool,body.arguments,{signal:controller.signal,authorize:()=>adminEnabled&&safeEqual(request.headers['x-omh-admin-token'],adminToken)});
+        if(!response.destroyed)return send(200,JSON.stringify(data),'application/json; charset=utf-8');
+      }catch(error){
+        if(response.destroyed)return;
+        if(error.code==='EVIDENCE_INVALID')return send(400,'Invalid evidence tool or arguments');
+        if(error.code==='EVIDENCE_DENIED')return send(403,'Evidence call not authorized');
+        return send(503,'Evidence query unavailable');
+      }finally{response.off('close',cancelCall);}
     }
     if (request.method === 'POST' && ['/api/tasks/cancel','/api/tasks/retry','/api/schedules/pause','/api/plugins/disable','/api/skills/reject','/api/schedules/resume','/api/plugins/enable','/api/skills/accept','/api/plugins/omjb/retry','/api/plugins/omjb/enable','/api/plugins/omjb/disable'].includes(request.url)) {
       const port=server.address().port;
@@ -331,13 +363,15 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
         return send(500, 'Runtime state could not be read.');
       }
     }
-    const asset = assets.get(request.url);
+    const path = request.url.split('?')[0];
+    if (path === '/classic' || path.startsWith('/classic/')) return send(404, 'Not found');
+    if (path === '/' && !openui) return send(503, 'OpenUI frontend not built. Build frontend-next and reinstall the runtime.');
+    const asset = assets.get(path);
     if (asset) return send(200, asset.body, asset.type);
     // Single-page-app fallback: extensionless non-API paths render the
     // OpenUI shell so its client-side routing can take over. Paths with an
     // extension (missing assets) and /api/* still 404 so a browser never
     // gets HTML for a script or a mistyped API route.
-    const path = request.url.split('?')[0];
     if (openui && !path.startsWith('/api/') && !extname(path)) {
       return send(200, openui.get('/').body, 'text/html; charset=utf-8');
     }
@@ -373,15 +407,69 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
   }
   // The evidence MCP starts with OMH when the operator enabled it, and
   // stops with OMH. A failed start must never prevent the dashboard itself.
-  await evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',errorDiagnostic(error)));
+  const starting=evidence.start().catch(error=>console.error('OMH evidence MCP did not start:',errorDiagnostic(error)));
+  let shuttingDown=false;
   const shutdown=async()=>{
-    await evidence.stop().catch(()=>{});
-    server.close(()=>process.exit(0));
-    setTimeout(()=>process.exit(0),3000).unref();
+    if(shuttingDown)return;
+    shuttingDown=true;
+    // Stop accepting new requests before draining the evidence lifecycle.
+    const closed=new Promise(resolve=>server.close(resolve));
+    const deadline=setTimeout(()=>{console.error('OMH dashboard shutdown timed out');process.exit(1);},12000);
+    try{
+      await starting;
+      await evidence.stop();
+      server.closeAllConnections();
+      await closed;
+      if(process.connected&&typeof process.send==='function'){
+        await new Promise((resolve,reject)=>process.send({type:'omh-shutdown-complete'},error=>error?reject(error):resolve()));
+      }
+      clearTimeout(deadline);
+      process.exit(0);
+    }catch(error){
+      console.error('OMH dashboard shutdown failed:',errorDiagnostic(error));
+      clearTimeout(deadline);
+      process.exit(1);
+    }
   };
   process.on('SIGINT',shutdown);
   process.on('SIGTERM',shutdown);
+  if(isMainModule(import.meta)&&typeof process.send==='function'){
+    process.on('message',message=>{
+      if(message&&typeof message==='object'&&!Array.isArray(message)&&Object.keys(message).length===1&&message.type==='omh-shutdown')void shutdown();
+    });
+    process.on('disconnect',shutdown);
+    if(!process.connected)void shutdown();
+  }
+  await starting;
   return {server,evidence};
+}
+
+// Every production CLI dashboard (including the Electron child) owns both
+// its state directory and native evidence configuration for its entire
+// process lifetime. A random port or a different Electron profile is not
+// sufficient isolation. Canonical directory paths collapse junctions and
+// symlink aliases. Keep the owner records after exit: a successor must
+// prove the PID is dead before replacing them, including after a crash.
+// This avoids releasing ownership while a shutdown callback is still live.
+// The daemon's worker lock is separate; the dashboard may observe its state.
+async function claimDashboardOwnership(state){
+  const claims=new Map();
+  for(const [directory,kind] of [[state,'state'],[dirname(evidenceConfigPath()),'evidence configuration']]){
+    await mkdir(directory,{recursive:true,mode:0o700});
+    const canonical=await realpath(directory);
+    const lock=join(canonical,'dashboard-owner.lock');
+    const key=process.platform==='win32'?lock.toLowerCase():lock;
+    if(!claims.has(key))claims.set(key,{lock,kind});
+  }
+  // Consistent ordering prevents competing processes from waiting on each
+  // other in opposite order. A failed partial acquisition remains owned
+  // only until this process exits; no other owner's record is removed.
+  for(const [, {lock,kind}] of [...claims].sort(([a],[b])=>a<b?-1:a>b?1:0)){
+    try{await acquireDaemonLock(lock,{retries:20,delayMs:25});}
+    catch(error){
+      throw Error('OMH dashboard ownership unavailable for '+kind+'; close the other dashboard or verify the owner before recovering dashboard-owner.lock ('+(error.code||'locked')+')');
+    }
+  }
 }
 
 if (isMainModule(import.meta)) {
@@ -390,12 +478,19 @@ if (isMainModule(import.meta)) {
   const port = Number(process.env.OMH_DASHBOARD_PORT ?? 4177);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new RangeError('Invalid OMH dashboard port');
   try{
-    const {server}=await startDashboardServer(state,{port});
-    console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
+    await claimDashboardOwnership(state);
+    // Only the desktop launcher selects the pinned standalone SDK bundle.
+    const desktop=process.env.ELECTRON_RUN_AS_NODE==='1'&&process.env.OMH_DESKTOP_PINNED_MCP==='1';
+    const evidenceMcp=desktop?new EvidenceMcpClient({
+      bridgeFactory:(await import(new URL('../desktop/bridge-sdk/dist/bridge.mjs',import.meta.url).href)).connectSupervisedBridge
+    }):undefined;
+    const {server}=await startDashboardServer(state,{port,evidenceMcp});
+    if(server.listening)console.log(`OpenMind Harness dashboard at http://${HOST}:${server.address().port}`);
   }catch(error){
     // Report a startup failure cleanly: a raw stack trace hides the
     // actionable cause (notably an occupied port) from the operator.
     process.stderr.write('OMH dashboard: '+errorDiagnostic(error)+'\n');
     process.exitCode=1;
+    if(process.connected&&typeof process.disconnect==='function')process.disconnect();
   }
 }

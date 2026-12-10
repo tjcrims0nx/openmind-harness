@@ -181,6 +181,8 @@ export class TaskQueue {
    const t=this.tasks.find(x=>x.id===id);
    if(!t)return null;
    if(t.status!=='failed')throw new Error('Only failed tasks can be retried');
+   if(t.kind==='agent.run'&&t.input?.engine==='native'&&t.input?.agent==='implementer')
+    throw new Error('Native write task cannot be retried; inspect effect evidence and submit a new task');
    if(t.attempts>=maxAttempts)throw new Error('Retry limit reached');
    t.status='queued';delete t.error;delete t.finishedAt;delete t.cancelRequestedAt;
    await this.#persist();return structuredClone(t);
@@ -248,7 +250,24 @@ export class TaskQueue {
   try{
    const fn=this.handlers[task.kind];
    if(typeof fn!=='function')throw Error('Handler unavailable');
-   result=await fn(structuredClone(task.input),{signal:cancellation.signal});
+   const context={signal:cancellation.signal};
+   if(task.kind==='agent.run'&&task.input?.engine==='native'&&task.input?.agent==='implementer'){
+    context.task=Object.freeze({id:task.id,attempt:task.attempts});
+    context.recordEffect=async id=>{
+     if(typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))
+      throw new TypeError('Invalid native effect id');
+     await this.#locked(async()=>{
+      const current=this.tasks.find(t=>t.id===task.id);
+      if(!current||current.status!=='running'||current.attempts!==task.attempts||current.cancelRequestedAt)
+       throw new Error('Native write attempt no longer authorized');
+      const ids=current.nativeEffectIds??[];
+      if(!Array.isArray(ids)||ids.length>=3||ids.includes(id))throw new Error('Native effect reference limit exceeded');
+      current.nativeEffectIds=[...ids,id];
+      await this.#persist();
+     });
+    };
+   }
+   result=await fn(structuredClone(task.input),context);
   }catch(e){
    cancelled=cancellation.signal.aborted&&e===cancellation.signal.reason;
    if(!cancelled)error=String(e?.message||e);

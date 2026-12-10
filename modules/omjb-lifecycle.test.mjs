@@ -5,7 +5,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {EvidenceMcpClient,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
+import {EvidenceMcpClient,evidenceChildEnvironment,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
 const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
 
@@ -63,6 +63,50 @@ test('lifecycle starts the registered server and reports the five read-only tool
  assert.equal(c.status().state,'stopped');
  assert.equal(c.status().connected,false);
  assert.equal(isAlive(status.pid),false);
+});
+
+test('evidence environment allowlist excludes unrelated credentials and registration launch overrides',()=>{
+ const parent={PATH:'/bin',SYSTEMROOT:'system',ELECTRON_RUN_AS_NODE:'1',OMJB_PYTHON:'python3',
+  OMH_DASHBOARD_ADMIN_TOKEN:'synthetic-admin',OPENAI_API_KEY:'synthetic-provider',
+  ANTHROPIC_API_KEY:'synthetic-provider',NODE_OPTIONS:'synthetic-option',UNKNOWN_SECRET:'synthetic'};
+ const registration={OMJB_DB_PATH:'fixture.db',PATH:'untrusted-path',NODE_OPTIONS:'untrusted-option',
+  ELECTRON_RUN_AS_NODE:'0',GEMINI_API_KEY:'synthetic-provider'};
+ assert.deepEqual(evidenceChildEnvironment(parent,registration,'linux'),{
+  PATH:'/bin',SYSTEMROOT:'system',ELECTRON_RUN_AS_NODE:'1',OMJB_DB_PATH:'fixture.db',OMJB_PYTHON:'python3'
+ });
+ assert.deepEqual(evidenceChildEnvironment({Path:'windows-path',SystemRoot:'windows-root',Temp:'temp',Omh_Dashboard_Admin_Token:'synthetic'},
+  {Omjb_Db_Path:'fixture.db',Omjb_Python:'python.exe',Path:'untrusted-path'},'win32'),
+  {PATH:'windows-path',SYSTEMROOT:'windows-root',TEMP:'temp',OMJB_DB_PATH:'fixture.db',OMJB_PYTHON:'python.exe'});
+ assert.deepEqual(evidenceChildEnvironment({}, {OMJB_DB_PATH:42,NODE_OPTIONS:'untrusted'},'linux'),{});
+});
+
+test('real evidence server does not inherit synthetic credentials from parent or registration', {skip:process.platform!=='linux'?'Linux procfs environment inspection':false}, async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const parentKeys=['OMH_DASHBOARD_ADMIN_TOKEN','OPENAI_API_KEY','ANTHROPIC_API_KEY','OMH_TEST_UNRELATED_SECRET'];
+ const old=Object.fromEntries(parentKeys.map(key=>[key,process.env[key]]));
+ try{
+  for(const key of parentKeys)process.env[key]='synthetic-isolation-test';
+  const config=JSON.parse(await readFile(f.configPath,'utf8'));
+  const entry=config.mcp['omjb-evidence'];
+  entry.environment.GEMINI_API_KEY='synthetic-registration-test';
+  entry.environment.OMH_TEST_CONFIG_SECRET='synthetic-registration-test';
+  await writeFile(f.configPath,JSON.stringify(config));
+  const c=f.client();
+  const status=await c.start();
+  assert.equal(status.state,'connected');
+  assert.deepEqual(status.tools,EVIDENCE_TOOLS);
+  // Only inspect variable names and the known temporary fixture path; never
+  // include environment values in assertion output or logs.
+  const env=(await readFile('/proc/'+status.pid+'/environ','utf8')).split('\0');
+  const keys=new Set(env.map(item=>item.split('=',1)[0]));
+  for(const key of [...parentKeys,'GEMINI_API_KEY','OMH_TEST_CONFIG_SECRET'])
+   assert.equal(keys.has(key),false,'Unexpected credential variable: '+key);
+  assert.equal(env.includes('OMJB_DB_PATH='+f.db),true,'Evidence configuration must survive isolation');
+  await c.stop();
+ }finally{
+  for(const key of parentKeys){if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];}
+ }
 });
 
 test('lifecycle stays disabled without an enabled registration',async t=>{
@@ -459,8 +503,12 @@ test('heartbeat timeout replaces an unresponsive server and the replacement answ
  t.after(cleanup);
  const script=await writeFakeServer(root,configPath,true);
  // Small heartbeat values so the test does not wait on the real 30s
- // interval: a ping every 50ms, a 500ms request timeout, and a generous
+ // interval: a ping every 50ms, a 100ms request timeout, and a generous
  // restart delay so the test can swap the server before the restart fires.
+ // rpcTimeoutMs is 500ms, not 100ms: under parallel test load the
+ // initialize handshake can take >100ms, which the client correctly
+ // treats as a timeout and reports as 'reconnecting' before the test
+ // even starts. The heartbeat still times out well within the 8s waits.
  const c=client({pingIntervalMs:50,rpcTimeoutMs:500,maxRestarts:3,baseDelayMs:500,maxDelayMs:500});
  const first=await c.start();
  assert.equal(first.state,'connected');
@@ -513,4 +561,362 @@ test('repeated heartbeat timeouts stop at the configured retry limit',async t=>{
  assert.equal(c.status().pid,null,'no server running after the limit');
  assert.equal(c.status().state,'failed');
  await c.stop();
+});
+
+test('real supervised MCP calls enforce per-call permission, audit integrity and read-only evidence',async t=>{
+ const {client,cleanup,root,configPath,db}=await fixture();
+ t.after(cleanup);
+ let python;
+ for(const candidate of ['python3','python']){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python is required for this real evidence integration test');
+ const config=JSON.parse(await readFile(configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(configPath,JSON.stringify(config));
+ execFileSync(python,['-c',
+  "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('CREATE TABLE runs(id INTEGER PRIMARY KEY); CREATE TABLE results(id INTEGER PRIMARY KEY); INSERT INTO runs VALUES(1); INSERT INTO results VALUES(1);'); c.close()",db],{timeout:5000});
+ const original=await readFile(db);
+ const c=client();
+ assert.equal((await c.start()).connected,true);
+ const pid=c.status().pid;
+ const auditPath=join(root,'opencode','omh-evidence-audit','calls.jsonl');
+ const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>false}),{code:'EVIDENCE_DENIED'});
+ await assert.rejects(c.callEvidence('omjb_status',{extra:1},{authorize:()=>true}),{code:'EVIDENCE_INVALID'});
+ await assert.rejects(c.callEvidence('unknown_tool',{}, {authorize:()=>true}),{code:'EVIDENCE_INVALID'});
+ const value=await c.callEvidence('omjb_status',{}, {authorize:()=>true});
+ assert.deepEqual(value,{configured:true,runs:1,observations:1,read_only:true});
+ assert.equal(c.status().pid,pid);
+ const raw=await readFile(auditPath,'utf8');
+ assert.equal(verifyJournal(raw).count,9);
+ assert.deepEqual(raw.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),['attempted','denied','attempted','denied','attempted','denied','attempted','permitted','completed']);
+ assert.ok(!raw.includes('extra')&&!raw.includes('unknown_tool'));
+ await writeFile(auditPath,raw.replace('"attempted"','"completed"'));
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/Audit integrity failure/);
+ assert.deepEqual(await readFile(db),original);
+});
+
+
+test('real evidence follow-up waits for a cancelling audit writer without bypassing the lock', {timeout:60000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of ['python3','python']){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python required for real evidence integration');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ execFileSync(python,['-c',"import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript('CREATE TABLE runs(id INTEGER PRIMARY KEY); CREATE TABLE results(id INTEGER PRIMARY KEY); INSERT INTO runs VALUES(1);'); c.close()",f.db],{timeout:5000});
+ const original=await readFile(f.db);
+ const c=f.client();
+ assert.equal((await c.start()).connected,true);
+ const pid=c.status().pid;
+ const auditPath=join(f.root,'opencode','omh-evidence-audit','calls.jsonl');
+ const {verifyJournal,openAuditJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const controller=new AbortController();
+ const gate=Promise.withResolvers(), entered=Promise.withResolvers();
+ const cancelled=assert.rejects(c.callEvidence('omjb_status',{}, {signal:controller.signal,authorize:async()=>{
+  entered.resolve(); await gate.promise; return true;
+ }}),{code:'EVIDENCE_CANCELLED'});
+ let following;
+ try{
+  await entered.promise;
+  // Hold a real journal writer in the authorization stage, then submit a
+  // real follow-up before cancellation cleanup can release its file lock.
+  controller.abort();
+  let settled=false;
+  following=c.callEvidence('omjb_status',{}, {authorize:()=>true}).then(value=>({value}),error=>({error})).finally(()=>{settled=true;});
+  await new Promise(resolve=>setTimeout(resolve,250));
+  assert.equal(settled,false,'Follow-up must wait rather than fail on our own writer lock');
+ }finally{gate.resolve();await cancelled;}
+ const result=await following;
+ assert.ifError(result.error);
+ assert.deepEqual(result.value,{configured:true,runs:1,observations:0,read_only:true});
+ assert.equal(c.status().pid,pid);
+ const raw=await readFile(auditPath,'utf8');
+ assert.equal(verifyJournal(raw).count,6);
+ assert.deepEqual(raw.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),['attempted','permitted','cancelled','attempted','permitted','completed']);
+ // A separately acquired journal lock is not ours to bypass or remove.
+ const external=await openAuditJournal(auditPath);
+ try{await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),{code:'EEXIST'});}
+ finally{await external.close();}
+ assert.deepEqual(await readFile(f.db),original);
+});
+
+test('explicit evidence preference survives complete client recreation without modifying unrelated configuration',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const original=JSON.parse(await readFile(f.configPath,'utf8'));
+ original.mcp['unrelated-server']={type:'remote',url:'https://example.invalid/mcp',enabled:false};
+ await writeFile(f.configPath,JSON.stringify(original));
+ const evidenceBefore=await readFile(f.db);
+ const first=f.client();
+ const initial=await first.start();
+ assert.equal(initial.connected,true);
+ assert.deepEqual(initial.tools,EVIDENCE_TOOLS);
+ await setEvidenceEnabled(false,f.configPath);
+ await first.stop();
+ assert.equal(isAlive(initial.pid),false);
+ const disabledBytes=await readFile(f.configPath);
+ const second=f.client();
+ const disabled=await second.start();
+ assert.equal(disabled.enabled,false);
+ assert.equal(disabled.connected,false);
+ assert.equal(disabled.pid,null);
+ await second.stop();
+ assert.deepEqual(await readFile(f.configPath),disabledBytes);
+ await setEvidenceEnabled(true,f.configPath);
+ const enabledBytes=await readFile(f.configPath);
+ const third=f.client();
+ const restarted=await third.start();
+ assert.equal(restarted.connected,true);
+ assert.deepEqual(restarted.tools,EVIDENCE_TOOLS);
+ assert.equal(restarted.dbPath,f.db);
+ await third.stop();
+ assert.equal(isAlive(restarted.pid),false);
+ assert.deepEqual(await readFile(f.configPath),enabledBytes);
+ assert.deepEqual(JSON.parse(enabledBytes.toString('utf8')),original);
+ assert.deepEqual(await readFile(f.db),evidenceBefore);
+});
+
+
+test('offline audit directory relocation preserves Blackfrost journal chain and argument salt',async t=>{
+ const {rename}=await import('node:fs/promises');
+ const {openAuditJournal,verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldRoot=join(f.root,'opencode','omh-evidence-audit');
+ const newProfile=join(f.root,'openmind-harness');
+ const newRoot=join(newProfile,'omh-evidence-audit');
+ await mkdir(oldRoot,{mode:0o700});
+ await mkdir(newProfile,{mode:0o700});
+ const oldPath=join(oldRoot,'calls.jsonl');
+ const id=randomUUID();
+ let argsDigest;
+ const original=await openAuditJournal(oldPath);
+ try{
+  argsDigest=original.digestArgs({run_id:1});
+  for(const phase of ['attempted','denied'])await original.append({id,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+  await assert.rejects(openAuditJournal(oldPath),{code:'EEXIST'});
+ }finally{await original.close();}
+ const raw=await readFile(oldPath,'utf8');
+ const salt=await readFile(oldPath+'.salt');
+ const head=verifyJournal(raw);
+ assert.equal(head.count,2);
+ await assert.rejects(stat(oldPath+'.writer.lock'),{code:'ENOENT'});
+ // Model a strictly offline, same-filesystem relocation; production
+ // path selection and migration orchestration are deliberately unchanged.
+ await rename(oldRoot,newRoot);
+ const newPath=join(newRoot,'calls.jsonl');
+ assert.equal(await readFile(newPath,'utf8'),raw);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ const reopened=await openAuditJournal(newPath);
+ try{
+  assert.equal(reopened.digestArgs({run_id:1}),argsDigest);
+  const nextId=randomUUID();
+  for(const phase of ['attempted','permitted','completed'])await reopened.append({id:nextId,tool:'omjb_run_summary',phase,at:new Date().toISOString(),args_digest:argsDigest});
+ }finally{await reopened.close();}
+ const extended=await readFile(newPath,'utf8');
+ assert.ok(extended.startsWith(raw));
+ assert.equal(verifyJournal(extended).count,5);
+ assert.equal(JSON.parse(extended.split('\n')[2]).previous,head.previous);
+ assert.deepEqual(await readFile(newPath+'.salt'),salt);
+ await assert.rejects(stat(oldRoot),{code:'ENOENT'});
+});
+
+
+test('offline migration utility rejects unsafe conditions and preserves the original audit history',async t=>{
+ const {migrateEvidenceAuditOffline}=await import('../scripts/migrate-evidence-audit.mjs');
+ const {openAuditJournal,verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ const {randomUUID}=await import('node:crypto');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldRoot=join(f.root,'opencode','omh-evidence-audit');
+ const newProfile=join(f.root,'openmind-harness');
+ await mkdir(oldRoot,{mode:0o700});
+ const path=join(oldRoot,'calls.jsonl');
+ const writer=await openAuditJournal(path);
+ let digest;
+ try{
+  digest=writer.digestArgs({run_id:1});
+  await writer.append({id:randomUUID(),tool:'omjb_run_summary',phase:'attempted',at:new Date().toISOString(),args_digest:digest});
+  await assert.rejects(migrateEvidenceAuditOffline(f.root),/offline confirmation/);
+  await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/writer lock exists/);
+ }finally{await writer.close();}
+ const before=await readFile(path,'utf8');
+ const salt=await readFile(path+'.salt');
+ const config=await readFile(f.configPath);
+ const database=await readFile(f.db);
+ await mkdir(newProfile,{mode:0o700});
+ await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/Destination profile already exists/);
+ assert.equal(await readFile(path,'utf8'),before);
+ await rm(newProfile,{recursive:true});
+ await writeFile(path,before.replace('"attempted"','"completed"'));
+ await assert.rejects(migrateEvidenceAuditOffline(f.root,{offline:true}),/Audit integrity failure/);
+ await assert.rejects(stat(newProfile),{code:'ENOENT'});
+ await writeFile(path,before);
+ const result=await migrateEvidenceAuditOffline(f.root,{offline:true});
+ assert.equal(result.records,1);
+ assert.equal(result.head,verifyJournal(before).previous);
+ const target=join(result.target,'calls.jsonl');
+ assert.equal(await readFile(target,'utf8'),before);
+ assert.deepEqual(await readFile(target+'.salt'),salt);
+ await assert.rejects(stat(oldRoot),{code:'ENOENT'});
+ const next=await openAuditJournal(target);
+ try{
+  assert.equal(next.digestArgs({run_id:1}),digest);
+  await next.append({id:randomUUID(),tool:'omjb_run_summary',phase:'denied',at:new Date().toISOString(),args_digest:digest});
+ }finally{await next.close();}
+ const after=await readFile(target,'utf8');
+ assert.ok(after.startsWith(before));
+ assert.equal(verifyJournal(after).count,2);
+ assert.deepEqual(await readFile(f.configPath),config);
+ assert.deepEqual(await readFile(f.db),database);
+});
+
+
+test('native profile selection refuses activation while legacy audit history remains',async t=>{
+ const {evidenceConfigPath,readEvidenceRegistration}=await import('./omjb-lifecycle.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldEnv=Object.fromEntries(['XDG_CONFIG_HOME','OMH_NATIVE_EVIDENCE_PROFILE'].map(k=>[k,process.env[k]]));
+ try{
+  process.env.XDG_CONFIG_HOME=f.root;
+  process.env.OMH_NATIVE_EVIDENCE_PROFILE='1';
+  const native=join(f.root,'openmind-harness','evidence.json');
+  assert.equal(evidenceConfigPath(),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root}),native);
+  assert.equal(evidenceConfigPath({XDG_CONFIG_HOME:f.root,OMH_NATIVE_EVIDENCE_PROFILE:'0'}),native,'no legacy fallback');
+  delete process.env.OMH_NATIVE_EVIDENCE_PROFILE;
+  assert.equal(evidenceConfigPath(),native);
+  await mkdir(join(f.root,'opencode','omh-evidence-audit'),{mode:0o700});
+  await assert.rejects(readEvidenceRegistration(),/Legacy evidence audit remains/);
+  await rm(join(f.root,'opencode','omh-evidence-audit'),{recursive:true});
+  const result=await readEvidenceRegistration();
+  assert.equal(result.entry,null);
+  assert.equal(result.configPath,native);
+  // No automatic import or enablement of the legacy registration.
+  const c=f.client({configPath:native});
+  assert.equal((await c.start()).connected,false);
+  assert.equal(c.status().pid,null);
+  await c.stop();
+ }finally{
+  for(const [key,value] of Object.entries(oldEnv)){
+   if(value===undefined)delete process.env[key];else process.env[key]=value;
+  }
+ }
+});
+
+
+test('native evidence provisioning is explicit, disabled by default and never overwrites registrations',async t=>{
+ const {provisionNativeEvidence}=await import('../scripts/provision-native-evidence.mjs');
+ const f=await fixture();
+ t.after(f.cleanup);
+ const oldConfig=await readFile(f.configPath);
+ const oldDb=await readFile(f.db);
+ const legacyAudit=join(f.root,'opencode','omh-evidence-audit');
+ await mkdir(legacyAudit,{mode:0o700});
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),/Legacy evidence audit remains/);
+ await rm(legacyAudit,{recursive:true});
+ await assert.rejects(provisionNativeEvidence(f.root,f.root),/regular file/);
+ await assert.rejects(provisionNativeEvidence(f.root,join(f.root,'missing.db')),{code:'ENOENT'});
+ const path=await provisionNativeEvidence(f.root,f.db);
+ const config=await readFile(path);
+ const registration=await readEvidenceRegistration(path);
+ assert.equal(registration.managed,true);
+ assert.equal(registration.entry.enabled,false);
+ assert.deepEqual(registration.entry.command,[process.execPath,serverPath]);
+ const c=f.client({configPath:path});
+ assert.equal((await c.start()).connected,false);
+ assert.equal(c.status().pid,null);
+ await setEvidenceEnabled(true,path);
+ assert.equal((await c.start()).connected,true);
+ assert.deepEqual(c.status().tools,EVIDENCE_TOOLS);
+ await c.stop();
+ const enabled=await readFile(path);
+ await assert.rejects(provisionNativeEvidence(f.root,f.db),{code:'EEXIST'});
+ assert.deepEqual(await readFile(path),enabled);
+ assert.notDeepEqual(enabled,config);
+ assert.deepEqual(await readFile(f.configPath),oldConfig);
+ assert.deepEqual(await readFile(f.db),oldDb);
+});
+
+
+test('real MCP timeout rejects the call, audits transport failure and leaves the bridge usable',async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ const c=f.client();
+ const initial=await c.start();
+ assert.equal(initial.connected,true);
+ // A zero deadline deterministically expires before the real child can
+ // complete its Python query. No substitute server or transport is used.
+ c.rpcTimeoutMs=0;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+ assert.equal(c.pending.size,0);
+ c.rpcTimeoutMs=5000;
+ await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>false}),{code:'EVIDENCE_DENIED'});
+ const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+ const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+ assert.equal(verifyJournal(audit).count,5);
+ assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+  ['attempted','permitted','transport_error','attempted','denied']);
+ assert.equal(c.status().pid,initial.pid);
+ assert.equal(c.status().connected,true);
+ await c.stop();
+ assert.equal(isAlive(initial.pid),false);
+});
+
+test('real supervised MCP cancels locked SQLite call and recovers on same connection', {timeout:20000},async t=>{
+ const f=await fixture();
+ t.after(f.cleanup);
+ let python;
+ for(const candidate of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
+  try{python=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+ }
+ assert.ok(python,'Python is required for real bridge acceptance');
+ const config=JSON.parse(await readFile(f.configPath,'utf8'));
+ config.mcp['omjb-evidence'].environment.OMJB_PYTHON=python;
+ await writeFile(f.configPath,JSON.stringify(config));
+ const locker=spawn(python,['-u','-c',
+  'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER); CREATE TABLE results(id INTEGER);"); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',f.db],
+  {stdio:['pipe','pipe','pipe'],windowsHide:true});
+ const exited=new Promise(resolve=>locker.once('close',resolve));
+ try{
+  let output='';
+  locker.stdout.on('data',chunk=>{output+=chunk;});
+  await waitFor(()=>output.includes('locked'));
+  const original=await readFile(f.db);
+  const registration=await readFile(f.configPath);
+  const c=f.client();
+  const initial=await c.start();
+  assert.equal(initial.connected,true);
+  c.rpcTimeoutMs=500;
+  await assert.rejects(c.callEvidence('omjb_status',{}, {authorize:()=>true}),/request timed out/);
+  assert.equal(c.pending.size,0);
+  assert.ok(isAlive(locker.pid));
+  assert.equal(c.status().pid,initial.pid);
+  locker.stdin.end('\n');
+  assert.equal(await exited,0);
+  c.rpcTimeoutMs=5000;
+  const result=await c.callEvidence('omjb_status',{}, {authorize:()=>true});
+  assert.deepEqual(result,{configured:true,runs:0,observations:0,read_only:true});
+  assert.equal(c.pending.size,0);
+  assert.equal(c.status().pid,initial.pid);
+  const audit=await readFile(join(f.configPath,'..','omh-evidence-audit','calls.jsonl'),'utf8');
+  const {verifyJournal}=await import('./bridge-audit/audit-journal.mjs');
+  assert.equal(verifyJournal(audit).count,6);
+  assert.deepEqual(audit.trimEnd().split('\n').map(line=>JSON.parse(line).event.phase),
+   ['attempted','permitted','transport_error','attempted','permitted','completed']);
+  assert.deepEqual(await readFile(f.db),original);
+  assert.deepEqual(await readFile(f.configPath),registration);
+  await c.stop();
+  assert.equal(isAlive(initial.pid),false);
+ }finally{
+  if(locker.exitCode===null)locker.kill();
+  await exited;
+ }
 });

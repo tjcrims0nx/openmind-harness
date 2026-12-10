@@ -1,11 +1,18 @@
 name: Release candidate verification
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/issue-21-single-workspace]
+    paths:
+      - '.github/workflows/release-verification.yml'
   pull_request:
     paths:
       - '.github/workflows/**'
+      - 'scripts/smoke-installed-openui-chat.cjs'
+      - 'scripts/installed-chat-fixture.cjs'
 permissions:
   contents: read
+  actions: read
 
 # Local reusable workflows resolve to the caller's commit. A later branch
 # update cannot change the source or substitute an older successful run.
@@ -29,27 +36,32 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
   runtime:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/omh-modules.yml
   packages:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/portable-packages.yml
   desktop:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/desktop-packages.yml
   frontend:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/openui-frontend.yml
   installers:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/installer-test.yml
   provider:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint'))
     uses: ./.github/workflows/gemini-connectivity.yml
-    secrets:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    with:
+      include_live: false
+  installed-chat:
+    needs: desktop
+    uses: ./.github/workflows/installed-openui-chat-check.yml
+    with:
+      mode: fixture
   verify:
-    needs: [workflow-syntax, runtime, packages, desktop, frontend, installers, provider]
+    needs: [workflow-syntax, runtime, packages, desktop, frontend, installers, provider, installed-chat]
     runs-on: ubuntu-latest
     steps:
       - name: Record the verified commit

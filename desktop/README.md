@@ -4,6 +4,8 @@ A **native Electron window** for the existing OMH local-first runtime and black 
 
 ## Desktop packages
 
+**Version scope:** This guide describes the upcoming integration candidate in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The existing published beta below predates these fixes. Do not infer new checkpoint, runtime recovery or MCP behavior from older downloads.
+
 [Download unsigned beta v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2). Compare each download with the matching filename in [SHA256SUMS.txt](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/SHA256SUMS.txt). Windows targets x64 and Linux targets amd64/x86_64.
 
 | OS | Current source build outputs | Notes |
@@ -18,7 +20,7 @@ For the published beta:
 - **Linux AppImage** · Verify `OMH-Desktop-0.1.0-linux-x86_64.AppImage` with `sha256sum`, then run `chmod +x OMH-Desktop-0.1.0-linux-x86_64.AppImage` and `./OMH-Desktop-0.1.0-linux-x86_64.AppImage`. Quit and delete the file to remove it.
 - **Linux amd64** · Check the DEB with `sha256sum OMH-Desktop-0.1.0-linux-amd64.deb`. On Ubuntu, install with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`, launch `openmind-harness-desktop`, and remove with `sudo apt purge openmind-harness-desktop`.
 
-Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The packaging screenshots show the initial chat screen. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle the OpenCode binary, an AI model, Ollama, or a background worker service.
+Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The packaging screenshots show the initial chat screen. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle an AI model, Ollama, or a background worker service.
 
 Beta 2 includes the streaming OpenUI dashboard. Clean Windows and Linux runners installed the NSIS and DEB packages, displayed a reply in two chunks on first launch and after restart, then verified removal. [Installed-app checks and screenshots](https://github.com/tjcrims0nx/openmind-harness/actions/runs/47163321483)
 
@@ -33,6 +35,8 @@ npm install
 npm run build
 cd ../desktop
 npm install
+npm --prefix bridge-sdk ci
+npm --prefix bridge-sdk run build
 npm start
 ```
 
@@ -48,20 +52,24 @@ The desktop app's **Chat** tab communicates with the local dashboard's `/api/cha
 - `GROQ_API_KEY`, `TOGETHER_API_KEY`, `OPENROUTER_API_KEY`
 - `ZAI_API_KEY`, `MOONSHOT_API_KEY`, `DASHSCOPE_API_KEY`
 
-The Chat selector shows only configured providers as available; it requires explicit provider selection and does not silently sign you in to a hosted AI service. Server-side model overrides are optional (for example `OMH_CHAT_OPENAI_MODEL`). Model names and provider billing/availability must be verified for your account. This chat endpoint is independent from OpenCode's own provider auth; you do not need a ChatGPT login first.
+The Chat selector shows only configured providers as available; it requires explicit provider selection and does not silently sign you in to a hosted AI service. Server-side model overrides are optional (for example `OMH_CHAT_OPENAI_MODEL`). Model names and provider billing/availability must be verified for your account. This chat endpoint uses native provider authentication; you do not need a ChatGPT login first.
 
-**Local runtime:** The app starts the bundled local dashboard service and reads the OMH state from `OMH_STATE_DIR` or `<app data>/workspace/.omh`. To show your existing tasks and queues, set `OMH_STATE_DIR` before launch. The desktop app does not automatically start agent jobs or the OpenCode daemon. The optional read-only evidence MCP starts when enabled and stops with the dashboard; bounded retries stop on shutdown. See [plugin documentation](../plugins/omjb-mcp/README.md).
+**Local runtime:** The app starts the bundled local dashboard service and reads the OMH state from `OMH_STATE_DIR` or `<app data>/workspace/.omh`. To show your existing tasks and queues, set `OMH_STATE_DIR` before launch. The desktop app does not automatically start agent jobs . The optional read-only evidence MCP starts when enabled and stops with the dashboard; bounded retries stop on shutdown. See [plugin documentation](../plugins/omjb-mcp/README.md).
 
 
 ## Security and limits
 
+The dashboard process claims a local ownership record named `dashboard-owner.lock` in both its canonical state directory and native evidence configuration directory. A competing desktop or standalone CLI dashboard using either directory is rejected before it can start MCP. The records intentionally remain after exit; a subsequent dashboard may replace them only after the recorded PID is proven dead. Unreadable or live owners fail closed. Use separate local state and configuration directories for independent profiles; do not remove an ownership record while its owner is live or use this protection as a network-filesystem lock. Older versions do not participate in this protocol, so close them before upgrading. The worker daemon retains its own independent lock.
+
 - Local dashboard binds to `127.0.0.1`; chat POSTs require same-origin and a fresh CSRF token.
 - Provider model IDs are fixed or read from validated **server-side** settings; the browser cannot choose arbitrary upstream URLs, submit tool-call roles or gain shell access.
-- Messages exist in the browser's memory for the open conversation. They are sent to the selected provider; they are not stored by OMH in a chat database.
+- Conversation history and unsent drafts are checkpointed by Electron's main process in `chat-checkpoint.v1` under the Electron user-data directory. The file uses OS-backed `safeStorage` encryption and a temporary-file write, sync and rename. On Linux, only `gnome_libsecret`, `kwallet`, `kwallet5` or `kwallet6` are accepted; insecure fallback storage is rejected. If encryption or persistence is unavailable, recent changes remain in memory with a warning; existing corrupt or unreadable checkpoints are preserved, not silently replaced. The selected provider receives submitted chat messages; local encryption does not restrict its retention policy.
+- A renderer crash opens a recovery-only page. File → Retry OpenUI restores the stable transcript/draft without restarting the runtime. If the runtime itself exits, its former loopback URL loses IPC/navigation trust; quit and restart the application. A recovery document or foreign frame cannot access the checkpoint.
+- An interrupted stream is not marked complete. Visible partial text and the original draft are preserved, with incomplete messages excluded from subsequent provider context. The user must explicitly resubmit; OMH does not automatically replay partial replies or switch providers.
 - Electron cannot access the Node process from its renderer. The spawned runtime is terminated on application quit.
 - App installers are **unsigned** until official platform signing certificates and release verification are configured.
 
-The current desktop package is a standalone shell with local provider chat and runtime visibility—not the complete OpenCode executable or all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
+The current desktop package is a standalone shell with local provider chat and runtime visibility—not all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
 
 ### Signing and package identity
 
@@ -73,3 +81,68 @@ The public desktop beta is distributed without publisher verification. The SHA-2
 | Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
 
 Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.
+
+
+### Set up the read-only evidence plugin
+
+Quit the app first. With Node.js 22 or later, run the bundled
+`resources/omh-runtime/scripts/provision-native-evidence.mjs` using the absolute path to
+your existing evidence database:
+
+```text
+node "<app directory>/resources/omh-runtime/scripts/provision-native-evidence.mjs" "<absolute database path>"
+```
+
+Run it as the same user and with the same configuration home as the app. If provisioning
+reports a legacy audit journal, close all Harness processes and run the bundled
+`migrate-evidence-audit.mjs --offline` from the same scripts directory before retrying
+provisioning. Do not delete the old journal. Provisioning does not enable the plugin.
+Relaunch the app, open **Plugins**, and select **Enable** with your local administrator token.
+
+### Isolated pinned MCP integration candidate
+
+This branch builds a desktop-only SDK client from the transport design in
+[`omh-mcp-bridge@39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367).
+The SDK version and transitive dependencies are locked in
+`bridge-sdk/package-lock.json`. The SDK attaches to the existing supervised
+stdio child; it does not launch a second server, expose tools to models, or
+introduce a remote listener. The installer-managed profile, administrator and
+Origin/CSRF requirements, five-tool read-only boundary, and Blackfrost-AI’s
+[Apache-2.0 audit implementation and attribution](../modules/bridge-audit/UPSTREAM.md)
+remain intact. The older stdio client is kept for portable and CLI compatibility but is
+excluded from desktop packages. Mobile runtimes do not select this SDK client.
+
+Closing a local authorized request sends an SDK cancellation notification
+to the same child. CI tests it with an actual SQLite lock and confirms
+authorization, journal integrity, reconnect, unchanged evidence, and pinned
+revision/package hashes in both installed apps.
+
+### Installed chat verification
+
+Release candidate verification checks the actual Windows NSIS and Linux DEB
+installations with a controlled loopback upstream through the normal Ollama
+provider route. The test waits for a rendered first chunk before completing the
+stream, observes a real upstream disconnect after Stop, checks credential
+isolation, and verifies encrypted conversation and draft recovery after restart.
+It requires no provider key and does not bypass the dashboard or renderer.
+
+The separate installed live-chat workflow checks the configured live provider on both platforms; native Gemini connectivity also remains a separate check. At the application transport layer, Gemini HTTP 429/503 responses before streaming starts may be retried at most twice, within the existing request deadline and respecting Retry-After. Once streaming begins, OMH never replays a partially delivered response.
+
+For CI only, a confirmed Gemini 503 may trigger up to two full acceptance retries, with 10- and 20-second backoff plus jitter. A midstream retry requires the UI to report interruption and preserve the partial reply and original draft in its checkpoint first. Each retry launches a fresh disposable test profile, repeats the full assertions and saves sanitized attempt evidence. Non-503 failures, failed recovery assertions or exhausted retries remain failures. No live provider substitution occurs. This is not an automatic retry of a real user's conversation.
+
+Verified baseline [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): [live acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394) passed on Windows and Linux. Windows experienced a real midstream 503, verified partial recovery and passed on attempt two; Linux passed on attempt one. [Release verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) also passed. Controlled loopback tests are deterministic transport fixtures, not live inference or substitutes for real MCP acceptance. Optional older published-binary checks were skipped. That historical run predates the singleton and privacy changes in the current candidate.
+
+### Chat privacy
+
+Saving is off until you choose **Settings → Chat privacy → Enable encrypted
+saving** and confirm. Without consent, chats and drafts stay in app memory and
+can survive a renderer reload but not a full quit. When enabled, the encrypted
+local checkpoint also keeps prior conversations when you start a new chat.
+Open or delete a saved conversation from Settings.
+
+**Turn off saving** removes the saved checkpoint and clears the active chat,
+draft, and saved list. **Delete all chats and drafts** clears the same data
+without turning off a previously enabled setting. Neither action changes
+provider credentials. Older prerelease checkpoints without an explicit consent
+record are not restored; choosing to enable saving replaces such a checkpoint
+with the current conversation. Deletion is not a secure erase of backups.

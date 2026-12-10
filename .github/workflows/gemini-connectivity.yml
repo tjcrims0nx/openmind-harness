@@ -1,9 +1,13 @@
 name: Gemini secret connectivity
 on:
   workflow_call:
+    inputs:
+      include_live:
+        type: boolean
+        default: true
     secrets:
       GEMINI_API_KEY:
-        required: true
+        required: false
   workflow_dispatch:
     inputs:
       published_desktop_chat:
@@ -14,12 +18,12 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/gemini-connectivity.yml'
-      - 'scripts/smoke-gemini.sh'
-      - 'scripts/smoke-gemini-fixture.py'
-      - 'opencode.json'
-      - 'scripts/smoke-native-agents.mjs'
-      - 'modules/opencode-session.mjs'
-      - 'modules/agent-runner.mjs'
+      - 'scripts/smoke-native-gemini.mjs'
+      - 'scripts/smoke-native-stdio-gemini.mjs'
+      - 'lib/native-gemini.mjs'
+      - 'modules/native-*.mjs'
+      - 'modules/queue-handlers.mjs'
+      - 'scripts/omh-mcp.mjs'
 
 permissions:
   contents: read
@@ -27,11 +31,11 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        mode: [fixture, live]
+        mode: ${{ fromJSON((github.workflow == 'Gemini secret connectivity' || inputs.include_live) && '["fixture","live"]' || '["fixture"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -39,28 +43,28 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      - name: Install pinned OpenCode
-        shell: bash
-        run: |
-          set -euo pipefail
-          release="$RUNNER_TEMP/omh-opencode"
-          mkdir -p "$release"
-          curl --fail --silent --show-error --location --retry 2 \
-            https://github.com/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64.tar.gz \
-            --output "$release/opencode-linux-x64.tar.gz"
-          (
-            cd "$release"
-            echo '47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057  opencode-linux-x64.tar.gz' | sha256sum --check
-            tar -xzf opencode-linux-x64.tar.gz
-          )
-          echo "$release" >> "$GITHUB_PATH"
-      - name: Verify Gemini calls an installed OMH MCP tool through OpenCode
-        env:
-          GEMINI_API_KEY: ${{ matrix.mode == 'live' && secrets.GEMINI_API_KEY || '' }}
-        run: bash scripts/smoke-gemini.sh ${{ matrix.mode }}
-      - name: Verify native delegation, cancellation and scoped memory
+      - name: Verify native transport, real MCP stdio, delegation, cancellation and scoped memory
         if: matrix.mode == 'fixture'
-        run: node scripts/smoke-native-agents.mjs
+        run: >-
+          node --test
+          modules/native-gemini.test.mjs
+          modules/native-status-agent.test.mjs
+          modules/native-readonly-agent.test.mjs
+          modules/native-delegation.test.mjs
+          modules/native-implementer.test.mjs
+          modules/native-queue.test.mjs
+          modules/native-write-queue.test.mjs
+          modules/mcp-stdio.test.mjs
+      - name: Verify live native Gemini and actual MCP status
+        if: matrix.mode == 'live'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/smoke-native-gemini.mjs
+      - name: Verify live native Gemini with real MCP stdio and actual worker read
+        if: matrix.mode == 'live'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/smoke-native-stdio-gemini.mjs
 
 
   published-desktop-chat:

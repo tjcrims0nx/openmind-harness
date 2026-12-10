@@ -7,8 +7,24 @@ import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
+type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
+type PrivacyState={enabled:boolean;revision:number;activeId:string;conversations:{id:string;title:string}[]};
+type PrivacyAction='enable'|'disable'|'delete-all'|'new'|'open'|'delete';
+type DesktopCheckpoint={
+ read:()=>DesktopSnapshot|null;
+ write:(snapshot:DesktopSnapshot,revision:number)=>boolean;
+ privacy:()=>PrivacyState|null;
+ changePrivacy:(action:PrivacyAction,id:string|null,revision:number)=>{privacy:PrivacyState;snapshot:DesktopSnapshot}|null;
+};
+function desktopCheckpoint():DesktopCheckpoint|undefined{
+ return (window as Window & {omhDesktopChat?:DesktopCheckpoint}).omhDesktopChat;
+}
+function restoreDesktopChat():DesktopSnapshot|null{
+ try{return desktopCheckpoint()?.read()??null;}catch{return null;}
+}
+
 type Provider={id:string;label:string;model:string;available:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
@@ -40,13 +56,26 @@ function Modal({title, onDismiss, children}: {title: string; onDismiss: () => vo
 
 export function App(){
  const local=sameOriginChat();
+ const [restored]=useState(restoreDesktopChat);
+ const [checkpointError,setCheckpointError]=useState(false);
+ const [privacy,setPrivacy]=useState(()=>desktopCheckpoint()?.privacy()??null);
+ const [privacyRequest,setPrivacyRequest]=useState<{action:PrivacyAction;id:string|null;text:string}|null>(null);
  const [token,setToken]=useState('');
  const [tokenDraft,setTokenDraft]=useState('');
  const [providers,setProviders]=useState<Provider[]>([]);
- const [providerId,setProviderId]=useState('');
- const [draft,setDraft]=useState('');
- const [history,setHistory]=useState<TranscriptMessage[]>([]);
+ const [providerId,setProviderId]=useState(restored?.providerId??'');
+ const [draft,setDraft]=useState(restored?.draft??'');
+ const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ useLayoutEffect(()=>{
+  const checkpoint=desktopCheckpoint();
+  // Keep the last stable transcript and pre-send draft during an in-flight
+  // request. A renderer restart never resubmits a provider request.
+  if(!checkpoint||!privacy||busy)return;
+  try{setCheckpointError(!checkpoint.write({providerId,draft,history},privacy.revision));}
+  catch{setCheckpointError(true);}
+ },[providerId,draft,history,busy,privacy?.revision]);
+ const [privacyError,setPrivacyError]=useState(false);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
@@ -178,8 +207,33 @@ export function App(){
   setShowConnect(false);
  }
 
- function changeProvider(id:string){setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');}
- function newChat(){setHistory([]);setDraft('');setNotice('New conversation.');}
+ function applyPrivacy(action:PrivacyAction,id:string|null=null){
+  const api=desktopCheckpoint();
+  if(!api||!privacy||busy)return false;
+  try{
+   const result=api.changePrivacy(action,id,privacy.revision);
+   if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
+   setPrivacy(result.privacy);
+   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
+   setPrivacyRequest(null);setPrivacyError(false);
+   return true;
+  }catch{setPrivacyError(true);return false;}
+ }
+ function changeProvider(id:string){
+  if(privacy?.enabled&&!applyPrivacy('new'))return;
+  setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
+ }
+ function newChat(){
+  if(privacy?.enabled&&!applyPrivacy('new'))return;
+  setHistory([]);setDraft('');setNotice('New conversation.');
+ }
+ function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
+  setPrivacyError(false);setPrivacyRequest({action,id,text});
+ }
+ function openSettings(){
+  setPrivacy(desktopCheckpoint()?.privacy()??null);
+  setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
+ }
  function selectView(next:(typeof MENU)[number]){setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  return <div className="omh-shell">
@@ -188,7 +242,7 @@ export function App(){
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
     {MENU.map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
-      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋'][index]}</span>{item}
+      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
    <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
@@ -200,7 +254,7 @@ export function App(){
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
-   <button onClick={()=>setShowSettings(true)} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
+   <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
    <button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button">Connect</button></div></header>
    {view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
@@ -238,6 +292,7 @@ export function App(){
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
+     {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
@@ -257,14 +312,31 @@ export function App(){
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
+      {privacy&&<section aria-label="Chat privacy">
+       <h3>Chat privacy</h3>
+       <p>{privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
+       {!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
+        :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
+       <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
+       {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
+        {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
+         {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id))setShowSettings(false);}} aria-label={'Open '+chat.title}>Open</button>}
+         <button disabled={busy} onClick={()=>askPrivacy('delete','Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
+        </li>)}
+       </ul>}
+       {privacyRequest&&<div role="group" aria-label="Confirm chat privacy change">
+        <p>{privacyRequest.text}</p>
+        <button data-chat-privacy="confirm" disabled={busy} onClick={()=>applyPrivacy(privacyRequest.action,privacyRequest.id)}>Confirm</button>
+        <button onClick={()=>setPrivacyRequest(null)}>Cancel</button>
+       </div>}
+       {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
+      </section>}
       <h3>Providers</h3>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
         {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
       </ul>}
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
-      <h3>Classic dashboard</h3>
-      <p>Prefer the previous interface? <a href="/classic">Open the classic dashboard</a>.</p>
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
    </Modal>}

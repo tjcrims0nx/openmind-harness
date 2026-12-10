@@ -31,6 +31,12 @@
 
 ---
 
+### Desktop integration status — 2026-12-10
+
+The upcoming Windows/Linux desktop update is being integrated in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The earlier verified code baseline was [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): all six workflows passed, including installed NSIS/DEB tests against real Gemini. The Windows test recovered from an upstream 503 on its second isolated attempt; Linux passed on its first. [Release regression results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) · [Live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394).
+
+The combined candidate includes explicit consent for encrypted chat saving, deletion controls, and desktop profile ownership. See [candidate regression](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630716) and [installed live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630767) for current results. The existing beta downloads below remain unchanged. Candidate documentation describes the source tree, not guarantees about older installers. Fresh integration CI and review are required before merging; publisher signing and broader platform/provider coverage remain outstanding.
+
 ### 📥 Downloads
 
 **Desktop — v0.1.0-beta.2 (unsigned beta)**
@@ -58,98 +64,38 @@ The Windows and Linux desktop packages include the streaming OpenUI dashboard. S
 
 ### ⚡ Overview
 
-**OMH** brings together [OpenCode](https://opencode.ai), configurable model providers, an independent Node.js orchestration runtime, a scoped MCP bridge and a local dashboard.
+**OMH Desktop** brings together a single OpenUI workspace, native configurable model providers, an independent Node.js orchestration runtime and a scoped MCP bridge. OpenCode is not a desktop dependency.
 
 - 🤖 **Agents** — configured planner, implementer, tester, reviewer and fast roles.
 - 🌐 **Models** — hosted, gateway, local and custom provider configurations.
 - 🔌 **MCP** — approved tools for tasks, memory, diagnostics, traces and skills.
 - 🧠 **Runtime** — local task queue, workflows, schedules, mailboxes and scoped memory.
-- 📊 **Dashboard** — local activity and observed state at `127.0.0.1:4177`.
+- 📊 **Dashboard** — one OpenUI workspace; the desktop uses a random loopback port, while the standalone dashboard defaults to `127.0.0.1:4177`.
 - 🛡️ **Controls** — schema validation, scoped permissions, reviewed changes and platform-dependent sandbox checks.
 
-<sub>OpenCode handles its own model conversations and native tool loop. OMH's separate orchestration modules are experimental; they are not all wired into OpenCode's standard execution loop.</sub>
+Retired OpenCode execution is no longer supported. Native tasks require explicit engine selection and fresh approval.
 
 ### 🚀 Quick start
 
 **Desktop beta:** [v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
 
-**Choose your platform** ([full installation guide](INSTALL.md)).
-
-<details open>
-<summary>🐧 Linux</summary>
-
-```bash
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-cd openmind-harness
-bash linux-setup.sh --no-launch
-opencode auth login
-opencode web
-```
-</details>
-
-<details>
-<summary>🪟 Windows · PowerShell</summary>
-
-```powershell
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-cd openmind-harness
-.\windows-setup.ps1 -NoLaunch
-opencode auth login
-opencode web
-```
-</details>
-
-<details>
-<summary>🤖 Android · Termux</summary>
-
-```bash
-pkg update && pkg install -y git curl
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-bash openmind-harness/termux-setup.sh --no-launch
-opencode auth login
-opencode web
-```
-</details>
-
-**OpenCode UI:** `http://127.0.0.1:4097` · Connect a provider when you are ready. No particular hosted provider is required to be the default for your installation.
-
-**OMH local runtime** (Node.js 22+):
-
-```bash
-node scripts/omh-runtime.mjs doctor
-node scripts/omh-runtime.mjs status
-node scripts/omh-dashboard.mjs
-```
-
-**OMH dashboard:** `http://127.0.0.1:4177` · Local state normally lives in `.omh/`. See [runtime docs](docs/omh-runtime.md).
+Use the native desktop packages above, or build OpenUI from source and use the native runtime installer on Windows or Linux. See [desktop documentation](desktop/README.md).
 
 ### 🌐 Providers
 
-Use the providers supported by your OpenCode installation and the settings in [`opencode.json`](opencode.json).
+The desktop candidate's chat selector supports these eleven server-defined routes. Configure keys and model IDs in the process environment before launch, then select the provider in OpenUI.
 
-| 🔑 Hosted | 🔀 Gateways | 💻 Local |
+| Hosted | Gateway | Local |
 | --- | --- | --- |
-| OpenAI, Anthropic, Gemini, DeepSeek | OpenRouter, OrcaRouter, APInex, Experiential Labs | Ollama, LM Studio |
-| GLM / Z.AI, Moonshot / Kimi, Qwen | GitHub Models and custom compatible endpoints | Your local models |
-| Groq, Mistral, xAI, Together | User-defined API URL + key | No cloud key needed for local-only use |
+| OpenAI, Anthropic, Gemini, DeepSeek, Groq, Together, GLM / Z.AI, Moonshot / Kimi, Qwen | OpenRouter | Ollama |
 
-The committed config currently names `google/gemini-3.5-flash-lite` as its default and `experientiallabs/deepseek-v4.1-flash:free` as its small model. **Configured does not mean authenticated, available or tested**; the small-model setting is not automatic failover.
-
-```bash
-opencode auth login
-# Once connected, choose a supported model in OpenCode.
-```
+Other clients and connector diagnostics may support different providers. Arbitrary client-supplied endpoints, model IDs and credentials are not accepted by desktop chat. Configured does not mean authenticated or available; only Gemini has the current two-platform live-chat evidence.
 
 <sub>Keep credentials out of Git and logs. Provider availability and billing depend on each service.</sub>
 
 ### 🔌 MCP & plugins
 
-Register OMH's local MCP bridge:
-
-```bash
-node scripts/install-omh-runtime.mjs
-node scripts/install-omh-runtime.mjs --check
-```
+Desktop manages its evidence MCP bridge in Plugins.
 
 **Built-in scoped tool groups:**
 `omh_status` · `omh_doctor` · `omh_memory_search` · `omh_task_list` · `omh_trace_recent` · `omh_agent_inbox` · skill proposals and bounded queue operations.
@@ -162,10 +108,11 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 
 ### 🖥️ Desktop application
 
-**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; the classic fallback remains at `/classic`. No mandatory OpenAI login or default provider in OpenUI.
+**OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; there is no classic fallback — `/classic` returns 404. No mandatory OpenAI login or default provider in OpenUI.
 
 - 🖥️ Native window with sandboxed, isolated renderer; local dashboard bound to `127.0.0.1`.
-- 💬 Authenticated multi-provider chat through the local dashboard; configure API keys securely in the desktop process environment.
+- 💬 Streaming multi-provider chat, cancellation, explicit incomplete-reply handling and encrypted local conversation/draft checkpoints through the desktop main process; configure API keys securely in the desktop process environment.
+- 🛡️ Renderer recovery preserves stable checkpoints; a terminated runtime revokes its previous loopback address and requires an explicit app restart.
 - 📦 Windows `.exe`, Linux `.AppImage` / `.deb` packaging workflows.
 - 🔧 [Desktop setup and limitations](desktop/README.md) · [Desktop build workflow](.github/workflows/desktop-packages.yml).
 
@@ -175,7 +122,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 </p>
 <p align="center"><sub>Chat-first OpenUI interface — desktop and mobile.</sub></p>
 
-**Unsigned beta, not a signed production release.** Release baseline `c7f254e`: reported CI verification includes 137/137 module tests, desktop/mobile OpenUI smoke, ten provider routes, evidence-plugin lifecycle and five matching installer checksums. CI packaging and installer checks do not establish successful GUI launch on every target machine. Windows publisher signing remains pending.
+**Unsigned beta, not a signed production release.** Candidate acceptance covers Windows NSIS and Ubuntu DEB installations, not every portable format, machine, provider or mobile client. Controlled transport tests and live provider tests are separate. One optional older published-binary check is skipped. See [desktop verification details](desktop/README.md#installed-chat-verification). Windows publisher signing remains pending.
 
 ### 🛡️ Security & verification
 
@@ -189,7 +136,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 | | |
 | --- | --- |
 | 📦 [Installation](INSTALL.md) | 🛠️ [Features](docs/features.md) |
-| ⚙️ [Runtime & MCP](docs/omh-runtime.md) |
+| ⚙️ [Runtime & MCP](docs/omh-runtime.md) | 🔍 [Desktop legacy audit](docs/desktop-legacy-audit.md) |
 | 🗺️ [Roadmap](docs/omh-unified-agent-roadmap.md) | 🧪 [Evaluations](eval/README.md) |
 | 🏗️ [Harness CI](https://github.com/tjcrims0nx/openmind-harness/actions) | 📱 [iOS CI](https://github.com/tjcrims0nx/omh-iOS/actions) |
 | 📄 [License](LICENSE) | 📋 [Notices](LICENSE.md) |
@@ -197,3 +144,8 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 ---
 
 <p align="center"><sub><strong>OPENMIND HARNESS</strong> · Local-first · Multi-provider · MCP-ready<br>GPL-3.0 · Build and runtime capabilities should be verified on the target platform.</sub></p>
+
+
+### MCP bridge attribution
+
+The local, administrator-authorized OMJB evidence-call candidate incorporates Blackfrost-AI's Apache-2.0 audit journal and schema validator from [OMH MCP Bridge](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/92925a476328295470eb34c751102a696778e098). The host adapter preserves Harness's supervised stdio transport. The desktop candidate also integrates the standalone bridge SDK client adapted from [revision `39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367). The upstream HTTPS listener and mobile clients remain outside this integration. See `modules/bridge-audit/UPSTREAM.md` for provenance and limitations.
