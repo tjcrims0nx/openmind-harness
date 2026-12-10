@@ -109,4 +109,8 @@ test('native desktop resource allowlists contain every static local runtime impo
   assert.ok(allowed.has(path),'required migration or attribution resource missing');
  for(const path of ['modules/omjb-portable-transport.mjs','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs'])
   assert.ok(!allowed.has(path),'retired code must not be bundled');
+ for(const path of ["scripts/delete-env.sh","commands/delete-env.md","scripts/set-custom-endpoint.sh","commands/custom-endpoint.md","scripts/set-autonomy.sh","plugins/openmind-guard/index.js","eval/run.sh","scripts/antigravity-bridge.mjs","scripts/antigravity-login.mjs"]){
+  assert.ok(!existsSync(join(root,path)),'retired source must not return: '+path);
+  assert.ok(!allowed.has(path),'retired source must not be bundled: '+path);
+ }
 });
