@@ -15,6 +15,7 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
+let secondInstanceCount=0;
 // Checkpoints belong to the Electron profile, not the transient runtime port.
 let chatCheckpoint=null;
 let checkpointBlocked=false;
@@ -681,6 +682,37 @@ function createWindow({recovery=false}={}){
     assert.equal(runtime.pid,beforeRuntime,'Recovery must not restart runtime');
     assert.equal((await fetch(beforeURL+'/classic')).status,404);
     await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,chatRestored:true,draftRestored:true,recoveryAccessDenied:true,legacyRoute:404}));
+    // Launch a real second desktop process against the same Electron profile.
+    // It must exit before starting a runtime or touching the saved checkpoint.
+    const firstRuntime=runtime;
+    const firstWindow=windowRef;
+    const firstCheckpoint=JSON.stringify(chatCheckpoint);
+    const firstSecondInstanceCount=secondInstanceCount;
+    const duplicateEnv={...process.env};
+    delete duplicateEnv.ELECTRON_RUN_AS_NODE;
+    delete duplicateEnv.OMH_DESKTOP_SCREENSHOT_DIR;
+    delete duplicateEnv.OMH_DESKTOP_MCP_ACCEPTANCE;
+    const duplicate=spawn(process.execPath,[
+     ...(!app.isPackaged?[app.getAppPath()]:[]),
+     '--user-data-dir='+app.getPath('userData'),'--disable-gpu'
+    ],{env:duplicateEnv,windowsHide:true,stdio:'ignore'});
+    try{
+     const code=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Duplicate desktop process did not exit')),12000);
+      duplicate.once('error',error=>{clearTimeout(timer);reject(error);});
+      duplicate.once('exit',(code,signal)=>{clearTimeout(timer);resolve(signal?null:code);});
+     });
+     assert.equal(code,0,'Duplicate desktop process must exit normally');
+     await waitFor(()=>secondInstanceCount===firstSecondInstanceCount+1,'Primary process did not receive duplicate launch');
+     assert.equal(runtime,firstRuntime,'Duplicate launch must not replace the runtime');
+     assert.equal(windowRef,firstWindow,'Duplicate launch must not replace the workspace');
+     assert.equal(dashboardURL,beforeURL);
+     assert.equal(JSON.stringify(chatCheckpoint),firstCheckpoint,'Duplicate launch must not modify checkpoint');
+     await writeFile(join(folder,'single-instance.json'),JSON.stringify({duplicateExited:true,primaryNotified:true,sameRuntime:true,sameWindow:true,checkpointPreserved:true}));
+     console.log('OMH CI real duplicate desktop launch rejected; primary runtime and checkpoint preserved');
+    }finally{
+     if(duplicate.exitCode===null&&duplicate.signalCode===null)duplicate.kill();
+    }
     // Source Electron acceptance: terminate the real bundled runtime, not a
     // mock. Installed MCP acceptance above retains its existing assertions
     // and shutdown path. Never restart a failed runtime implicitly.
@@ -749,14 +781,33 @@ function stopRuntime(){
   runtime=null;
  }
 }
-app.on('before-quit',stopRuntime);
-app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
-app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
-app.whenReady().then(()=>{
- app.setAppUserModelId('app.openmind.harness.desktop');
- restoreChatCheckpoint();
- menu();
- createWindow();
- if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
- try{startRuntime();}catch(e){showFailure(e.message);}
-}).catch(error=>{console.error('OMH Electron startup error:',error);app.quit();});
+// Chromium's native singleton lock is scoped to the Electron user-data
+// profile. Acquire it before checkpoint restoration or runtime creation.
+// Electron-as-Node runtime children execute the dashboard, not this file.
+if(!app.requestSingleInstanceLock()){
+ app.quit();
+}else{
+ app.on('second-instance',()=>{
+  if(quitting)return;
+  secondInstanceCount++;
+  // Ignore all arguments and working-directory data from the new process.
+  // Never replace the existing workspace or grant a new privilege.
+  const target=windowRef;
+  if(target&&!target.isDestroyed()){
+   if(target.isMinimized())target.restore();
+   target.show();
+   target.focus();
+  }
+ });
+ app.on('before-quit',stopRuntime);
+ app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
+ app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
+ app.whenReady().then(()=>{
+  app.setAppUserModelId('app.openmind.harness.desktop');
+  restoreChatCheckpoint();
+  menu();
+  createWindow();
+  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
+  try{startRuntime();}catch(e){showFailure(e.message);}
+ }).catch(error=>{console.error('OMH Electron startup error:',error);app.quit();});
+}
