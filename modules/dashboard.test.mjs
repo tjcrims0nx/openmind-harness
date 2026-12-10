@@ -132,7 +132,7 @@ test('dashboard CLI exits cleanly with a clear message when its port is already 
   await new Promise(resolve => occupier.listen(0, '127.0.0.1', resolve));
   const port = occupier.address().port;
   const child = spawn(process.execPath, [join(linkedScripts, 'omh-dashboard.mjs')], {
-    env: {...process.env, OMH_WORKSPACE: state, OMH_STATE_DIR: state, OMH_DASHBOARD_PORT: String(port)},
+    env: {...process.env, XDG_CONFIG_HOME:join(state,'config'), OMH_WORKSPACE: state, OMH_STATE_DIR: state, OMH_DASHBOARD_PORT: String(port)},
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
@@ -187,6 +187,37 @@ test('real dashboard IPC shutdown drains its registered evidence child and close
   assert.equal(status.connected,true);
   assert.ok(Number.isInteger(status.pid)&&status.pid>0);
   assert.doesNotThrow(()=>process.kill(status.pid,0));
+  // Actual competing dashboard processes with distinct random ports must
+  // be rejected before they can start/reap evidence or mutate shared state.
+  const ownerFile=join(root,'state','dashboard-owner.lock');
+  const evidenceOwnerFile=join(config,'dashboard-owner.lock');
+  const before=await Promise.all([readFile(ownerFile),readFile(evidenceOwnerFile),readFile(join(config,'omh-evidence-mcp.pid')),readFile(join(config,'evidence.json'))]);
+  const compete=async(env,kind)=>{
+    const rival=spawn(process.execPath,[fileURLToPath(new URL('../scripts/omh-dashboard.mjs',import.meta.url))],{
+      env:{...process.env,OMH_WORKSPACE:root,OMH_STATE_DIR:join(root,'state'),XDG_CONFIG_HOME:join(root,'config'),OMH_DASHBOARD_PORT:'0',...env},
+      stdio:['ignore','pipe','pipe']
+    });
+    let out='',err='';
+    rival.stdout.on('data',c=>out+=String(c));
+    rival.stderr.on('data',c=>err+=String(c));
+    const done=new Promise((resolve,reject)=>{rival.once('error',reject);rival.once('close',(code,signal)=>resolve({code,signal}));});
+    try{
+      assert.deepEqual(await Promise.race([done,delay(15000,undefined,{ref:false}).then(()=>{throw Error('Competing dashboard did not exit');})]),{code:1,signal:null});
+      assert.match(err,new RegExp('ownership unavailable for '+kind));
+      assert.doesNotMatch(out,/OpenMind Harness dashboard at/);
+      assert.deepEqual(await Promise.all([readFile(ownerFile),readFile(evidenceOwnerFile),readFile(join(config,'omh-evidence-mcp.pid')),readFile(join(config,'evidence.json'))]),before);
+      const still=await fetch(base+'/api/plugins/omjb').then(r=>r.json());
+      assert.equal(still.pid,status.pid);
+      assert.equal(still.connected,true);
+      assert.doesNotThrow(()=>process.kill(status.pid,0));
+    }finally{if(rival.exitCode===null&&rival.signalCode===null)rival.kill();await done.catch(()=>{});}
+  };
+  const stateAlias=join(root,'state-alias');
+  await symlink(join(root,'state'),stateAlias,'junction');
+  await compete({OMH_STATE_DIR:stateAlias,XDG_CONFIG_HOME:join(root,'other-config')},'state');
+  const configAlias=join(root,'config-alias');
+  await symlink(join(root,'config'),configAlias,'junction');
+  await compete({OMH_STATE_DIR:join(root,'other-state'),XDG_CONFIG_HOME:configAlias},'evidence configuration');
   // An extra field is not an authorized shutdown message.
   child.send({type:'omh-shutdown',extra:true});
   assert.equal((await fetch(base+'/api/plugins/omjb')).status,200);
@@ -197,4 +228,28 @@ test('real dashboard IPC shutdown drains its registered evidence child and close
   assert.throws(()=>process.kill(status.pid,0),{code:'ESRCH'});
   await assert.rejects(readFile(join(config,'omh-evidence-mcp.pid')),{code:'ENOENT'});
   await assert.rejects(fetch(base+'/api/plugins/omjb'));
+  // The records persist until a later process proves the old PID is dead.
+  assert.equal(JSON.parse(await readFile(ownerFile,'utf8')).pid,child.pid);
+  const restarted=spawn(process.execPath,[fileURLToPath(new URL('../scripts/omh-dashboard.mjs',import.meta.url))],{
+    env:{...process.env,XDG_CONFIG_HOME:join(root,'config'),OMH_STATE_DIR:join(root,'state'),OMH_WORKSPACE:root,OMH_DASHBOARD_PORT:'0'},
+    stdio:['ignore','pipe','pipe','ipc']
+  });
+  const restartExit=new Promise((resolve,reject)=>{restarted.once('error',reject);restarted.once('exit',(code,signal)=>resolve({code,signal}));});
+  try{
+    const restartReady=new Promise((resolve,reject)=>{
+      let output='';
+      restarted.stdout.on('data',chunk=>{output+=String(chunk);const match=/OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)/.exec(output);if(match)resolve(match[1]);});
+      restarted.once('exit',()=>reject(Error('Replacement dashboard exited before readiness')));
+    });
+    const nextBase=await Promise.race([restartReady,delay(15000,undefined,{ref:false}).then(()=>{throw Error('Replacement dashboard readiness timeout');})]);
+    const nextStatus=await fetch(nextBase+'/api/plugins/omjb').then(r=>r.json());
+    assert.equal(nextStatus.connected,true);
+    assert.ok(nextStatus.pid>0);
+    assert.equal(JSON.parse(await readFile(ownerFile,'utf8')).pid,restarted.pid);
+    assert.equal(JSON.parse(await readFile(evidenceOwnerFile,'utf8')).pid,restarted.pid);
+    const ack=new Promise(resolve=>restarted.on('message',m=>{if(m?.type==='omh-shutdown-complete')resolve(m);}));
+    restarted.send({type:'omh-shutdown'});
+    assert.deepEqual(await Promise.race([Promise.all([ack,restartExit]),delay(15000,undefined,{ref:false}).then(()=>{throw Error('Replacement shutdown timeout');})]),[{type:'omh-shutdown-complete'},{code:0,signal:null}]);
+    assert.throws(()=>process.kill(nextStatus.pid,0),{code:'ESRCH'});
+  }finally{if(restarted.exitCode===null&&restarted.signalCode===null)restarted.kill();await restartExit.catch(()=>{});}
 });

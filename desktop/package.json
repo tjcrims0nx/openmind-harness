@@ -59,6 +59,7 @@
         "to": "omh-runtime/modules",
         "filter": [
           "agent-roles.mjs",
+          "daemon-lock.mjs",
           "bridge-audit/LICENSE",
           "bridge-audit/UPSTREAM.md",
           "bridge-audit/audit-journal.mjs",

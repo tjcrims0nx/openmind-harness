@@ -57,6 +57,8 @@ The Chat selector shows only configured providers as available; it requires expl
 
 ## Security and limits
 
+The dashboard process claims a local ownership record named `dashboard-owner.lock` in both its canonical state directory and native evidence configuration directory. A competing desktop or standalone CLI dashboard using either directory is rejected before it can start MCP. The records intentionally remain after exit; a subsequent dashboard may replace them only after the recorded PID is proven dead. Unreadable or live owners fail closed. Use separate local state and configuration directories for independent profiles; do not remove an ownership record while its owner is live or use this protection as a network-filesystem lock. Older versions do not participate in this protocol, so close them before upgrading. The worker daemon retains its own independent lock.
+
 - Local dashboard binds to `127.0.0.1`; chat POSTs require same-origin and a fresh CSRF token.
 - Provider model IDs are fixed or read from validated **server-side** settings; the browser cannot choose arbitrary upstream URLs, submit tool-call roles or gain shell access.
 - Messages exist in the browser's memory for the open conversation. They are sent to the selected provider; they are not stored by OMH in a chat database.
