@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {spawn,execFileSync} from 'node:child_process';
-import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,writeFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -80,6 +80,12 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   await waitFor(async()=>{
    const raw=await readFile(journal,'utf8');
    return raw.endsWith('\n')&&verifyJournal(raw).count===5;
+  });
+  // A visible journal entry precedes fsync and exclusive writer release.
+  // Wait for durable completion before issuing the single follow-up call.
+  await waitFor(async()=>{
+   try{await stat(journal+'.writer.lock');return false;}
+   catch(error){if(error.code==='ENOENT')return true;throw error;}
   });
   locker.stdin.end('\n');
   assert.equal((await lockerExit)[0],0);
