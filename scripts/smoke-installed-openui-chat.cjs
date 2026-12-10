@@ -1,20 +1,26 @@
 'use strict';
-// Run against an actual installed candidate, never a mock API or source Electron.
+// Run the same UI assertions against installed binaries in controlled and live modes.
 const assert = require('node:assert/strict');
 const { _electron } = require('playwright-core');
 const { mkdtemp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, isAbsolute } = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
 function mark(name) { stage = name; console.log('OMH_ACCEPTANCE_STAGE=' + name); }
 async function main() {
-  const provider = process.env.OMH_LIVE_CHAT_PROVIDER || (process.env.OPENAI_API_KEY ? 'openai' : 'gemini');
-  assert.ok(['openai','gemini'].includes(provider), 'Unsupported live acceptance provider');
+  const mode = process.env.OMH_TEST_CHAT_MODE || 'live';
+  assert.ok(['fixture','live'].includes(mode), 'Unknown installed chat test mode');
+  const controlled = mode === 'fixture';
+  const provider = controlled ? 'ollama' : (process.env.OMH_LIVE_CHAT_PROVIDER || (process.env.OPENAI_API_KEY ? 'openai' : 'gemini'));
+  if (!controlled) assert.ok(['openai','gemini'].includes(provider), 'Unsupported live acceptance provider');
+  if (controlled) assert.ok(!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY, 'Controlled test must not receive real credentials');
   const keyName = provider === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY';
-  const key = process.env[keyName];
+  const key = controlled ? 'omh-fixture-marker-' + randomUUID() : process.env[keyName];
   assert.ok(key, 'Selected live provider credential required');
-  console.log('OMH_LIVE_ACCEPTANCE_PROVIDER=' + provider);
+  console.log(controlled ? 'OMH_CONTROLLED_ACCEPTANCE_PROVIDER=ollama' : 'OMH_LIVE_ACCEPTANCE_PROVIDER=' + provider);
   assert.ok(process.env.OMH_TEST_APP && isAbsolute(process.env.OMH_TEST_APP), 'Installed application path required');
   assert.match(process.env.OMH_TEST_COMMIT || '', /^[a-f0-9]{40}$/);
   assert.match(process.env.OMH_TEST_PACKAGE_SHA256 || '', /^[a-f0-9]{64}$/);
@@ -27,7 +33,8 @@ async function main() {
     OMH_WORKSPACE: join(root, 'workspace'), OMH_STATE_DIR: join(root, 'state') });
   await mkdir(output, { recursive: true });
   await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
-  let app;
+  if (controlled) env.OMH_OLLAMA_MODEL = model;
+  let app, fixture;
   let upstreamReason = 'unavailable';
   let upstreamStatus = null;
   async function launch() {
@@ -41,7 +48,7 @@ async function main() {
     let stderrTail = '';
     app.process().stderr?.on('data', chunk => {
       stderrTail = (stderrTail + String(chunk)).slice(-4096);
-      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: (gemini|openai) (incomplete|invalid-event|upstream-error|oversized|transport)(?: upstream-status=([45]\d{2}))?(?=\s|$)/g)].filter(match => match[1] === provider);
+      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: (gemini|openai|ollama) (incomplete|invalid-event|upstream-error|oversized|transport)(?: upstream-status=([45]\d{2}))?(?=\s|$)/g)].filter(match => match[1] === provider);
       if (matches.length) {
         const last = matches.at(-1);
         upstreamReason = last[2];
@@ -61,6 +68,7 @@ async function main() {
     return page;
   }
   try {
+    if (controlled) fixture = await startFixture(key);
     const page = await launch();
     mark('provider-metadata-isolation');
     const metadata = await page.evaluate(async () => {
@@ -77,7 +85,7 @@ async function main() {
     }
     mark('select-provider');
     await page.locator('#chat-provider').selectOption(provider);
-    const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
+    const prompt = answerPrompt;
     mark('submit-live-request');
     const startedAt = performance.now();
     const responseEvent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat', {timeout: 90000});
@@ -109,6 +117,7 @@ async function main() {
     mark('request-credential-isolation');
     assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
     assert.ok(!(response.request().postData() || '').includes(key), 'Credential in renderer request body');
+    fixture?.finish();
     mark('completed-reply');
     try {
       await page.waitForFunction(() => {
@@ -157,7 +166,6 @@ async function main() {
     mark('stream-grew');
     assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
     mark('cancel-submit');
-    const cancelPrompt = 'Write 200 numbered paragraphs about astronomy.';
     await page.locator('#message').fill(cancelPrompt);
     await page.locator('.composer button[type=submit]').click();
     const stop = page.getByRole('button', {name:'Stop', exact:true});
@@ -168,6 +176,7 @@ async function main() {
     await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout: 15000});
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('#message').inputValue(), cancelPrompt);
+    if (fixture) await fixture.verifyCancellation();
     mark('draft-checkpoint');
     const draft = 'Unsaved live-chat test draft';
     await page.locator('#message').fill(draft);
@@ -206,14 +215,19 @@ async function main() {
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
-      platform: process.platform, liveProvider: provider, liveReplyRendered: true,
+      platform: process.platform, mode,
+      ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
+        : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true
     }, null, 2));
-    console.log('PASS: installed OpenUI real ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
+    console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
   } finally {
-    if (app) await app.close();
-    await rm(root, { recursive: true, force: true });
+    try { if (app) await app.close(); }
+    finally {
+      if (fixture) await fixture.close();
+      await rm(root, { recursive: true, force: true });
+    }
   }
 }
-main().catch(() => { console.error('Installed OpenUI live-chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
+main().catch(() => { console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });

@@ -110,3 +110,18 @@ Closing a local authorized request sends an SDK cancellation notification
 to the same child. CI tests it with an actual SQLite lock and confirms
 authorization, journal integrity, reconnect, unchanged evidence, and pinned
 revision/package hashes in both installed apps.
+
+### Installed chat verification
+
+Release candidate verification checks the actual Windows NSIS and Linux DEB
+installations with a controlled loopback upstream through the normal Ollama
+provider route. The test waits for a rendered first chunk before completing the
+stream, observes a real upstream disconnect after Stop, checks credential
+isolation, and verifies encrypted conversation and draft recovery after restart.
+It requires no provider key and does not bypass the dashboard or renderer.
+
+The separate installed live-chat workflow checks the configured live provider
+on both platforms; native Gemini connectivity also remains a separate check. A provider error, including a 503 after the reply starts, fails that
+workflow. It does not pass as a retry or imply the installed app failed the
+controlled acceptance. Do not use a controlled pass as evidence of live Gemini
+availability.
