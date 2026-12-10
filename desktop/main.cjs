@@ -249,6 +249,17 @@ function createWindow({recovery=false}={}){
     })()`);
     layoutAssert.deepEqual(permissionEvidence,{before:'denied',request:'denied',after:'denied'},'Workspace permissions must fail closed');
     console.log('OMH CI real Chromium permission query and request denial passed');
+    const checkpointEvidence=await windowRef.webContents.executeJavaScript(`(()=>{
+     const api=window.omhDesktopChat;
+     const before=JSON.stringify(api.read());
+     const invalid=[null,[],{providerId:'',draft:'x',history:[],extra:true},
+      {providerId:'',draft:'x'.repeat(8001),history:[]},
+      {providerId:'',draft:'',history:[{role:'system',content:'invalid'}]}];
+     const rejected=invalid.map(value=>api.write(value)===false);
+     return {rejected,unchanged:JSON.stringify(api.read())===before};
+    })()`);
+    layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
+    console.log('OMH CI real checkpoint IPC invalid payload rejection passed');
     const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
      const visible=(selector,clipSelector)=>{
       const el=document.querySelector(selector);
