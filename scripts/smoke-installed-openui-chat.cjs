@@ -9,8 +9,12 @@ const { join, isAbsolute } = require('node:path');
 let stage = 'environment';
 function mark(name) { stage = name; console.log('OMH_ACCEPTANCE_STAGE=' + name); }
 async function main() {
-  const key = process.env.GEMINI_API_KEY;
-  assert.ok(key, 'Live Gemini credential required');
+  const provider = process.env.OMH_LIVE_CHAT_PROVIDER || (process.env.OPENAI_API_KEY ? 'openai' : 'gemini');
+  assert.ok(['openai','gemini'].includes(provider), 'Unsupported live acceptance provider');
+  const keyName = provider === 'openai' ? 'OPENAI_API_KEY' : 'GEMINI_API_KEY';
+  const key = process.env[keyName];
+  assert.ok(key, 'Selected live provider credential required');
+  console.log('OMH_LIVE_ACCEPTANCE_PROVIDER=' + provider);
   assert.ok(process.env.OMH_TEST_APP && isAbsolute(process.env.OMH_TEST_APP), 'Installed application path required');
   assert.match(process.env.OMH_TEST_COMMIT || '', /^[a-f0-9]{40}$/);
   assert.match(process.env.OMH_TEST_PACKAGE_SHA256 || '', /^[a-f0-9]{64}$/);
@@ -19,7 +23,7 @@ async function main() {
   const root = await mkdtemp(join(tmpdir(), 'omh-live-gui-'));
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
-  Object.assign(env, { GEMINI_API_KEY: key, XDG_CONFIG_HOME: join(root, 'config'),
+  Object.assign(env, { [keyName]: key, XDG_CONFIG_HOME: join(root, 'config'),
     OMH_WORKSPACE: join(root, 'workspace'), OMH_STATE_DIR: join(root, 'state') });
   await mkdir(output, { recursive: true });
   await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
@@ -37,11 +41,11 @@ async function main() {
     let stderrTail = '';
     app.process().stderr?.on('data', chunk => {
       stderrTail = (stderrTail + String(chunk)).slice(-4096);
-      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: gemini (incomplete|invalid-event|upstream-error|oversized|transport)(?: upstream-status=([45]\d{2}))?(?=\s|$)/g)];
+      const matches = [...stderrTail.matchAll(/OMH chat stream interrupted: (gemini|openai) (incomplete|invalid-event|upstream-error|oversized|transport)(?: upstream-status=([45]\d{2}))?(?=\s|$)/g)].filter(match => match[1] === provider);
       if (matches.length) {
         const last = matches.at(-1);
-        upstreamReason = last[1];
-        upstreamStatus = last[2] ? Number(last[2]) : null;
+        upstreamReason = last[2];
+        upstreamStatus = last[3] ? Number(last[3]) : null;
       }
     });
     mark('first-window');
@@ -50,10 +54,10 @@ async function main() {
     await page.locator('.omh-shell .composer #message').waitFor({ timeout: 45000 });
     assert.match(page.url(), /^http:\/\/127\.0\.0\.1:\d+\//);
     mark('provider-available');
-    await page.waitForFunction(() => {
-      const opt = document.querySelector('#chat-provider option[value="gemini"]');
+    await page.waitForFunction(id => {
+      const opt = Array.from(document.querySelectorAll('#chat-provider option')).find(option => option.value === id);
       return !!opt && !opt.disabled;
-    }, null, { timeout: 30000 });
+    }, provider, { timeout: 30000 });
     return page;
   }
   try {
@@ -67,12 +71,12 @@ async function main() {
     assert.ok(metadata.cacheControl?.includes('no-store'), 'Provider metadata must not be cached');
     assert.ok(!metadata.body.includes(key), 'Credential exposed by provider metadata');
     const providers = JSON.parse(metadata.body).providers;
-    assert.ok(Array.isArray(providers) && providers.some(p => p.id === 'gemini' && p.available === true));
+    assert.ok(Array.isArray(providers) && providers.some(p => p.id === provider && p.available === true));
     for (const provider of providers) {
       assert.ok(Object.keys(provider).sort().join(',') === 'available,id,label,model', 'Unexpected provider metadata fields');
     }
     mark('select-provider');
-    await page.locator('#chat-provider').selectOption('gemini');
+    await page.locator('#chat-provider').selectOption(provider);
     const prompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
     mark('submit-live-request');
     const startedAt = performance.now();
@@ -183,7 +187,7 @@ async function main() {
       return s?.history?.length === 2 && document.querySelector('.message.assistant')?.textContent?.toUpperCase().includes('ORBIT');
     });
     assert.equal(await page.locator('#message').inputValue(), draft);
-    assert.equal(await page.locator('#chat-provider').inputValue(), 'gemini');
+    assert.equal(await page.locator('#chat-provider').inputValue(), provider);
     assert.ok(!(await page.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText + JSON.stringify(localStorage) + JSON.stringify(sessionStorage))).includes(key), 'Credential exposed in UI/checkpoint');
     mark('renderer-isolation-verified');
     await page.screenshot({ path: join(output, 'live-chat-renderer-reload.png') });
@@ -195,18 +199,18 @@ async function main() {
     assert.equal(await restarted.locator('.message.user p').innerText(), prompt);
     assert.equal(await restarted.locator('.message.assistant > div').innerText(), reply);
     assert.equal(await restarted.locator('#message').inputValue(), draft);
-    assert.equal(await restarted.locator('#chat-provider').inputValue(), 'gemini');
+    assert.equal(await restarted.locator('#chat-provider').inputValue(), provider);
     assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
     mark('restart-isolation-verified');
     await restarted.screenshot({ path: join(output, 'full-restart.png') });
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
-      platform: process.platform, liveProvider: 'gemini', liveReplyRendered: true,
+      platform: process.platform, liveProvider: provider, liveReplyRendered: true,
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true
     }, null, 2));
-    console.log('PASS: installed OpenUI real Gemini incremental stream, cancellation, credential isolation and durable restart.');
+    console.log('PASS: installed OpenUI real ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
   } finally {
     if (app) await app.close();
     await rm(root, { recursive: true, force: true });
