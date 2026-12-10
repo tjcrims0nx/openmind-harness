@@ -15,6 +15,12 @@ function launch() {
   });
 }
 
+async function chatIsEmpty(page, input, messages) {
+  await page.locator('#chat-provider option[value="gemini"]:enabled').waitFor({state: 'attached', timeout: 45000});
+  await page.locator(input).waitFor({state: 'visible'});
+  return (await page.locator(messages).count()) === 0;
+}
+
 let stage = 'launch';
 async function exercise() {
   assert.ok(process.env.GEMINI_API_KEY, 'Repository Gemini credential is required');
@@ -60,6 +66,11 @@ async function exercise() {
     stage = 'reply-content';
     const reply = await page.locator(openui ? '.message.assistant > div' : '.chat-message.assistant p').innerText({timeout: 45000});
     assert.match(reply, /\bORBIT\b/i, 'Expected the requested word in the provider reply');
+    if (openui) {
+      const incomplete = page.locator('.message.assistant .message-role').filter({hasText: /^Incomplete reply$/});
+      assert.equal(await incomplete.count(), 0, 'Expected a complete provider reply');
+    }
+    assert.equal(await chatIsEmpty(page, input, messages), false, 'Fresh-chat check missed an existing conversation');
     console.log('The published Electron window displayed the requested Gemini reply.');
   } finally {
     await application.close();
@@ -68,9 +79,7 @@ async function exercise() {
   const restarted = await launch();
   try {
     const page = await restarted.firstWindow();
-    await page.locator('#chat-provider').selectOption('gemini');
-    await page.locator(input).waitFor({state: 'visible'});
-    assert.equal(await page.locator(messages).count(), 0);
+    assert.ok(await chatIsEmpty(page, input, messages), 'Existing chat after restart');
     await page.screenshot({path: join(process.env.RUNNER_TEMP, 'omh-desktop-restart.png')});
     console.log('The restarted desktop window loaded a fresh conversation.');
   } finally {

@@ -32,7 +32,8 @@ class Provider(BaseHTTPRequestHandler):
             self.wfile.flush()
             if text == "First chunk" and not self.server.release.wait(30):
                 return
-        self.wfile.write(b"data: [DONE]\n\n")
+        if not self.server.interrupt:
+            self.wfile.write(b"data: [DONE]\n\n")
 
 
 def debug_url(port, process):
@@ -67,9 +68,23 @@ def installed_window(pw, executable, profile, env):
                 process.kill()
 
 
+def chat_is_empty(page, provider, *, classic=False):
+    # Provider discovery has finished. Selecting a provider here would erase history.
+    page.locator(f'#chat-provider option[value="{provider}"]:enabled').wait_for(state="attached", timeout=45000)
+    expect(page.locator("#chat-input" if classic else "#message")).to_be_visible()
+    return page.locator(".chat-message" if classic else ".message").count() == 0
+
+
+def reply_completed(page, reply):
+    expect(page.get_by_role("button", name="+ New")).to_be_enabled()
+    incomplete = reply.locator(".message-role").filter(has_text=re.compile(r"^Incomplete reply$"))
+    return page.locator(".notice").inner_text().startswith("Response from ") and incomplete.count() == 0
+
+
 def smoke_streaming(pw, executable, profile, evidence):
     env = dict(os.environ, OMH_OLLAMA_MODEL="fixture:local", OMH_DESKTOP_DEVTOOLS="1")
     with ThreadingHTTPServer(("127.0.0.1", 11434), Provider) as provider:
+        provider.interrupt = False
         provider.release = Event()
         Thread(target=provider.serve_forever, daemon=True).start()
         try:
@@ -77,8 +92,10 @@ def smoke_streaming(pw, executable, profile, evidence):
                 provider.prompt = "Installed app smoke " + launch
                 provider.release.clear()
                 with installed_window(pw, executable, profile, env) as page:
+                    assert chat_is_empty(page, "ollama"), f"Existing chat on {launch} launch"
+                    if launch == "restart":
+                        page.screenshot(path=evidence / "restart-before-input.png")
                     page.locator("#chat-provider").select_option("ollama", timeout=45000)
-                    expect(page.locator(".message")).to_have_count(0)
                     page.locator("#message").fill(provider.prompt)
                     page.get_by_role("button", name="Send ↑").click()
                     reply = page.locator(".message.assistant")
@@ -87,8 +104,22 @@ def smoke_streaming(pw, executable, profile, evidence):
                     page.screenshot(path=evidence / f"{launch}-streaming.png")
                     provider.release.set()
                     expect(reply).to_contain_text("First chunk finished")
-                    expect(page.get_by_role("button", name="+ New")).to_be_enabled()
+                    assert reply_completed(page, reply), "Reply did not complete successfully"
                     page.screenshot(path=evidence / f"{launch}-complete.png")
+                    assert not chat_is_empty(page, "ollama"), "Fresh-chat check missed an existing conversation"
+
+                    if launch == "restart":
+                        # Emit the same text, then close the provider stream before [DONE].
+                        provider.interrupt = True
+                        provider.prompt = "Installed app interrupted stream"
+                        page.locator("#message").fill(provider.prompt)
+                        page.get_by_role("button", name="Send ↑").click()
+                        interrupted = page.locator(".message.assistant").nth(1)
+                        expect(interrupted).to_contain_text("First chunk finished")
+                        expect(interrupted.get_by_text("Incomplete reply", exact=True)).to_be_visible()
+                        expect(page.locator(".notice")).to_have_text("Provider stream interrupted.")
+                        assert not reply_completed(page, interrupted), "Truncated stream passed the completion check"
+                        print("Confirmed that a reply ending before [DONE] fails the completion check.")
         finally:
             provider.release.set()
             provider.shutdown()
@@ -108,10 +139,9 @@ def smoke_classic(pw, executable, profile, evidence):
         page.locator("#chat-send").click()
         expect(page.locator(".chat-message.assistant p")).to_contain_text(
             re.compile(r"\bORBIT\b", re.IGNORECASE), timeout=45000)
+        assert not chat_is_empty(page, "gemini", classic=True), "Fresh-chat check missed an existing conversation"
     with installed_window(pw, executable, profile, env) as page:
-        page.locator("#chat-provider").select_option("gemini", timeout=45000)
-        expect(page.locator("#chat-input")).to_be_visible()
-        expect(page.locator(".chat-message")).to_have_count(0)
+        assert chat_is_empty(page, "gemini", classic=True), "Existing chat after restart"
         page.screenshot(path=evidence / "restart.png")
 
 
