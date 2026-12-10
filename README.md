@@ -33,9 +33,9 @@
 
 ### Desktop integration status — 2026-12-10
 
-The upcoming Windows/Linux desktop update is being integrated in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The last verified code baseline is [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): all six workflows passed, including installed NSIS/DEB tests against real Gemini. The Windows test recovered from an upstream 503 on its second isolated attempt; Linux passed on its first. [Release regression results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) · [Live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394).
+The upcoming Windows/Linux desktop update is being integrated in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The earlier verified code baseline was [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): all six workflows passed, including installed NSIS/DEB tests against real Gemini. The Windows test recovered from an upstream 503 on its second isolated attempt; Linux passed on its first. [Release regression results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) · [Live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394).
 
-This is a candidate, not a new published release. The existing beta downloads below remain unchanged. Candidate documentation describes the source tree, not guarantees about older installers. Fresh integration CI and review are required before merging; publisher signing and broader platform/provider coverage remain outstanding.
+The combined candidate includes explicit consent for encrypted chat saving, deletion controls, and desktop profile ownership. See [candidate regression](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630716) and [installed live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630767) for current results. The existing beta downloads below remain unchanged. Candidate documentation describes the source tree, not guarantees about older installers. Fresh integration CI and review are required before merging; publisher signing and broader platform/provider coverage remain outstanding.
 
 ### 📥 Downloads
 
@@ -136,7 +136,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 | | |
 | --- | --- |
 | 📦 [Installation](INSTALL.md) | 🛠️ [Features](docs/features.md) |
-| ⚙️ [Runtime & MCP](docs/omh-runtime.md) |
+| ⚙️ [Runtime & MCP](docs/omh-runtime.md) | 🔍 [Desktop legacy audit](docs/desktop-legacy-audit.md) |
 | 🗺️ [Roadmap](docs/omh-unified-agent-roadmap.md) | 🧪 [Evaluations](eval/README.md) |
 | 🏗️ [Harness CI](https://github.com/tjcrims0nx/openmind-harness/actions) | 📱 [iOS CI](https://github.com/tjcrims0nx/omh-iOS/actions) |
 | 📄 [License](LICENSE) | 📋 [Notices](LICENSE.md) |

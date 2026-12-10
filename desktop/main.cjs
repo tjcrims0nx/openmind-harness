@@ -15,9 +15,14 @@ let runtime;
 let dashboardURL;
 let quitting=false;
 let rendererCrashCount=0;
+let secondInstanceCount=0;
 // Checkpoints belong to the Electron profile, not the transient runtime port.
 let chatCheckpoint=null;
 let checkpointBlocked=false;
+let savingChats=false;
+let activeChatId=randomUUID();
+let archivedChats=new Map();
+let checkpointRevision=0;
 let checkpointWarningShown=false;
 function reportCheckpointPersistence(durable){
  if(durable){checkpointWarningShown=false;return;}
@@ -36,8 +41,23 @@ function restoreChatCheckpoint(){
   const info=lstatSync(path);
   if(!info.isFile()||info.nlink!==1||info.size>16000000)throw Error('Invalid checkpoint file');
   if(!checkpointEncryptionAvailable())throw Error('Secure storage unavailable');
-  const snapshot=validatedChatCheckpoint(JSON.parse(safeStorage.decryptString(readFileSync(path))));
-  if(snapshot===null)throw Error('Invalid checkpoint');
+  const stored=JSON.parse(safeStorage.decryptString(readFileSync(path)));
+  // Older files have no affirmative consent. Leave them untouched and hidden.
+  if(stored?.version!==2||stored?.consent!==true)return;
+  const snapshot=validatedChatCheckpoint(stored.active);
+  const list=stored.archived;
+  const idOk=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
+  if(!snapshot||!idOk(stored.activeId)||!Array.isArray(list)||list.length>24)throw Error('Invalid checkpoint');
+  const restored=new Map();
+  for(const item of list){
+   if(!Array.isArray(item)||item.length!==2||!idOk(item[0])||item[0]===stored.activeId||restored.has(item[0]))throw Error('Invalid conversation');
+   const validated=validatedChatCheckpoint(item[1]);
+   if(!validated)throw Error('Invalid conversation checkpoint');
+   restored.set(item[0],validated);
+  }
+  savingChats=true;
+  activeChatId=stored.activeId;
+  archivedChats=restored;
   chatCheckpoint=snapshot;
  }catch(error){
   if(error.code!=='ENOENT'){
@@ -53,7 +73,10 @@ function persistChatCheckpoint(snapshot){
   mkdirSync(app.getPath('userData'),{recursive:true,mode:0o700});
   const path=checkpointPath();
   temporary=path+'.'+randomUUID()+'.tmp';
-  const encrypted=safeStorage.encryptString(JSON.stringify(snapshot));
+  const encoded=JSON.stringify(snapshot);
+  if(Buffer.byteLength(encoded)>4000000)return false;
+  const encrypted=safeStorage.encryptString(encoded);
+  if(encrypted.length>16000000)return false;
   fd=openSync(temporary,'wx',0o600);
   writeFileSync(fd,encrypted);
   fsyncSync(fd);
@@ -102,20 +125,80 @@ function validatedChatCheckpoint(value){
  }
  return {providerId:value.providerId,draft:value.draft,history};
 }
+const emptyChat=()=>({providerId:'',draft:'',history:[]});
+const hasChat=snapshot=>Boolean(snapshot&&(snapshot.draft||snapshot.history.length));
+function privacyState(){
+ return {enabled:savingChats,revision:checkpointRevision,activeId:activeChatId,
+  conversations:savingChats?[...archivedChats,...(hasChat(chatCheckpoint)?[[activeChatId,chatCheckpoint]]:[])]
+   .map(([id,snapshot])=>({id,title:(snapshot.history.find(m=>m.role==='user')?.content||snapshot.draft||'Conversation').slice(0,80)})):[]};
+}
+function envelope(active,activeId=activeChatId,archived=archivedChats){
+ return {version:2,consent:true,active:active||emptyChat(),activeId,archived:[...archived]};
+}
+function removeSavedFile(){
+ try{unlinkSync(checkpointPath());return true;}
+ catch(error){return error.code==='ENOENT';}
+}
+function changeChatPrivacy(command,id,revision){
+ if(revision!==checkpointRevision)return null;
+ if(command==='enable'){
+  if(!savingChats){
+   // Preserve unreadable existing data unless the user explicitly deletes it.
+   if(!persistChatCheckpoint(envelope(chatCheckpoint)))return null;
+   savingChats=true;
+  }
+ }else if(command==='disable'||command==='delete-all'){
+  if(command==='delete-all'&&savingChats){
+   const nextId=randomUUID();
+   if(!persistChatCheckpoint(envelope(emptyChat(),nextId,new Map())))return null;
+   activeChatId=nextId;
+  }else{
+   if(!removeSavedFile())return null;
+   checkpointBlocked=false;
+   savingChats=false;
+   activeChatId=randomUUID();
+  }
+  archivedChats=new Map();
+  chatCheckpoint=emptyChat();
+ }else if(command==='new'||command==='open'||command==='delete'){
+  if(!savingChats)return null;
+  const next=new Map(archivedChats);
+  let nextId=activeChatId, nextActive=chatCheckpoint||emptyChat();
+  if(command==='delete'){
+   if(id===activeChatId){nextId=randomUUID();nextActive=emptyChat();}
+   else if(!next.delete(id))return null;
+  }else{
+   if(command==='open'&&!next.has(id))return null;
+   if(hasChat(nextActive))next.set(activeChatId,nextActive);
+   if(command==='open'){nextActive=next.get(id);next.delete(id);nextId=id;}
+   else {nextActive=emptyChat();nextId=randomUUID();}
+  }
+  if(next.size>24||!persistChatCheckpoint(envelope(nextActive,nextId,next)))return null;
+  activeChatId=nextId;
+  archivedChats=next;
+  chatCheckpoint=nextActive;
+ }else return null;
+ checkpointRevision++;
+ return {privacy:privacyState(),snapshot:chatCheckpoint||emptyChat()};
+}
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
-ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
- // Setting returnValue sends the synchronous IPC response immediately.
- // Decide authorization and validation before replying, exactly once.
+ipcMain.on('omh:chat-checkpoint:privacy',event=>{
+ event.returnValue=isWorkspaceSender(event)?privacyState():null;
+});
+ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
+ event.returnValue=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
+});
+ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
  let accepted=false;
  if(isWorkspaceSender(event)){
   const snapshot=validatedChatCheckpoint(value);
-  if(snapshot!==null){
+  if(snapshot!==null&&revision===checkpointRevision){
    chatCheckpoint=snapshot;
-   accepted=true; // Accepted for renderer recovery, not a disk durability guarantee.
-   reportCheckpointPersistence(persistChatCheckpoint(snapshot));
-  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
+   accepted=true; // Memory recovery works even when durable storage fails.
+   if(savingChats)reportCheckpointPersistence(persistChatCheckpoint(envelope(snapshot)));
+  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid or stale snapshot');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
 });
@@ -149,7 +232,7 @@ function startRuntime(){
  const env={...process.env,OMH_WORKSPACE:workspace,OMH_STATE_DIR:process.env.OMH_STATE_DIR||join(workspace,'.omh'),OMH_DASHBOARD_PORT:'0',ELECTRON_RUN_AS_NODE:'1',OMH_DESKTOP_PINNED_MCP:'1'};
  // The Electron binary can run its bundled Node runtime as an isolated child.
  // No shell or external remote host is used.
- const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
  runtime=child;
  const output=createInterface({input:child.stdout});
  let ready=false;
@@ -268,7 +351,7 @@ function createWindow({recovery=false}={}){
      const invalid=[null,[],{providerId:'',draft:'x',history:[],extra:true},
       {providerId:'',draft:'x'.repeat(8001),history:[]},
       {providerId:'',draft:'',history:[{role:'system',content:'invalid'}]}];
-     const rejected=invalid.map(value=>api.write(value)===false);
+     const rejected=invalid.map(value=>api.write(value,api.privacy().revision)===false);
      return {rejected,unchanged:JSON.stringify(api.read())===before};
     })()`);
     layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
@@ -284,9 +367,9 @@ function createWindow({recovery=false}={}){
      layoutAssert.equal(foreignWindow.webContents.getURL(),dashboardURL+'/');
      const foreignEvidence=await foreignWindow.webContents.executeJavaScript(`(()=>{
       const api=window.omhDesktopChat;
-      return {read:api.read(),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]})};
+      return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
-     layoutAssert.deepEqual(foreignEvidence,{read:null,write:false});
+     layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
@@ -629,6 +712,16 @@ function createWindow({recovery=false}={}){
     };
     const beforeURL=dashboardURL;
     const beforeRuntime=runtime.pid;
+    // Make an explicit saving choice via the same Settings UI as users.
+    if(!savingChats){
+     await windowRef.webContents.executeJavaScript("document.querySelector('button[aria-label=Settings]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("!!document.querySelector('[data-chat-privacy=enable]')"),"Chat saving control missing");
+     await windowRef.webContents.executeJavaScript("document.querySelector('[data-chat-privacy=enable]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("!!document.querySelector('[data-chat-privacy=confirm]')"),"Chat saving confirmation missing");
+     await windowRef.webContents.executeJavaScript("document.querySelector('[data-chat-privacy=confirm]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("window.omhDesktopChat.privacy().enabled === true"),"Consent did not enable saving");
+     await windowRef.webContents.executeJavaScript("document.querySelector('button[aria-label=Close]').click()");
+    }
     // Synthetic transcript is checkpoint test data, not a simulated MCP
     // result or provider invocation. Exercise real React rendering and input.
     const fixture={providerId:'',draft:'',history:[
@@ -636,7 +729,7 @@ function createWindow({recovery=false}={}){
      {role:'assistant',content:'Checkpoint fixture answer'}
     ]};
     assert.equal(await windowRef.webContents.executeJavaScript(
-     'window.omhDesktopChat.write('+JSON.stringify(fixture)+')'),true,'Valid top-level checkpoint must be accepted');
+     'window.omhDesktopChat.write('+JSON.stringify(fixture)+', window.omhDesktopChat.privacy().revision)'),true,'Valid top-level checkpoint must be accepted');
     assert.equal(await windowRef.webContents.executeJavaScript(
      'window.omhDesktopChat.write({...'+JSON.stringify(fixture)+',token:"not-a-real-secret"})'),false);
     await windowRef.loadURL(beforeURL);
@@ -681,6 +774,37 @@ function createWindow({recovery=false}={}){
     assert.equal(runtime.pid,beforeRuntime,'Recovery must not restart runtime');
     assert.equal((await fetch(beforeURL+'/classic')).status,404);
     await writeFile(join(folder,'openui-recovery.json'),JSON.stringify({rendererCrash:true,replacedWindow:true,rendererReplaced:true,recoveryPage:true,retry:true,sameRuntime:true,chatRestored:true,draftRestored:true,recoveryAccessDenied:true,legacyRoute:404}));
+    // Launch a real second desktop process against the same Electron profile.
+    // It must exit before starting a runtime or touching the saved checkpoint.
+    const firstRuntime=runtime;
+    const firstWindow=windowRef;
+    const firstCheckpoint=JSON.stringify(chatCheckpoint);
+    const firstSecondInstanceCount=secondInstanceCount;
+    const duplicateEnv={...process.env};
+    delete duplicateEnv.ELECTRON_RUN_AS_NODE;
+    delete duplicateEnv.OMH_DESKTOP_SCREENSHOT_DIR;
+    delete duplicateEnv.OMH_DESKTOP_MCP_ACCEPTANCE;
+    const duplicate=spawn(process.execPath,[
+     ...(!app.isPackaged?[app.getAppPath()]:[]),
+     '--user-data-dir='+app.getPath('userData'),'--disable-gpu'
+    ],{env:duplicateEnv,windowsHide:true,stdio:'ignore'});
+    try{
+     const code=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('Duplicate desktop process did not exit')),12000);
+      duplicate.once('error',error=>{clearTimeout(timer);reject(error);});
+      duplicate.once('exit',(code,signal)=>{clearTimeout(timer);resolve(signal?null:code);});
+     });
+     assert.equal(code,0,'Duplicate desktop process must exit normally');
+     await waitFor(()=>secondInstanceCount===firstSecondInstanceCount+1,'Primary process did not receive duplicate launch');
+     assert.equal(runtime,firstRuntime,'Duplicate launch must not replace the runtime');
+     assert.equal(windowRef,firstWindow,'Duplicate launch must not replace the workspace');
+     assert.equal(dashboardURL,beforeURL);
+     assert.equal(JSON.stringify(chatCheckpoint),firstCheckpoint,'Duplicate launch must not modify checkpoint');
+     await writeFile(join(folder,'single-instance.json'),JSON.stringify({duplicateExited:true,primaryNotified:true,sameRuntime:true,sameWindow:true,checkpointPreserved:true}));
+     console.log('OMH CI real duplicate desktop launch rejected; primary runtime and checkpoint preserved');
+    }finally{
+     if(duplicate.exitCode===null&&duplicate.signalCode===null)duplicate.kill();
+    }
     // Source Electron acceptance: terminate the real bundled runtime, not a
     // mock. Installed MCP acceptance above retains its existing assertions
     // and shutdown path. Never restart a failed runtime implicitly.
@@ -701,6 +825,17 @@ function createWindow({recovery=false}={}){
      assert.equal(JSON.stringify(chatCheckpoint),saved,'Runtime exit must preserve checkpoint');
      await writeFile(join(folder,'runtime-exit-recovery.json'),JSON.stringify({runtimeExited:true,workspaceTrustRevoked:true,checkpointPreserved:true,recoveryAccessDenied:true,noImplicitRestart:true}));
      console.log('OMH CI real runtime exit revoked workspace trust and preserved checkpoint');
+    }else{
+     const stoppingChild=runtime;
+     const evidenceStatus=await fetch(dashboardURL+'/api/plugins/omjb').then(r=>r.json());
+     assert.ok(evidenceStatus.connected&&Number.isInteger(evidenceStatus.pid)&&evidenceStatus.pid>0);
+     assert.equal(await shutdownRuntime(),true,'Bundled runtime must acknowledge graceful IPC shutdown and exit cleanly');
+     assert.equal(stoppingChild.exitCode,0);
+     assert.equal(runtime,null);
+     assert.equal(dashboardURL,undefined);
+     await waitFor(()=>{try{process.kill(evidenceStatus.pid,0);return false;}catch(error){return error.code==='ESRCH';}},'Evidence MCP child survived graceful shutdown');
+     await writeFile(join(folder,'runtime-shutdown.json'),JSON.stringify({gracefulIpcShutdown:true,runtimeExited:true,evidenceChildExited:true,workspaceTrustRevoked:true}));
+     console.log('OMH CI graceful IPC shutdown terminated runtime and real evidence MCP child');
     }
     console.log('Saved OMH desktop screenshot evidence to '+folder);
     app.quit();
@@ -741,22 +876,81 @@ function menu(){
  ];
  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-function stopRuntime(){
+let runtimeShutdown;
+function shutdownRuntime(){
  quitting=true;
  dashboardURL=undefined;
- if(runtime&&!runtime.killed){
-  runtime.kill();
-  runtime=null;
- }
+ if(runtimeShutdown)return runtimeShutdown;
+ const child=runtime;
+ if(!child)return Promise.resolve(true);
+ runtimeShutdown=new Promise(resolve=>{
+  let acknowledged=false,forced=false,finished=false;
+  let deadline,hardDeadline;
+  const complete=ok=>{
+   if(finished)return;
+   finished=true;
+   clearTimeout(deadline);clearTimeout(hardDeadline);
+   child.off('message',onMessage);
+   child.off('exit',onExit);
+   resolve(ok);
+  };
+  const onMessage=message=>{
+   if(message&&Object.keys(message).length===1&&message.type==='omh-shutdown-complete')acknowledged=true;
+  };
+  const onExit=(code,signal)=>complete(acknowledged&&!forced&&code===0&&signal===null);
+  child.on('message',onMessage);
+  child.once('exit',onExit);
+  if(child.exitCode!==null||child.signalCode!==null){complete(false);return;}
+  // IPC is portable; Windows console signals can terminate without cleanup.
+  // A bounded emergency kill is not a successful graceful shutdown.
+  deadline=setTimeout(()=>{
+   forced=true;
+   console.error('OMH runtime graceful shutdown timed out');
+   try{child.kill();}catch{}
+   hardDeadline=setTimeout(()=>complete(false),3000);
+  },15000);
+  if(child.connected)child.send({type:'omh-shutdown'},error=>{
+   if(error&&!finished)console.error('OMH runtime shutdown IPC unavailable');
+  });
+ });
+ return runtimeShutdown;
 }
-app.on('before-quit',stopRuntime);
-app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
-app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
-app.whenReady().then(()=>{
- app.setAppUserModelId('app.openmind.harness.desktop');
- restoreChatCheckpoint();
- menu();
- createWindow();
- if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
- try{startRuntime();}catch(e){showFailure(e.message);}
-}).catch(error=>{console.error('OMH Electron startup error:',error);app.quit();});
+function stopRuntime(event){
+ if(!runtime){quitting=true;dashboardURL=undefined;return;}
+ event.preventDefault();
+ if(quitting)return;
+ void shutdownRuntime().then(ok=>{
+  if(ok)app.quit();
+  else{console.error('OMH runtime shutdown was not confirmed');app.exit(1);}
+ });
+}
+// Chromium's native singleton lock is scoped to the Electron user-data
+// profile. Acquire it before checkpoint restoration or runtime creation.
+// Electron-as-Node runtime children execute the dashboard, not this file.
+if(!app.requestSingleInstanceLock()){
+ app.quit();
+}else{
+ app.on('second-instance',()=>{
+  if(quitting)return;
+  secondInstanceCount++;
+  // Ignore all arguments and working-directory data from the new process.
+  // Never replace the existing workspace or grant a new privilege.
+  const target=windowRef;
+  if(target&&!target.isDestroyed()){
+   if(target.isMinimized())target.restore();
+   target.show();
+   target.focus();
+  }
+ });
+ app.on('before-quit',stopRuntime);
+ app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
+ app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
+ app.whenReady().then(()=>{
+  app.setAppUserModelId('app.openmind.harness.desktop');
+  restoreChatCheckpoint();
+  menu();
+  createWindow();
+  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
+  try{startRuntime();}catch(e){showFailure(e.message);}
+ }).catch(error=>{console.error('OMH Electron startup error:',error);app.quit();});
+}
