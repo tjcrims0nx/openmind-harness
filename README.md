@@ -67,72 +67,17 @@ The Windows and Linux desktop packages include the streaming OpenUI dashboard. S
 - 📊 **Dashboard** — local activity and observed state at `127.0.0.1:4177`.
 - 🛡️ **Controls** — schema validation, scoped permissions, reviewed changes and platform-dependent sandbox checks.
 
-<sub>The older source-checkout CLI still contains OpenCode-dependent agent execution. It is not part of the desktop installer and is pending migration.</sub>
+Retired OpenCode execution is no longer supported. Native tasks require explicit engine selection and fresh approval.
 
 ### 🚀 Quick start
 
 **Desktop beta:** [v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
 
-For desktop, use the native packages above. Configure providers inside OpenUI. Do not run the older OpenCode setup scripts to install desktop.
-
-<details>
-<summary>Legacy source-checkout CLI setup (not desktop)</summary>
-
-**Choose your platform** ([full installation guide](INSTALL.md)).
-
-<details open>
-<summary>🐧 Linux</summary>
-
-```bash
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-cd openmind-harness
-bash linux-setup.sh --no-launch
-opencode auth login
-opencode web
-```
-</details>
-
-<details>
-<summary>🪟 Windows · PowerShell</summary>
-
-```powershell
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-cd openmind-harness
-.\windows-setup.ps1 -NoLaunch
-opencode auth login
-opencode web
-```
-</details>
-
-<details>
-<summary>🤖 Android · Termux</summary>
-
-```bash
-pkg update && pkg install -y git curl
-git clone https://github.com/tjcrims0nx/openmind-harness.git
-bash openmind-harness/termux-setup.sh --no-launch
-opencode auth login
-opencode web
-```
-</details>
-
-**OpenCode UI:** `http://127.0.0.1:4097` · Connect a provider when you are ready. No particular hosted provider is required to be the default for your installation.
-
-**OMH local runtime** (Node.js 22+):
-
-```bash
-node scripts/omh-runtime.mjs doctor
-node scripts/omh-runtime.mjs status
-node scripts/omh-dashboard.mjs
-```
-
-**OMH dashboard:** `http://127.0.0.1:4177` · Local state normally lives in `.omh/`. See [runtime docs](docs/omh-runtime.md).
-
-</details>
+Use the native desktop packages above, or build OpenUI from source and use the native runtime installer on Windows or Linux. See [desktop documentation](desktop/README.md).
 
 ### 🌐 Providers
 
-For desktop, configure a provider in OpenUI. The following OpenCode configuration applies only to the older source-checkout CLI.
+Configure a provider in OpenUI.
 
 | 🔑 Hosted | 🔀 Gateways | 💻 Local |
 | --- | --- | --- |
@@ -140,23 +85,13 @@ For desktop, configure a provider in OpenUI. The following OpenCode configuratio
 | GLM / Z.AI, Moonshot / Kimi, Qwen | GitHub Models and custom compatible endpoints | Your local models |
 | Groq, Mistral, xAI, Together | User-defined API URL + key | No cloud key needed for local-only use |
 
-The committed config currently names `google/gemini-3.5-flash-lite` as its default and `experientiallabs/deepseek-v4.1-flash:free` as its small model. **Configured does not mean authenticated, available or tested**; the small-model setting is not automatic failover.
-
-```bash
-opencode auth login
-# Once connected, choose a supported model in OpenCode.
-```
+Configured providers require separate authentication and availability verification.
 
 <sub>Keep credentials out of Git and logs. Provider availability and billing depend on each service.</sub>
 
 ### 🔌 MCP & plugins
 
-Desktop manages its evidence MCP bridge in Plugins. The following registration commands apply only to the older source-checkout CLI:
-
-```bash
-node scripts/install-omh-runtime.mjs
-node scripts/install-omh-runtime.mjs --check
-```
+Desktop manages its evidence MCP bridge in Plugins.
 
 **Built-in scoped tool groups:**
 `omh_status` · `omh_doctor` · `omh_memory_search` · `omh_task_list` · `omh_trace_recent` · `omh_agent_inbox` · skill proposals and bounded queue operations.
