@@ -27,7 +27,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-packages.yml/runs?head_sha=$SOURCE_SHA&branch=main&event=push&status=success" --jq '.workflow_runs[0].id // empty')
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-packages.yml/runs?head_sha=$SOURCE_SHA&per_page=100" |
+            jq -r --arg sha "$SOURCE_SHA" '[.workflow_runs[] | select(
+              .head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success"
+            )][0].id // empty')
           test -n "$run_id" || { echo "Missing successful desktop package build for $SOURCE_SHA"; exit 1; }
           echo "run=$run_id" >> "$GITHUB_OUTPUT"
           echo "Testing desktop artifacts from $SOURCE_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
