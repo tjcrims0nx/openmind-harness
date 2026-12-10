@@ -127,3 +127,18 @@ on both platforms; native Gemini connectivity also remains a separate check. A p
 workflow. It does not pass as a retry or imply the installed app failed the
 controlled acceptance. Do not use a controlled pass as evidence of live Gemini
 availability.
+
+### Chat privacy
+
+Saving is off until you choose **Settings → Chat privacy → Enable encrypted
+saving** and confirm. Without consent, chats and drafts stay in app memory and
+can survive a renderer reload but not a full quit. When enabled, the encrypted
+local checkpoint also keeps prior conversations when you start a new chat.
+Open or delete a saved conversation from Settings.
+
+**Turn off saving** removes the saved checkpoint and clears the active chat,
+draft, and saved list. **Delete all chats and drafts** clears the same data
+without turning off a previously enabled setting. Neither action changes
+provider credentials. Older prerelease checkpoints without an explicit consent
+record are not restored; choosing to enable saving replaces such a checkpoint
+with the current conversation. Deletion is not a secure erase of backups.

@@ -19,6 +19,10 @@ let secondInstanceCount=0;
 // Checkpoints belong to the Electron profile, not the transient runtime port.
 let chatCheckpoint=null;
 let checkpointBlocked=false;
+let savingChats=false;
+let activeChatId=randomUUID();
+let archivedChats=new Map();
+let checkpointRevision=0;
 let checkpointWarningShown=false;
 function reportCheckpointPersistence(durable){
  if(durable){checkpointWarningShown=false;return;}
@@ -37,8 +41,23 @@ function restoreChatCheckpoint(){
   const info=lstatSync(path);
   if(!info.isFile()||info.nlink!==1||info.size>16000000)throw Error('Invalid checkpoint file');
   if(!checkpointEncryptionAvailable())throw Error('Secure storage unavailable');
-  const snapshot=validatedChatCheckpoint(JSON.parse(safeStorage.decryptString(readFileSync(path))));
-  if(snapshot===null)throw Error('Invalid checkpoint');
+  const stored=JSON.parse(safeStorage.decryptString(readFileSync(path)));
+  // Older files have no affirmative consent. Leave them untouched and hidden.
+  if(stored?.version!==2||stored?.consent!==true)return;
+  const snapshot=validatedChatCheckpoint(stored.active);
+  const list=stored.archived;
+  const idOk=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
+  if(!snapshot||!idOk(stored.activeId)||!Array.isArray(list)||list.length>24)throw Error('Invalid checkpoint');
+  const restored=new Map();
+  for(const item of list){
+   if(!Array.isArray(item)||item.length!==2||!idOk(item[0])||item[0]===stored.activeId||restored.has(item[0]))throw Error('Invalid conversation');
+   const validated=validatedChatCheckpoint(item[1]);
+   if(!validated)throw Error('Invalid conversation checkpoint');
+   restored.set(item[0],validated);
+  }
+  savingChats=true;
+  activeChatId=stored.activeId;
+  archivedChats=restored;
   chatCheckpoint=snapshot;
  }catch(error){
   if(error.code!=='ENOENT'){
@@ -54,7 +73,10 @@ function persistChatCheckpoint(snapshot){
   mkdirSync(app.getPath('userData'),{recursive:true,mode:0o700});
   const path=checkpointPath();
   temporary=path+'.'+randomUUID()+'.tmp';
-  const encrypted=safeStorage.encryptString(JSON.stringify(snapshot));
+  const encoded=JSON.stringify(snapshot);
+  if(Buffer.byteLength(encoded)>4000000)return false;
+  const encrypted=safeStorage.encryptString(encoded);
+  if(encrypted.length>16000000)return false;
   fd=openSync(temporary,'wx',0o600);
   writeFileSync(fd,encrypted);
   fsyncSync(fd);
@@ -103,20 +125,80 @@ function validatedChatCheckpoint(value){
  }
  return {providerId:value.providerId,draft:value.draft,history};
 }
+const emptyChat=()=>({providerId:'',draft:'',history:[]});
+const hasChat=snapshot=>Boolean(snapshot&&(snapshot.draft||snapshot.history.length));
+function privacyState(){
+ return {enabled:savingChats,revision:checkpointRevision,activeId:activeChatId,
+  conversations:savingChats?[...archivedChats,...(hasChat(chatCheckpoint)?[[activeChatId,chatCheckpoint]]:[])]
+   .map(([id,snapshot])=>({id,title:(snapshot.history.find(m=>m.role==='user')?.content||snapshot.draft||'Conversation').slice(0,80)})):[]};
+}
+function envelope(active,activeId=activeChatId,archived=archivedChats){
+ return {version:2,consent:true,active:active||emptyChat(),activeId,archived:[...archived]};
+}
+function removeSavedFile(){
+ try{unlinkSync(checkpointPath());return true;}
+ catch(error){return error.code==='ENOENT';}
+}
+function changeChatPrivacy(command,id,revision){
+ if(revision!==checkpointRevision)return null;
+ if(command==='enable'){
+  if(!savingChats){
+   // Preserve unreadable existing data unless the user explicitly deletes it.
+   if(!persistChatCheckpoint(envelope(chatCheckpoint)))return null;
+   savingChats=true;
+  }
+ }else if(command==='disable'||command==='delete-all'){
+  if(command==='delete-all'&&savingChats){
+   const nextId=randomUUID();
+   if(!persistChatCheckpoint(envelope(emptyChat(),nextId,new Map())))return null;
+   activeChatId=nextId;
+  }else{
+   if(!removeSavedFile())return null;
+   checkpointBlocked=false;
+   savingChats=false;
+   activeChatId=randomUUID();
+  }
+  archivedChats=new Map();
+  chatCheckpoint=emptyChat();
+ }else if(command==='new'||command==='open'||command==='delete'){
+  if(!savingChats)return null;
+  const next=new Map(archivedChats);
+  let nextId=activeChatId, nextActive=chatCheckpoint||emptyChat();
+  if(command==='delete'){
+   if(id===activeChatId){nextId=randomUUID();nextActive=emptyChat();}
+   else if(!next.delete(id))return null;
+  }else{
+   if(command==='open'&&!next.has(id))return null;
+   if(hasChat(nextActive))next.set(activeChatId,nextActive);
+   if(command==='open'){nextActive=next.get(id);next.delete(id);nextId=id;}
+   else {nextActive=emptyChat();nextId=randomUUID();}
+  }
+  if(next.size>24||!persistChatCheckpoint(envelope(nextActive,nextId,next)))return null;
+  activeChatId=nextId;
+  archivedChats=next;
+  chatCheckpoint=nextActive;
+ }else return null;
+ checkpointRevision++;
+ return {privacy:privacyState(),snapshot:chatCheckpoint||emptyChat()};
+}
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
-ipcMain.on('omh:chat-checkpoint:write',(event,value)=>{
- // Setting returnValue sends the synchronous IPC response immediately.
- // Decide authorization and validation before replying, exactly once.
+ipcMain.on('omh:chat-checkpoint:privacy',event=>{
+ event.returnValue=isWorkspaceSender(event)?privacyState():null;
+});
+ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
+ event.returnValue=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
+});
+ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
  let accepted=false;
  if(isWorkspaceSender(event)){
   const snapshot=validatedChatCheckpoint(value);
-  if(snapshot!==null){
+  if(snapshot!==null&&revision===checkpointRevision){
    chatCheckpoint=snapshot;
-   accepted=true; // Accepted for renderer recovery, not a disk durability guarantee.
-   reportCheckpointPersistence(persistChatCheckpoint(snapshot));
-  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid payload');
+   accepted=true; // Memory recovery works even when durable storage fails.
+   if(savingChats)reportCheckpointPersistence(persistChatCheckpoint(envelope(snapshot)));
+  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid or stale snapshot');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
 });
@@ -269,7 +351,7 @@ function createWindow({recovery=false}={}){
      const invalid=[null,[],{providerId:'',draft:'x',history:[],extra:true},
       {providerId:'',draft:'x'.repeat(8001),history:[]},
       {providerId:'',draft:'',history:[{role:'system',content:'invalid'}]}];
-     const rejected=invalid.map(value=>api.write(value)===false);
+     const rejected=invalid.map(value=>api.write(value,api.privacy().revision)===false);
      return {rejected,unchanged:JSON.stringify(api.read())===before};
     })()`);
     layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
@@ -285,9 +367,9 @@ function createWindow({recovery=false}={}){
      layoutAssert.equal(foreignWindow.webContents.getURL(),dashboardURL+'/');
      const foreignEvidence=await foreignWindow.webContents.executeJavaScript(`(()=>{
       const api=window.omhDesktopChat;
-      return {read:api.read(),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]})};
+      return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
-     layoutAssert.deepEqual(foreignEvidence,{read:null,write:false});
+     layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
@@ -630,6 +712,16 @@ function createWindow({recovery=false}={}){
     };
     const beforeURL=dashboardURL;
     const beforeRuntime=runtime.pid;
+    // Make an explicit saving choice via the same Settings UI as users.
+    if(!savingChats){
+     await windowRef.webContents.executeJavaScript("document.querySelector('button[aria-label=Settings]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("!!document.querySelector('[data-chat-privacy=enable]')"),"Chat saving control missing");
+     await windowRef.webContents.executeJavaScript("document.querySelector('[data-chat-privacy=enable]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("!!document.querySelector('[data-chat-privacy=confirm]')"),"Chat saving confirmation missing");
+     await windowRef.webContents.executeJavaScript("document.querySelector('[data-chat-privacy=confirm]').click()");
+     await waitFor(()=>windowRef.webContents.executeJavaScript("window.omhDesktopChat.privacy().enabled === true"),"Consent did not enable saving");
+     await windowRef.webContents.executeJavaScript("document.querySelector('button[aria-label=Close]').click()");
+    }
     // Synthetic transcript is checkpoint test data, not a simulated MCP
     // result or provider invocation. Exercise real React rendering and input.
     const fixture={providerId:'',draft:'',history:[
@@ -637,7 +729,7 @@ function createWindow({recovery=false}={}){
      {role:'assistant',content:'Checkpoint fixture answer'}
     ]};
     assert.equal(await windowRef.webContents.executeJavaScript(
-     'window.omhDesktopChat.write('+JSON.stringify(fixture)+')'),true,'Valid top-level checkpoint must be accepted');
+     'window.omhDesktopChat.write('+JSON.stringify(fixture)+', window.omhDesktopChat.privacy().revision)'),true,'Valid top-level checkpoint must be accepted');
     assert.equal(await windowRef.webContents.executeJavaScript(
      'window.omhDesktopChat.write({...'+JSON.stringify(fixture)+',token:"not-a-real-secret"})'),false);
     await windowRef.loadURL(beforeURL);
