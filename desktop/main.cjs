@@ -197,7 +197,7 @@ function createWindow({recovery=false}={}){
   icon:join(__dirname,'icon.png'),
   show:false,autoHideMenuBar:process.platform!=='darwin',
   webPreferences:{
-   nodeIntegration:false,contextIsolation:true,sandbox:true,
+   nodeIntegration:false,nodeIntegrationInSubFrames:false,contextIsolation:true,sandbox:true,
    preload:join(__dirname,'chat-preload.cjs'),
    webSecurity:true,allowRunningInsecureContent:false,
    devTools:process.env.OMH_DESKTOP_DEVTOOLS==='1'
@@ -277,6 +277,37 @@ function createWindow({recovery=false}={}){
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
+    // Inspect the real child-frame global, not the parent realm or a mocked IPC event.
+    const subframeCheckpointBefore=JSON.stringify(chatCheckpoint);
+    const subframeName='omh-ci-checkpoint-subframe';
+    await windowRef.webContents.executeJavaScript(`(()=>{
+     const frame=document.createElement('iframe');
+     frame.name='omh-ci-checkpoint-subframe';
+     frame.id=frame.name;
+     frame.hidden=true;
+     document.body.appendChild(frame);
+    })()`);
+    try{
+     const parent=windowRef.webContents.mainFrame;
+     const deadline=Date.now()+5000;
+     let child;
+     while(!(child=parent.frames.find(frame=>frame.name===subframeName))&&Date.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,50));
+     }
+     layoutAssert.ok(child,'Real Electron child frame must exist');
+     layoutAssert.ok(child.parent,'Child must not be the main frame');
+     const childEvidence=await child.executeJavaScript(`({
+      isChild:window!==window.top,
+      checkpointApi:typeof window.omhDesktopChat,
+      nodeRequire:typeof window.require,
+      nodeProcess:typeof window.process
+     })`);
+     layoutAssert.deepEqual(childEvidence,{isChild:true,checkpointApi:'undefined',nodeRequire:'undefined',nodeProcess:'undefined'},'Subframes must not receive the checkpoint preload or Node APIs');
+     layoutAssert.equal(JSON.stringify(chatCheckpoint),subframeCheckpointBefore);
+    }finally{
+     await windowRef.webContents.executeJavaScript("document.getElementById('omh-ci-checkpoint-subframe')?.remove()");
+    }
+    console.log('OMH CI real child frame checkpoint bridge isolation passed');
     const readLayout=()=>windowRef.webContents.executeJavaScript(`(()=>{
      const visible=(selector,clipSelector)=>{
       const el=document.querySelector(selector);
