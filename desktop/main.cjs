@@ -570,7 +570,7 @@ function createWindow({recovery=false}={}){
       try{await waitForAudit(auditState.count+2);}finally{controller.abort();}
       assert.equal(await result,'AbortError');
       const afterCancel=await waitForAudit(auditState.count+3);
-      assert.deepEqual(afterCancel.trimEnd().split('\n').slice(auditState.count).map(l=>JSON.parse(l).event.phase),['attempted','permitted','transport_error']);
+      assert.deepEqual(afterCancel.trimEnd().split('\n').slice(auditState.count).map(l=>JSON.parse(l).event.phase),['attempted','permitted','cancelled']);
       assert.equal((await status()).pid,uiEnabled.pid,'In-flight cancellation must not restart the MCP server');
       locker.stdin.end('\n');
       assert.equal(await lockerExit,0);

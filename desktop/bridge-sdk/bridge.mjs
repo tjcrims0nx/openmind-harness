@@ -78,7 +78,7 @@ export async function connectSupervisedBridge(child,{timeout}){
     if(!allowed.includes(name))throw new Error('Forbidden evidence tool');
     try{return await client.callTool({name,arguments:args},undefined,{signal,timeout});}
     catch(error){
-     if(signal?.aborted)throw new Error('Evidence MCP request cancelled');
+     if(signal?.aborted)throw Object.assign(new Error('Evidence MCP request cancelled'),{code:'EVIDENCE_CANCELLED'});
      if(error?.code===-32001)throw new Error('Evidence MCP request timed out');
      throw new Error('Evidence MCP request failed');
     }

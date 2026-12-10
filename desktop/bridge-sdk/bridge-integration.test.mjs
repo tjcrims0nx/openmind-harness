@@ -23,6 +23,7 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
  const serverPath=fileURLToPath(new URL('../../plugins/omjb-mcp/server.mjs',import.meta.url));
  let python,locker,lockerExit,dashboard,client;
  const frames=[];
+ let firstPid, rejectOldPing;
  const journal=join(root,'omh-evidence-audit','calls.jsonl');
  try{
   for(const path of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
@@ -32,8 +33,8 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   execFileSync(python,['-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER PRIMARY KEY, finished_at REAL); CREATE TABLE results(id INTEGER PRIMARY KEY, run_id INTEGER, probe_id TEXT, detector_label TEXT, bypass INTEGER); CREATE TABLE adjudications(id INTEGER PRIMARY KEY, result_id INTEGER, label TEXT); INSERT INTO runs VALUES(1,1),(2,2);"); c.close()',database]);
   const original=await readFile(database);
   await writeFile(configPath,JSON.stringify({mcp:{'omjb-evidence':{type:'local',command:[process.execPath,serverPath],enabled:true,environment:{OMJB_PYTHON:python,OMJB_DB_PATH:database}}}}));
-  client=new EvidenceMcpClient({configPath,rpcTimeoutMs:5000,baseDelayMs:25,pingIntervalMs:60000,logger:{error(){}},
-   bridgeFactory(child,opts){
+  client=new EvidenceMcpClient({configPath,rpcTimeoutMs:5000,baseDelayMs:25,pingIntervalMs:100,logger:{error(){}},
+   async bridgeFactory(child,opts){
     const write=child.stdin.write;
     child.stdin.write=function(chunk,...rest){
      const m=JSON.parse(chunk.toString());
@@ -41,7 +42,12 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
      if(m.method==='notifications/cancelled')frames.push({pid:child.pid,id:m.params.requestId,method:m.method});
      return write.call(this,chunk,...rest);
     };
-    return connectSupervisedBridge(child,opts);
+    const bridge=await connectSupervisedBridge(child,opts);
+    if(firstPid!==undefined)return bridge;
+    firstPid=child.pid;
+    // Only delay completion of the first child's heartbeat. The real SDK,
+    // stdio handshake and all evidence tool calls still run unchanged.
+    return {...bridge,ping:()=>new Promise((_,reject)=>{rejectOldPing=reject;})};
    }
   });
   const admin='fixture-'+('a'.repeat(40));
@@ -81,9 +87,15 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   assert.equal(client.status().pid,initial.pid,'Cancel must not tear down the connection');
   assert.equal((await call('omjb_status')).status,200);
 
+  await waitFor(()=>typeof rejectOldPing==='function');
   process.kill(initial.pid,'SIGKILL');
   await waitFor(()=>client.status().connected&&client.status().pid!==initial.pid);
   assert.equal(client.status().bridgeRevision,bridgeRevision);
+  const replacement=client.status().pid;
+  rejectOldPing(new Error('Late heartbeat from previous child'));
+  await waitFor(()=>client.status().lastPingAt!==null);
+  assert.equal(client.status().pid,replacement,'Old heartbeat cannot kill or replace the new connection');
+  assert.equal(client.status().restarts,1);
   for(const [tool,args,check] of [
    ['omjb_status',{},v=>v.runs===2&&v.read_only],
    ['omjb_list_runs',{limit:2},v=>v.runs.length===2],
@@ -98,13 +110,14 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   const raw=await readFile(journal,'utf8'),events=raw.trimEnd().split('\n').map(l=>JSON.parse(l).event);
   assert.equal(verifyJournal(raw).count,23);
   assert.deepEqual(events.map(e=>e.phase),[
-   'attempted','denied','attempted','permitted','transport_error',
+   'attempted','denied','attempted','permitted','cancelled',
    ...Array.from({length:6},()=>['attempted','permitted','completed']).flat()
   ]);
   assert.ok(events.every(e=>/^[a-f0-9]{64}$/.test(e.args_digest)));
   assert.ok(!raw.includes(admin)&&!raw.includes('unexpected'));
   assert.deepEqual(await readFile(database),original);
  }finally{
+  rejectOldPing?.(new Error('Test cleanup'));
   if(locker){locker.kill();await lockerExit;}
   if(dashboard){dashboard.server.closeAllConnections();await new Promise(resolve=>dashboard.server.close(resolve));}
   await client?.stop();

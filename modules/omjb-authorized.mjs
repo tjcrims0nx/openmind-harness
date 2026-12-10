@@ -51,7 +51,7 @@ export async function runAuthorizedEvidence({configPath,database,name,args,autho
   await record(permitted?'permitted':'denied');
   if(!permitted)throw fault('EVIDENCE_DENIED','Evidence call denied');
   let result;
-  try{result=await dispatch(tool,snapshot);}catch(e){await record('transport_error');throw e;}
+  try{result=await dispatch(tool,snapshot);}catch(e){await record(e?.code==='EVIDENCE_CANCELLED'?'cancelled':'transport_error');throw e;}
   if(result?.isError!==false||!Array.isArray(result.content)||result.content.length!==1||result.content[0]?.type!=='text'||typeof result.content[0].text!=='string'){
    await record('tool_error');throw fault('EVIDENCE_UNAVAILABLE','Evidence query failed');
   }

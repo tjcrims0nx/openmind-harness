@@ -107,6 +107,6 @@ test('native desktop resource allowlists contain every static local runtime impo
  }
  for(const path of ['modules/bridge-audit/LICENSE','modules/bridge-audit/UPSTREAM.md','scripts/migrate-evidence-audit.mjs','scripts/provision-native-evidence.mjs'])
   assert.ok(allowed.has(path),'required migration or attribution resource missing');
- for(const path of ['modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs'])
+ for(const path of ['modules/omjb-portable-transport.mjs','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs'])
   assert.ok(!allowed.has(path),'retired code must not be bundled');
 });

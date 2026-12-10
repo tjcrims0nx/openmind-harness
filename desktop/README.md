@@ -103,7 +103,8 @@ stdio child; it does not launch a second server, expose tools to models, or
 introduce a remote listener. The installer-managed profile, administrator and
 Origin/CSRF requirements, five-tool read-only boundary, and Blackfrost-AI’s
 [Apache-2.0 audit implementation and attribution](../modules/bridge-audit/UPSTREAM.md)
-remain intact. Portable and mobile runtimes do not select this SDK client.
+remain intact. The older stdio client is kept for portable and CLI compatibility but is
+excluded from desktop packages. Mobile runtimes do not select this SDK client.
 
 Closing a local authorized request sends an SDK cancellation notification
 to the same child. CI tests it with an actual SQLite lock and confirms

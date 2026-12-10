@@ -58,7 +58,7 @@ await writeFile(join(dest,'README.txt'),[
  'See https://github.com/tjcrims0nx/openmind-harness for documentation.',
  ''
 ].join('\n'));
-for(const p of ['scripts/omh-runtime.mjs','scripts/omh-dashboard.mjs','modules/sandbox.mjs'])await access(join(dest,p));
+for(const p of ['scripts/omh-runtime.mjs','scripts/omh-dashboard.mjs','modules/sandbox.mjs','modules/omjb-portable-transport.mjs'])await access(join(dest,p));
 for(const path of ['opencode.json','modules/agent-runner.mjs','modules/opencode-session.mjs','scripts/install-omh-runtime.mjs','dashboard']){
  if(await access(join(dest,path)).then(()=>true,()=>false))throw Error('Retired component in portable package: '+path);
 }
