@@ -98,6 +98,7 @@ jobs:
             node scripts/smoke-installed-openui-chat.cjs
           fi
       - name: Save sanitized test evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: installed-openui-${{ inputs.mode }}-chat-${{ matrix.target }}
