@@ -31,6 +31,12 @@
 
 ---
 
+### Desktop integration status — 2026-12-10
+
+The upcoming Windows/Linux desktop update is being integrated in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The last verified code baseline is [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): all six workflows passed, including installed NSIS/DEB tests against real Gemini. The Windows test recovered from an upstream 503 on its second isolated attempt; Linux passed on its first. [Release regression results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) · [Live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394).
+
+This is a candidate, not a new published release. The existing beta downloads below remain unchanged. Candidate documentation describes the source tree, not guarantees about older installers. Fresh integration CI and review are required before merging; publisher signing and broader platform/provider coverage remain outstanding.
+
 ### 📥 Downloads
 
 **Desktop — v0.1.0-beta.2 (unsigned beta)**
@@ -64,7 +70,7 @@ The Windows and Linux desktop packages include the streaming OpenUI dashboard. S
 - 🌐 **Models** — hosted, gateway, local and custom provider configurations.
 - 🔌 **MCP** — approved tools for tasks, memory, diagnostics, traces and skills.
 - 🧠 **Runtime** — local task queue, workflows, schedules, mailboxes and scoped memory.
-- 📊 **Dashboard** — local activity and observed state at `127.0.0.1:4177`.
+- 📊 **Dashboard** — one OpenUI workspace; the desktop uses a random loopback port, while the standalone dashboard defaults to `127.0.0.1:4177`.
 - 🛡️ **Controls** — schema validation, scoped permissions, reviewed changes and platform-dependent sandbox checks.
 
 Retired OpenCode execution is no longer supported. Native tasks require explicit engine selection and fresh approval.
@@ -77,15 +83,13 @@ Use the native desktop packages above, or build OpenUI from source and use the n
 
 ### 🌐 Providers
 
-Configure a provider in OpenUI.
+The desktop candidate's chat selector supports these eleven server-defined routes. Configure keys and model IDs in the process environment before launch, then select the provider in OpenUI.
 
-| 🔑 Hosted | 🔀 Gateways | 💻 Local |
+| Hosted | Gateway | Local |
 | --- | --- | --- |
-| OpenAI, Anthropic, Gemini, DeepSeek | OpenRouter, OrcaRouter, APInex, Experiential Labs | Ollama, LM Studio |
-| GLM / Z.AI, Moonshot / Kimi, Qwen | GitHub Models and custom compatible endpoints | Your local models |
-| Groq, Mistral, xAI, Together | User-defined API URL + key | No cloud key needed for local-only use |
+| OpenAI, Anthropic, Gemini, DeepSeek, Groq, Together, GLM / Z.AI, Moonshot / Kimi, Qwen | OpenRouter | Ollama |
 
-Configured providers require separate authentication and availability verification.
+Other clients and connector diagnostics may support different providers. Arbitrary client-supplied endpoints, model IDs and credentials are not accepted by desktop chat. Configured does not mean authenticated or available; only Gemini has the current two-platform live-chat evidence.
 
 <sub>Keep credentials out of Git and logs. Provider availability and billing depend on each service.</sub>
 
@@ -107,7 +111,8 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 **OMH Desktop** is an Electron app for **Windows and Linux** with the official neon hexagon branding, black and neon purple, chat-first OpenUI interface and local OMH runtime dashboard. Built OpenUI is served at `/`; there is no classic fallback — `/classic` returns 404. No mandatory OpenAI login or default provider in OpenUI.
 
 - 🖥️ Native window with sandboxed, isolated renderer; local dashboard bound to `127.0.0.1`.
-- 💬 Authenticated multi-provider chat through the local dashboard; configure API keys securely in the desktop process environment.
+- 💬 Streaming multi-provider chat, cancellation, explicit incomplete-reply handling and encrypted local conversation/draft checkpoints through the desktop main process; configure API keys securely in the desktop process environment.
+- 🛡️ Renderer recovery preserves stable checkpoints; a terminated runtime revokes its previous loopback address and requires an explicit app restart.
 - 📦 Windows `.exe`, Linux `.AppImage` / `.deb` packaging workflows.
 - 🔧 [Desktop setup and limitations](desktop/README.md) · [Desktop build workflow](.github/workflows/desktop-packages.yml).
 
@@ -117,7 +122,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 </p>
 <p align="center"><sub>Chat-first OpenUI interface — desktop and mobile.</sub></p>
 
-**Unsigned beta, not a signed production release.** Release baseline `c7f254e`: reported CI verification includes 137/137 module tests, desktop/mobile OpenUI smoke, ten provider routes, evidence-plugin lifecycle and five matching installer checksums. CI packaging and installer checks do not establish successful GUI launch on every target machine. Windows publisher signing remains pending.
+**Unsigned beta, not a signed production release.** Candidate acceptance covers Windows NSIS and Ubuntu DEB installations, not every portable format, machine, provider or mobile client. Controlled transport tests and live provider tests are separate. One optional older published-binary check is skipped. See [desktop verification details](desktop/README.md#installed-chat-verification). Windows publisher signing remains pending.
 
 ### 🛡️ Security & verification
 

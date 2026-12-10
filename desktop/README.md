@@ -4,6 +4,8 @@ A **native Electron window** for the existing OMH local-first runtime and black 
 
 ## Desktop packages
 
+**Version scope:** This guide describes the upcoming integration candidate in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The existing published beta below predates these fixes. Do not infer new checkpoint, runtime recovery or MCP behavior from older downloads.
+
 [Download unsigned beta v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2). Compare each download with the matching filename in [SHA256SUMS.txt](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/SHA256SUMS.txt). Windows targets x64 and Linux targets amd64/x86_64.
 
 | OS | Current source build outputs | Notes |
@@ -59,7 +61,9 @@ The Chat selector shows only configured providers as available; it requires expl
 
 - Local dashboard binds to `127.0.0.1`; chat POSTs require same-origin and a fresh CSRF token.
 - Provider model IDs are fixed or read from validated **server-side** settings; the browser cannot choose arbitrary upstream URLs, submit tool-call roles or gain shell access.
-- Messages exist in the browser's memory for the open conversation. They are sent to the selected provider; they are not stored by OMH in a chat database.
+- Conversation history and unsent drafts are checkpointed by Electron's main process in `chat-checkpoint.v1` under the Electron user-data directory. The file uses OS-backed `safeStorage` encryption and a temporary-file write, sync and rename. On Linux, only `gnome_libsecret`, `kwallet`, `kwallet5` or `kwallet6` are accepted; insecure fallback storage is rejected. If encryption or persistence is unavailable, recent changes remain in memory with a warning; existing corrupt or unreadable checkpoints are preserved, not silently replaced. The selected provider receives submitted chat messages; local encryption does not restrict its retention policy.
+- A renderer crash opens a recovery-only page. File → Retry OpenUI restores the stable transcript/draft without restarting the runtime. If the runtime itself exits, its former loopback URL loses IPC/navigation trust; quit and restart the application. A recovery document or foreign frame cannot access the checkpoint.
+- An interrupted stream is not marked complete. Visible partial text and the original draft are preserved, with incomplete messages excluded from subsequent provider context. The user must explicitly resubmit; OMH does not automatically replay partial replies or switch providers.
 - Electron cannot access the Node process from its renderer. The spawned runtime is terminated on application quit.
 - App installers are **unsigned** until official platform signing certificates and release verification are configured.
 
@@ -120,8 +124,8 @@ stream, observes a real upstream disconnect after Stop, checks credential
 isolation, and verifies encrypted conversation and draft recovery after restart.
 It requires no provider key and does not bypass the dashboard or renderer.
 
-The separate installed live-chat workflow checks the configured live provider
-on both platforms; native Gemini connectivity also remains a separate check. A provider error, including a 503 after the reply starts, fails that
-workflow. It does not pass as a retry or imply the installed app failed the
-controlled acceptance. Do not use a controlled pass as evidence of live Gemini
-availability.
+The separate installed live-chat workflow checks the configured live provider on both platforms; native Gemini connectivity also remains a separate check. At the application transport layer, Gemini HTTP 429/503 responses before streaming starts may be retried at most twice, within the existing request deadline and respecting Retry-After. Once streaming begins, OMH never replays a partially delivered response.
+
+For CI only, a confirmed Gemini 503 may trigger up to two full acceptance retries, with 10- and 20-second backoff plus jitter. A midstream retry requires the UI to report interruption and preserve the partial reply and original draft in its checkpoint first. Each retry launches a fresh disposable test profile, repeats the full assertions and saves sanitized attempt evidence. Non-503 failures, failed recovery assertions or exhausted retries remain failures. No live provider substitution occurs. This is not an automatic retry of a real user's conversation.
+
+Verified baseline [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): [live acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394) passed on Windows and Linux. Windows experienced a real midstream 503, verified partial recovery and passed on attempt two; Linux passed on attempt one. [Release verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) also passed. Controlled loopback tests are deterministic transport fixtures, not live inference or substitutes for real MCP acceptance. Optional older published-binary checks were skipped. The separate singleton change in PR #90 is not included in this integration baseline.

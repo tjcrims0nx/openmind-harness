@@ -18,7 +18,7 @@ Clean shutdown is a mandatory release requirement:
 
 - **No orphaned OMH-owned processes.** Stopping OMH kills the evidence server. If OMH itself is killed outright (SIGKILL), the server exits on its own when its stdin pipe closes.
 - **No background reconnect loops.** An unexpected disconnect is retried with backoff, at most 5 times; after that the plugin reports `failed` and waits for a manual retry or the next OMH launch.
-- **No duplicate instances on relaunch.** The dashboard binds its port before starting the server, so a second OMH on a taken port exits without spawning anything. A stale server left behind by an earlier run is stopped before a new one starts (tracked by a pid file in the managed runtime configuration; only a process positively identified as this server is ever stopped).
+- **Port collision protection.** The standalone dashboard binds its port before starting the server, so a second dashboard on a taken port exits without spawning anything. The desktop selects a random port; this port check alone does not enforce a per-profile desktop singleton. A stale evidence server left behind by an earlier run is stopped only when positively identified as this server using the managed runtime PID record.
 - **Saved settings and evidence remain intact.** The registration and the database are never rewritten by startup or shutdown; the database is only ever opened read-only.
 
  The native installer bundles the evidence server under the installed runtime's `plugins/omjb-mcp/` directory.
@@ -48,7 +48,7 @@ The read-only tests construct a temporary evidence store with private sentinel s
 
 ## Security and provenance
 
-Desktop bridge integration and Blackfrost-AI's upstream audit/schema contributions are documented in [UPSTREAM.md](../../modules/bridge-audit/UPSTREAM.md).
+Desktop bridge integration and Blackfrost-AI's Apache-2.0 upstream audit/schema contributions are documented in [UPSTREAM.md](../../modules/bridge-audit/UPSTREAM.md). The desktop candidate uses the separate SDK transport pinned to [OMH MCP Bridge `39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367) over supervised stdio, not a public HTTPS listener. Administrator authorization and same-origin/CSRF validation precede calls. Calls are allowlisted, audit transactions serialized through writer close, and real cancellation/reconnection verified in installed-app acceptance. Audit hash chaining detects internal corruption but is not an authenticated external attestation or proof against a rewritten or truncated journal.
 
 - Lab repo and its independent license stay separate. No source dataset or external license is silently bundled.
 - The evidence adapter only reads an operator-specified SQLite file and returns metadata. No execution adapter is included.
