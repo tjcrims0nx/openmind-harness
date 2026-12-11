@@ -8,7 +8,7 @@ Use the [Windows and Linux desktop downloads](../README.md#-downloads) for the n
 
 | OS | Current source build outputs | Notes |
 | --- | --- | --- |
-| Windows | NSIS installer (`.exe`) and portable `.exe` | Installer may trigger SmartScreen until signed |
+| Windows | NSIS installer (`.exe`) and portable `.exe` | Unsigned installer may trigger SmartScreen |
 | Linux | `.AppImage` and `.deb` | Depends on desktop session/system Electron libraries |
 
 Verify and install the package for your platform.
@@ -65,21 +65,42 @@ The dashboard process claims a local ownership record named `dashboard-owner.loc
 - A renderer crash opens a recovery-only page. File → Retry OpenUI restores the stable transcript/draft without restarting the runtime. If the runtime itself exits, its former loopback URL loses IPC/navigation trust; quit and restart the application. A recovery document or foreign frame cannot access the checkpoint.
 - An interrupted stream is not marked complete. Visible partial text and the original draft are preserved, with incomplete messages excluded from subsequent provider context. The user must explicitly resubmit; OMH does not automatically replay partial replies or switch providers.
 - Electron cannot access the Node process from its renderer. The spawned runtime is terminated on application quit.
-- App installers are **unsigned** until official platform signing certificates and release verification are configured.
+- Desktop installers are intentionally **unsigned**. No publisher keys, signing secrets or signed APT repository are required by this release policy.
 
 The current desktop package is a standalone shell with local provider chat and runtime visibility—not all future Lab features. The iPad/iPhone client remains in `omh-iOS`.
 
-### Signing and package identity
+### Unsigned desktop release policy
 
-The public desktop beta is distributed without publisher verification. The SHA-256 digests identify the exact release files. A matching digest alone does not authenticate the publisher. Current CI sets `CSC_IDENTITY_AUTO_DISCOVERY=false` and uploads unsigned artifacts.
+Windows and Linux artifacts remain unsigned. A checksum proves the downloaded
+bytes match the manifest; a GitHub build attestation proves which repository,
+workflow and commit produced those bytes. Neither is a publisher signature.
 
-| Target | Published package identity | Verification for a signed release |
+| Required before a desktop release | Windows x64 | Linux amd64 |
 | --- | --- | --- |
-| Windows x64 | NSIS installer and portable EXE for OpenMind Harness, version 0.1.0 | Inspect `Get-AuthenticodeSignature -LiteralPath <file>` for both installer and portable EXE. Require a valid signature from the intended publisher and a trusted timestamp. |
-| Debian amd64 | Package `openmind-harness-desktop`, version `0.1.0`; executable `/usr/bin/openmind-harness-desktop` | Compare the DEB digest, inspect control fields with `dpkg-deb --info`, install through apt, and verify the installed paths with `dpkg-query -L openmind-harness-desktop`. |
+| Exact artifact SHA-256 checks | NSIS and portable EXE | DEB and AppImage |
+| GitHub build attestations | Both EXEs and their checksum manifest | DEB, AppImage and their checksum manifest |
+| Installed application acceptance | Native Windows NSIS | Native Linux DEB |
+| Publisher signing or signing key | Not required | Not required |
 
-Windows publisher signing requires a code-signing identity and authorized access to its protected signing key or service. Provide these only to the protected release job using the signing service or CI secret store. Pull-request builds use the unsigned path. The public beta has no signed APT repository.
+**Before adding the verification marker:**
 
+1. Stage the files from one verified release run. Record its ID and full build
+   commit SHA. Do not mix separately rebuilt or tested files with these assets.
+2. Verify every file against its platform manifest. Verify the GitHub
+   attestation for each package and its manifest against the expected repository,
+   release workflow and full build commit. See [verification commands](../README.md#verify-desktop-build-provenance).
+3. Match Windows NSIS and Linux DEB SHA-256 values to the native installed-app
+   test evidence. Require actual startup, restart, and applicable privacy and MCP
+   checks. Treat live-provider and upgrade evidence separately; a fixture does
+   not prove a live-provider test ran. Do not count skipped checks as passing.
+4. Only once the exact staged release files pass those gates, use this wording:
+
+   > ✅ GitHub build provenance verified · Installers unsigned.
+
+After authorized publication, download the public files again and repeat the
+hash and attestation checks. The original public Desktop Beta 1 predates the
+attestation workflow; do not apply the marker to it retroactively. Existing
+hashes and notes remain historical evidence.
 
 ### Set up the read-only evidence plugin
 

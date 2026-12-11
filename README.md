@@ -57,7 +57,7 @@ gh attestation verify SHA256SUMS.txt --repo tjcrims0nx/openmind-harness --signer
 
 Replace the placeholders with the actual filename and independently confirmed full commit SHA recorded by the release workflow (for pull requests, this may be the tested merge commit). For standalone provenance workflow artifacts, use `desktop-build-provenance.yml` instead. Verify the installer hash against the matching manifest as well. On Linux use `sha256sum -c SHA256SUMS.txt` when both listed packages are present; on Windows use `Get-FileHash -Algorithm SHA256 YOUR_INSTALLER` in PowerShell and compare the digest with the manifest.
 
-A failed attestation or hash check is a reason not to install. Build attestations establish GitHub workflow provenance, not Windows Authenticode publisher identity or Linux release-key signing. Those publisher signatures remain outstanding.
+A failed attestation or hash check is a reason not to install. Build attestations establish GitHub workflow provenance, not Windows Authenticode publisher identity or Linux OpenPGP signing. Both desktop platforms intentionally ship unsigned; neither installer signing nor signing keys are release requirements. SHA-256 checksums, GitHub build attestations and installed-app tests are required for new desktop releases. See the [desktop release checklist](desktop/README.md#unsigned-desktop-release-policy).
 
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
