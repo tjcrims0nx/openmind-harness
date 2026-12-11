@@ -1,7 +1,7 @@
 name: Exact attested desktop live chat
 on:
   push:
-    branches: [test/exact-attested-desktop-live-chat]
+    branches: [test/exact-attested-desktop-live-chat, test/exact-attested-stop-timing]
   workflow_dispatch:
 
 permissions:
@@ -43,6 +43,17 @@ jobs:
       - name: Verify checked-out candidate revision
         shell: bash
         run: test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: test-harness
+      - name: Stage only the Stop-test harness from this workflow revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C test-harness rev-parse HEAD)" = "$GITHUB_SHA"
+          cp test-harness/scripts/{smoke-installed-openui-chat,acceptance-stop-probe}.cjs scripts/
+          echo "Test-only harness commit: $GITHUB_SHA"
       - name: Download and verify the exact attested installer and manifest
         env:
           GH_TOKEN: ${{ github.token }}

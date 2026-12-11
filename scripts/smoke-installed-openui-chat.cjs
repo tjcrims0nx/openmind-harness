@@ -11,6 +11,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { verifyProductionArchive } = require('../desktop/production-archive.cjs');
 const { stageWindowsRecoveryApp } = require('./checkpoint-overlap-fixture.cjs');
+const { armStopProbe } = require('./acceptance-stop-probe.cjs');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
@@ -254,13 +255,13 @@ async function main(attempt) {
     assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
     mark('cancel-submit');
     await page.locator('#message').fill(cancelPrompt);
+    await page.evaluate(armStopProbe);
     await page.locator('.composer button[type=submit]').click();
-    const stop = page.getByRole('button', {name:'Stop', exact:true});
-    await stop.waitFor({timeout: 30000});
-    await page.waitForFunction(() => document.querySelectorAll('.message.assistant').length === 2, null, {timeout: 90000});
     mark('cancel-stop');
-    await stop.click();
-    await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout: 15000});
+    await page.waitForFunction(() => window.__omhStopProbe.clicked || window.__omhStopProbe.completedBeforeClick, null, {timeout:90000});
+    assert.ok(await page.evaluate(() => window.__omhStopProbe.clicked), 'Live response completed before a streaming Stop control could be used');
+    mark('cancel-confirmed-notice');
+    await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout:15000});
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('#message').inputValue(), cancelPrompt);
     if (fixture) await fixture.verifyCancellation();
@@ -450,4 +451,12 @@ async function runAcceptance() {
     }
   }
 }
-runAcceptance().catch(() => { console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
+runAcceptance().catch(async () => {
+  console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage);
+  const output = process.env.OMH_TEST_OUTPUT;
+  if (output && isAbsolute(output)) {
+    await mkdir(output, {recursive:true});
+    await writeFile(join(output, 'failure.json'), JSON.stringify({stage, platform:process.platform, commit:process.env.OMH_TEST_COMMIT, outcome:'failed'}));
+  }
+  process.exitCode = 1;
+});
