@@ -70,7 +70,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           picker_deps=()
           if [[ "$OMH_TEST_NATIVE_FILE_PICKER" == 1 ]]; then
-            picker_deps=(xdotool x11-utils imagemagick tesseract-ocr tesseract-ocr-eng)
+            picker_deps=(xdotool x11-utils imagemagick tesseract-ocr tesseract-ocr-eng libsecret-tools)
           fi
           bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${picker_deps[@]}" "./${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
@@ -121,11 +121,29 @@ jobs:
           set -euo pipefail
           node --check scripts/smoke-native-file-picker.cjs
           if [[ "$RUNNER_OS" == Linux ]]; then
+            # The installed-chat smoke test already initialized the runner's
+            # keyring with a different password. Keep this test's real Secret
+            # Service and its data isolated across both app launches.
+            keyring_home=$(mktemp -d "$RUNNER_TEMP/omh-picker-keyring.XXXXXX")
+            trap 'rm -rf -- "$keyring_home"' EXIT
+            export HOME="$keyring_home"
+            export XDG_DATA_HOME="$HOME/.local/share"
+            export XDG_CONFIG_HOME="$HOME/.config"
+            mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME"
+            unset GNOME_KEYRING_CONTROL
             xvfb-run -a dbus-run-session -- bash -c '
-              set -eo pipefail
+              set -euo pipefail
               dbus-update-activation-environment DISPLAY XAUTHORITY
-              printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock
-              node scripts/smoke-native-file-picker.cjs
+              printf "%s" "$(openssl rand -hex 32)" | timeout 15s gnome-keyring-daemon --unlock --components=secrets >/dev/null
+              probe=$(openssl rand -hex 32)
+              if ! printf "%s" "$probe" | timeout 15s secret-tool store --label="OMH CI isolated keyring check" omh-ci native-picker ||
+                 ! readback=$(timeout 15s secret-tool lookup omh-ci native-picker) || [[ "$readback" != "$probe" ]]; then
+                echo "OMH CI: isolated Secret Service could not store and read a test secret" >&2
+                exit 1
+              fi
+              timeout 15s secret-tool clear omh-ci native-picker
+              echo "OMH CI: isolated Secret Service is writable"
+              timeout --kill-after=15s 5m node scripts/smoke-native-file-picker.cjs
             '
           else
             node scripts/smoke-native-file-picker.cjs
