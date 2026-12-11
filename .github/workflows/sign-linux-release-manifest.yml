@@ -1,0 +1,73 @@
+name: Sign verified Linux release manifest
+on:
+  workflow_dispatch:
+    inputs:
+      verification_run:
+        description: Successful release verification run ID on the default branch
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  attestations: read
+  contents: read
+
+jobs:
+  sign:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: linux-release-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify exact default-branch packages and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.verification_run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/release-run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$DEFAULT_BRANCH" --arg sha "$GITHUB_SHA" '
+            .head_repository.full_name == $repo and .head_branch == $branch and .head_sha == $sha and
+            .path == ".github/workflows/release-verification.yml" and
+            .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"
+          ' "$RUNNER_TEMP/release-run.json" >/dev/null
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name omh-desktop-linux --dir candidate
+          cd candidate
+          python3 - <<'PY'
+          import pathlib, re
+          manifest = pathlib.Path("SHA256SUMS.txt")
+          lines = manifest.read_text().splitlines()
+          patterns = (r"linux-amd64\.deb", r"linux-x86_64\.AppImage")
+          if len(lines) != 2 or any(
+              sum(re.fullmatch(r"[0-9a-f]{64}  OMH-Desktop-[A-Za-z0-9._-]+-" + suffix, line) is not None
+                  for line in lines) != 1 for suffix in patterns):
+              raise SystemExit("Unexpected Linux package manifest")
+          for name in (line.split("  ", 1)[1] for line in lines):
+              p = pathlib.Path(name)
+              if not p.is_file() or p.is_symlink():
+                  raise SystemExit("Package file missing or invalid")
+          PY
+          sha256sum --strict --check SHA256SUMS.txt
+          for file in SHA256SUMS.txt $(cut -d ' ' -f 3 SHA256SUMS.txt); do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-verification.yml" \
+              --source-digest "$GITHUB_SHA"
+          done
+      - name: Sign only the verified checksum manifest
+        env:
+          OMH_LINUX_PRIMARY_FINGERPRINT: ${{ vars.OMH_LINUX_PRIMARY_FINGERPRINT }}
+          OMH_LINUX_SIGNING_FINGERPRINT: ${{ vars.OMH_LINUX_SIGNING_FINGERPRINT }}
+          OMH_LINUX_SIGNING_SUBKEY: ${{ secrets.OMH_LINUX_SIGNING_SUBKEY }}
+          OMH_LINUX_SIGNING_PASSPHRASE: ${{ secrets.OMH_LINUX_SIGNING_PASSPHRASE }}
+        run: bash scripts/sign-linux-release-manifest.sh candidate/SHA256SUMS.txt signed-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-linux-release-manifest
+          path: signed-linux/
+          if-no-files-found: error
+          retention-days: 14

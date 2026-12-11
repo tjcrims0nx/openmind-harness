@@ -1,0 +1,20 @@
+name: Linux release signing test (disposable key)
+on:
+  push:
+    branches: [ci/linux-release-signing-setup]
+  pull_request:
+    paths:
+      - 'scripts/*linux-release-sign*.sh'
+      - '.github/workflows/*linux-release-sign*.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-key:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify signature and reject tampering or primary secret
+        run: bash scripts/test-linux-release-signing.sh
