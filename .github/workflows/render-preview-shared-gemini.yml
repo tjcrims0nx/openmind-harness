@@ -1,0 +1,62 @@
+name: Configure shared Gemini on the Render preview
+on:
+  push:
+    branches: [ops/render-preview-shared-gemini]
+    paths: [.github/workflows/render-preview-shared-gemini.yml]
+permissions: {}
+concurrency:
+  group: render-preview-shared-gemini
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'tjcrims0nx/openmind-harness' && github.ref == 'refs/heads/ops/render-preview-shared-gemini'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - name: Configure only the dedicated Render preview
+        shell: bash
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          import urllib.request, urllib.error
+          
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          
+          def main():
+              required = ('RENDER_API_KEY', 'GEMINI_API_KEY')
+              if any(not os.environ.get(k, '').strip() for k in required):
+                  sys.exit('Required GitHub Actions secret missing. Render was not changed.')
+              values = {
+                  'GEMINI_API_KEY': os.environ['GEMINI_API_KEY'],
+                  'OMH_CHAT_GEMINI_MODEL': 'gemini-3.5-flash-lite',
+                  'OMH_PUBLIC_GEMINI_DAILY_LIMIT': '10',
+                  'OMH_PUBLIC_GEMINI': '1',
+              }
+              base = 'https://api.render.com/v1/services/srv-dce30pl9el5s73ereao0'
+              opener = urllib.request.build_opener(NoRedirect())
+              headers = {
+                  'Authorization': 'Bearer ' + os.environ['RENDER_API_KEY'],
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+              }
+              for key, value in values.items():
+                  req = urllib.request.Request(base + '/env-vars/' + key, method='PUT',
+                                               data=json.dumps({'value': value}).encode(), headers=headers)
+                  try:
+                      with opener.open(req, timeout=20) as response:
+                          if response.status != 200:
+                              sys.exit(f'Render did not accept {key} (HTTP {response.status}).')
+                  except urllib.error.HTTPError as exc:
+                      sys.exit(f'Render did not accept {key} (HTTP {exc.code}).')
+                  except (urllib.error.URLError, TimeoutError, ValueError):
+                      sys.exit(f'Render request for {key} did not complete.')
+                  print('Configured ' + key)
+          
+          if __name__ == '__main__':
+              main()
+          PY
