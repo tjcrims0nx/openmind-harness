@@ -1,6 +1,7 @@
 """Click the installed desktop workspace controls against an isolated runtime."""
 import json
 import re
+import secrets
 import subprocess
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -10,7 +11,8 @@ from playwright.sync_api import expect
 
 def seed_workspace(env, workspace):
     workspace.mkdir()
-    env.update(OMH_WORKSPACE=str(workspace), OMH_STATE_DIR=str(workspace / ".omh"), OMH_TRACE="1")
+    env.update(OMH_WORKSPACE=str(workspace), OMH_STATE_DIR=str(workspace / ".omh"), OMH_TRACE="1",
+               OMH_DASHBOARD_ADMIN_TOKEN=secrets.token_hex(32))
     runtime = Path(__file__).resolve().parents[1] / "scripts" / "omh-runtime.mjs"
     read = {"kind": "workspace.read", "input": {"path": "notes.txt"}}
     (workspace / "notes.txt").write_text("Desktop acceptance workspace.")
@@ -24,7 +26,7 @@ def seed_workspace(env, workspace):
                        check=True, stdout=subprocess.DEVNULL)
 
 
-def exercise_controls(page, evidence):
+def exercise_controls(page, evidence, admin_token):
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
     nav = page.get_by_role("navigation", name="Main navigation")
@@ -88,7 +90,13 @@ def exercise_controls(page, evidence):
             with page.expect_response(lambda r: urlsplit(r.url).path == "/api/schedules/pause") as paused:
                 dialog.get_by_role("button", name="Confirm action", exact=True).click()
             assert paused.value.ok
-            expect(records.get_by_role("button", name="Resume schedule (admin)", exact=True)).to_be_visible()
+            resume = records.get_by_role("button", name="Resume schedule (admin)", exact=True)
+            resume.click()
+            dialog.get_by_label("Local administrator token").fill(admin_token)
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/schedules/resume") as resumed:
+                dialog.get_by_role("button", name="Confirm action", exact=True).click()
+            assert resumed.value.ok
+            expect(pause).to_be_visible()
 
     nav.get_by_role("button", name="Chat", exact=True).click()
     size = page.evaluate("({width:innerWidth,height:innerHeight})")

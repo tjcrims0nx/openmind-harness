@@ -97,7 +97,7 @@ def smoke_streaming(pw, executable, profile, evidence, check_controls=False):
                 with installed_window(pw, executable, profile, env) as page:
                     assert chat_is_empty(page, "ollama"), f"Existing chat on {launch} launch"
                     if check_controls and launch == "first":
-                        exercise_controls(page, evidence)
+                        exercise_controls(page, evidence, env["OMH_DASHBOARD_ADMIN_TOKEN"])
                     if launch == "restart":
                         page.screenshot(path=evidence / "restart-before-input.png")
                     page.locator("#chat-provider").select_option("ollama", timeout=45000)
