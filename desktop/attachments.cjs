@@ -1,5 +1,5 @@
 'use strict';
-const {randomUUID}=require('node:crypto');
+const {createHash,randomUUID}=require('node:crypto');
 const {constants}=require('node:fs');
 const {open,lstat}=require('node:fs/promises');
 const {basename,extname}=require('node:path');
@@ -34,7 +34,7 @@ async function ingest(path){
   }
   if(!unchanged(await fd.stat({bigint:true}))||!unchanged(await lstat(path,{bigint:true})))throw Error('invalid-file');
   if(invalidControls.test(decoder.decode(bytes)))throw Error('invalid-file');
-  return {id:randomUUID(),name,size:bytes.length,type,bytes};
+  return {id:randomUUID(),name,size:bytes.length,type,bytes,sha256:createHash('sha256').update(bytes).digest('hex')};
  }finally{await fd.close();}
 }
 

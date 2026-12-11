@@ -400,21 +400,23 @@ export function App(){
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       {attachments&&<div className="composer-attachments">
+       {attachments&&(files.length>0||fileNotice)&&<div className="composer-attachments">
         {files.length>0&&<ul aria-label="Attached local files">{files.map(file=>
-         <li key={file.id}><bdi>{file.name}</bdi><span>{Math.ceil(file.size/1024)} KB</span>
+         <li key={file.id}><bdi title={file.name}>{file.name}</bdi><span>{Math.ceil(file.size/1024)} KB</span>
           <button type="button" disabled={picking} onClick={()=>void removeAttachment(file.id)} aria-label={`Remove ${file.name}`}>×</button>
          </li>)}</ul>}
-        <div className="attachment-controls">
-         <button type="button" disabled={busy||picking||files.length>=4} onClick={()=>void pickAttachments()}>
+        {files.length>0&&<span className="sr-only">Files stay in this window and are not sent with messages.</span>}
+        {fileNotice&&<p role="alert">{fileNotice}</p>}
+       </div>}
+       <div className="compose-row">
+        {attachments&&<>
+         <button className="attach-trigger" type="button" aria-describedby="attachment-scope" title="Attach local files (not sent to providers)" disabled={busy||picking||files.length>=4} onClick={()=>void pickAttachments()}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m8 12 5.8-5.8a3 3 0 0 1 4.2 4.3l-8 8a5 5 0 0 1-7.1-7.1L11 3.3m4.3 4.3-6.4 6.5"/></svg>
           Attach files
          </button>
-         <span>Local only. Files aren’t sent with messages.</span>
-        </div>
-        {fileNotice&&<p role="alert">{fileNotice}</p>}
-       </div>}
-       <div className="compose-row"><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
+         <span id="attachment-scope" className="sr-only">Files stay local and are not sent with messages.</span>
+        </>}
+        <span className={attachments?'attachment-provider':undefined}>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>

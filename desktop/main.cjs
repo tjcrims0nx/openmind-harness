@@ -426,7 +426,7 @@ function createWindow({recovery=false}={}){
     layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
     console.log('OMH CI real checkpoint IPC invalid payload rejection passed');
     const attachmentControl=await windowRef.webContents.executeJavaScript(`({
-     present:[...document.querySelectorAll('.composer .composer-attachments button')].some(button=>button.textContent.trim()==='Attach files'),
+     present:[...document.querySelectorAll('.composer .attach-trigger')].some(button=>button.textContent.trim()==='Attach files'),
      methods:Object.keys(window.omhDesktopAttachments).sort()
     })`);
     layoutAssert.deepEqual(attachmentControl,{present:true,methods:['clear','pick','remove']},'Native composer must expose only the scoped attachment controls');
@@ -493,7 +493,7 @@ function createWindow({recovery=false}={}){
      };
      return {width:innerWidth,height:innerHeight,heading:visible('.empty-state h2','.conversation'),
       composer:visible('.composer'),textarea:visible('#message'),
-      send:visible('.compose-row button[type=submit]'),draft:document.querySelector('#message')?.value};
+      send:visible('.compose-row button[type=submit]'),attach:visible('.compose-row .attach-trigger'),draft:document.querySelector('#message')?.value};
     })()`);
     const setLayoutDraft=value=>windowRef.webContents.executeJavaScript(
      '(()=>{const field=document.querySelector("#message");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,'+
@@ -524,12 +524,12 @@ function createWindow({recovery=false}={}){
      do{
       await new Promise(resolve=>setTimeout(resolve,100));
       state=await readLayout();
-      if(state.width===width&&state.height===height&&state.heading&&state.composer&&state.textarea&&state.send&&state.draft===layoutDraft)break;
+      if(state.width===width&&state.height===height&&state.heading&&state.composer&&state.textarea&&state.send&&state.attach&&state.draft===layoutDraft)break;
      }while(Date.now()<deadline);
-     layoutAssert.deepEqual(state,{width,height,heading:true,composer:true,textarea:true,send:true,draft:layoutDraft},'Installed OpenUI layout: '+name);
+     layoutAssert.deepEqual(state,{width,height,heading:true,composer:true,textarea:true,send:true,attach:true,draft:layoutDraft},'Installed OpenUI layout: '+name);
      const frame=await windowRef.webContents.capturePage();
      await writeFile(join(folder,'omh-layout-'+name+'.png'),frame.toPNG());
-     layouts.push({name,width,height,heading:true,composer:true,textarea:true,send:true,draftPreserved:true});
+     layouts.push({name,width,height,heading:true,composer:true,textarea:true,send:true,attach:true,draftPreserved:true});
      console.log('OMH CI layout '+name+' '+width+'x'+height+' passed');
     }
     await setLayoutDraft(originalDraft);
