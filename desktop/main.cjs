@@ -78,6 +78,18 @@ async function restoreChatCheckpoint(){
  let result=loadChatCheckpoint();
  if(result==='missing'||result==='no-consent'||result==='restored')return;
  checkpointBlocked=true;
+ // Bounded coordination for the installed Windows CI race test. The
+ // harness supplies a disposable profile and explicitly opens DevTools.
+ if(result==='decrypt'&&process.platform==='win32'&&process.env.OMH_TEST_CHECKPOINT_OVERLAP==='1'&&
+    app.commandLine.hasSwitch('remote-debugging-port')&&app.commandLine.hasSwitch('user-data-dir')){
+  const gate=join(app.getPath('userData'),'ci-checkpoint-overlap');
+  await writeFile(gate+'.waiting','decrypt',{flag:'wx',mode:0o600});
+  const deadline=Date.now()+30000;
+  while(!existsSync(gate+'.release')){
+   if(Date.now()>=deadline)throw Error('Checkpoint overlap test did not release the barrier');
+   await new Promise(resolve=>setTimeout(resolve,50));
+  }
+ }
  // An existing file that disappears during recovery must stay protected.
  for(const waitMs of [150,450]){
   if(!['profile','stat','read','secure-storage','decrypt'].includes(result))break;

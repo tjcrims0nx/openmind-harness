@@ -67,12 +67,12 @@ async function main(attempt) {
   let app, fixture;
   let upstreamReason = 'unavailable';
   let upstreamStatus = null;
-  async function launch() {
+  async function launch({beforeWindow, extraEnv} = {}) {
     upstreamReason = 'unavailable';
     upstreamStatus = null;
     mark('electron-launch');
     app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
-      args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env, timeout: 45000 });
+      args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env: {...env,...extraEnv}, timeout: 45000 });
     // The runtime emits a fixed, sanitized category on stderr. Capture only
     // that category, not raw provider data, prompts, or credentials.
     let stderrTail = '';
@@ -85,6 +85,7 @@ async function main(attempt) {
         upstreamStatus = last[3] ? Number(last[3]) : null;
       }
     });
+    if(beforeWindow)await beforeWindow();
     mark('first-window');
     const page = await app.firstWindow({ timeout: 45000 });
     mark('composer-ready');
@@ -292,6 +293,40 @@ async function main(attempt) {
       assert.equal(userData, profile, 'Expected an isolated acceptance profile');
       await checkWindowsDuplicate(profile, process.env.OMH_TEST_APP, env);
     }
+    if (process.platform === 'win32') {
+      const gate=join(userData,'ci-checkpoint-overlap');
+      const readOwnerKey=async() => JSON.parse(await readFile(join(userData,'Local State'),'utf8')).os_crypt?.encrypted_key;
+      const bad=Buffer.from('invalid encrypted overlap fixture');
+      const valid=await readFile(checkpointFile);
+      await app.close(); app=null;
+      const originalKey=await readOwnerKey();
+      assert.ok(originalKey,'Expected an existing OS-backed profile key');
+      await writeFile(checkpointFile,bad);
+      restarted=await launch({extraEnv:{OMH_TEST_CHECKPOINT_OVERLAP:'1'}, beforeWindow:async()=>{
+        mark('duplicate-launch-during-startup-recovery');
+        const started=Date.now();
+        while(true){
+          try { assert.equal(await readFile(gate+'.waiting','utf8'),'decrypt'); break; }
+          catch(error){ if(error.code!=='ENOENT'||Date.now()-started>=6000)throw error; await delay(50); }
+        }
+        const before=await app.evaluate(({app,BrowserWindow})=>({ownsProfile:app.hasSingleInstanceLock(),windows:BrowserWindow.getAllWindows().length,pid:process.pid}));
+        assert.deepEqual({ownsProfile:before.ownsProfile,windows:before.windows},{ownsProfile:true,windows:0},'Primary must be recovering with no window');
+        await checkWindowsDuplicate(userData,process.env.OMH_TEST_APP,env);
+        const after=await app.evaluate(({app,BrowserWindow})=>({ownsProfile:app.hasSingleInstanceLock(),windows:BrowserWindow.getAllWindows().length,pid:process.pid}));
+        assert.deepEqual(after,before,'Duplicate changed the primary or opened a window');
+        assert.ok(await readOwnerKey()===originalKey,'Profile key differs after overlapping launch');
+        assert.ok((await readFile(checkpointFile)).equals(bad),'Duplicate changed the protected checkpoint');
+        await writeFile(checkpointFile,valid);
+        await writeFile(gate+'.release','release',{flag:'wx'});
+      }});
+      await modeIs(restarted,true);
+      assert.equal(await restarted.locator('.message.user p').innerText(),prompt);
+      assert.equal(await restarted.locator('.message.assistant > div').innerText(),reply);
+      assert.equal(await restarted.locator('#message').inputValue(),draft);
+      assert.equal(await restarted.locator('#chat-provider').inputValue(),provider);
+      assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.privacy().restoreBlocked),false);
+      console.log('PASS: Windows duplicate exited during primary recovery; key, chat, draft and provider preserved.');
+    }
     mark('unreadable-checkpoint-recovery');
     await app.close(); app=null;
     const validFile=await readFile(checkpointFile);
@@ -369,7 +404,7 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true,duplicateDuringStartupRecovery:true} : {}),
       privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
     }, null, 2));
     console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
