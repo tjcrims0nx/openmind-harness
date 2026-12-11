@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'desktop/smoke-installed.py'
+      - 'desktop/smoke_controls.py'
       - '.github/workflows/installed-stream.yml'
 permissions:
   actions: read
@@ -57,7 +58,7 @@ jobs:
           sudo apt-get install -y xvfb xauth ./packages/*.deb
       - name: Exercise installed Linux GUI twice
         if: runner.os == 'Linux'
-        run: xvfb-run -a python desktop/smoke-installed.py /usr/bin/openmind-harness-desktop evidence
+        run: xvfb-run -a python desktop/smoke-installed.py /usr/bin/openmind-harness-desktop evidence --check-controls
       - name: Uninstall Linux package
         if: always() && steps.install_linux.outcome == 'success'
         run: |
@@ -76,7 +77,7 @@ jobs:
           if ((Start-Process $setup[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
       - name: Exercise installed Windows GUI twice
         if: runner.os == 'Windows'
-        run: python desktop/smoke-installed.py "$env:RUNNER_TEMP/omh-installed/OpenMind Harness.exe" evidence
+        run: python desktop/smoke-installed.py "$env:RUNNER_TEMP/omh-installed/OpenMind Harness.exe" evidence --check-controls
       - name: Uninstall Windows package
         if: always() && steps.install_windows.outcome == 'success'
         run: |

@@ -81,8 +81,11 @@ def reply_completed(page, reply):
     return page.locator(".notice").inner_text().startswith("Response from ") and incomplete.count() == 0
 
 
-def smoke_streaming(pw, executable, profile, evidence):
+def smoke_streaming(pw, executable, profile, evidence, check_controls=False):
     env = dict(os.environ, OMH_OLLAMA_MODEL="fixture:local", OMH_DESKTOP_DEVTOOLS="1")
+    if check_controls:
+        from smoke_controls import exercise_controls, seed_workspace
+        seed_workspace(env, Path(profile) / "acceptance-workspace")
     with ThreadingHTTPServer(("127.0.0.1", 11434), Provider) as provider:
         provider.interrupt = False
         provider.release = Event()
@@ -93,6 +96,8 @@ def smoke_streaming(pw, executable, profile, evidence):
                 provider.release.clear()
                 with installed_window(pw, executable, profile, env) as page:
                     assert chat_is_empty(page, "ollama"), f"Existing chat on {launch} launch"
+                    if check_controls and launch == "first":
+                        exercise_controls(page, evidence)
                     if launch == "restart":
                         page.screenshot(path=evidence / "restart-before-input.png")
                     page.locator("#chat-provider").select_option("ollama", timeout=45000)
@@ -149,9 +154,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("executable")
     parser.add_argument("evidence", type=Path)
-    parser.add_argument("--classic-gemini", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--classic-gemini", action="store_true")
+    modes.add_argument("--check-controls", action="store_true")
     args = parser.parse_args()
     args.evidence.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as profile, sync_playwright() as pw:
-        smoke = smoke_classic if args.classic_gemini else smoke_streaming
-        smoke(pw, args.executable, profile, args.evidence)
+        if args.classic_gemini:
+            smoke_classic(pw, args.executable, profile, args.evidence)
+        else:
+            smoke_streaming(pw, args.executable, profile, args.evidence, args.check_controls)

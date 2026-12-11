@@ -1,0 +1,109 @@
+"""Click the installed desktop workspace controls against an isolated runtime."""
+import json
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect
+
+
+def seed_workspace(env, workspace):
+    workspace.mkdir()
+    env.update(OMH_WORKSPACE=str(workspace), OMH_STATE_DIR=str(workspace / ".omh"), OMH_TRACE="1")
+    runtime = Path(__file__).resolve().parents[1] / "scripts" / "omh-runtime.mjs"
+    read = {"kind": "workspace.read", "input": {"path": "notes.txt"}}
+    (workspace / "notes.txt").write_text("Desktop acceptance workspace.")
+    for action, data in [
+        ("task:add", read), ("schedule:add", {**read, "everyMs": 60000}),
+        ("workspace:create", {"id": "reviewer"}),
+        ("memory:add", {"title": "Desktop release checklist", "content": "Verify restart and streaming", "approved": True}),
+        ("workflow:submit", {"name": "Release verification", "steps": [read]}),
+    ]:
+        subprocess.run(["node", runtime, action, json.dumps(data)], cwd=workspace, env=env,
+                       check=True, stdout=subprocess.DEVNULL)
+
+
+def exercise_controls(page, evidence):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error))
+    nav = page.get_by_role("navigation", name="Main navigation")
+    dialog = page.get_by_role("dialog")
+    message = page.locator("#message")
+    for prompt in ("Plan a project", "Review some code", "Explain a concept"):
+        page.get_by_role("button", name=prompt, exact=True).click()
+        expect(message).to_have_value(prompt)
+    page.get_by_role("button", name="+ New", exact=True).click()
+    expect(message).to_have_value("")
+
+    page.get_by_role("button", name="Connect", exact=True).click()
+    expect(dialog.get_by_role("heading", name="Connect your workspace")).to_be_visible()
+    dialog.get_by_role("button", name="Cancel", exact=True).click()
+    page.get_by_role("button", name="Connect", exact=True).click()
+    with page.expect_response(lambda r: urlsplit(r.url).path == "/api/chat" and r.request.method == "GET") as refreshed:
+        dialog.get_by_role("button", name="Refresh providers").click()
+    assert refreshed.value.ok
+    expect(dialog).to_have_count(0)
+
+    page.get_by_role("button", name="Settings", exact=True).click()
+    expect(dialog.get_by_role("region", name="Chat privacy")).to_be_visible()
+    expect(dialog.locator(".settings-providers")).to_contain_text("Ollama")
+    page.screenshot(path=evidence / "settings.png")
+    for action in ("enable", "delete-all"):
+        dialog.locator(f'[data-chat-privacy="{action}"]').click()
+        confirmation = dialog.get_by_role("group", name="Confirm chat privacy change")
+        expect(confirmation.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
+        confirmation.get_by_role("button", name="Cancel", exact=True).click()
+        expect(confirmation).to_have_count(0)
+    dialog.get_by_role("button", name="Done", exact=True).click()
+    labels = ["Chat", "Workspace", "Agents", "Tasks", "Memory", "Workflows", "Plugins", "Logs", "Schedules", "Skills"]
+    expect(nav.get_by_role("button")).to_have_count(len(labels))
+    for label in labels[1:]:
+        nav.get_by_role("button", name=label, exact=True).click()
+        expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
+        records = page.get_by_role("region", name=label+" records", exact=True)
+        expect(records).to_be_visible()
+        with page.expect_response(lambda r: urlsplit(r.url).path == "/api/state") as result:
+            page.get_by_role("button", name=re.compile("Refresh")).click()
+        assert result.value.ok
+        if label == "Workspace":
+            expect(records).to_contain_text("reviewer")
+            page.screenshot(path=evidence / "workspace.png")
+        elif label == "Tasks":
+            expect(records).to_contain_text("workspace.read")
+            page.screenshot(path=evidence / "tasks.png")
+        elif label == "Memory":
+            expect(records).to_contain_text("Desktop release checklist")
+        elif label == "Plugins":
+            plugin = page.get_by_role("region", name="OpenMind Jailbreak Lab evidence plugin")
+            expect(plugin.get_by_role("button", name="Enable", exact=True)).to_be_disabled()
+            expect(plugin.get_by_role("button", name="Retry connection")).to_be_disabled()
+            page.screenshot(path=evidence / "plugins.png")
+        elif label == "Schedules":
+            pause = records.get_by_role("button", name="Pause schedule", exact=True)
+            pause.click()
+            dialog.get_by_role("button", name="Cancel", exact=True).click()
+            expect(pause).to_be_visible()
+            pause.click()
+            with page.expect_response(lambda r: urlsplit(r.url).path == "/api/schedules/pause") as paused:
+                dialog.get_by_role("button", name="Confirm action", exact=True).click()
+            assert paused.value.ok
+            expect(records.get_by_role("button", name="Resume schedule (admin)", exact=True)).to_be_visible()
+
+    nav.get_by_role("button", name="Chat", exact=True).click()
+    size = page.evaluate("({width:innerWidth,height:innerHeight})")
+    page.set_viewport_size({"width": 390, "height": 800})
+    toggle = page.get_by_role("button", name="Toggle navigation")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    nav.get_by_role("button", name="Memory", exact=True).click()
+    expect(page.get_by_role("heading", name="Memory", exact=True)).to_be_visible()
+    expect(toggle).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    toggle.click()
+    nav.get_by_role("button", name="Chat", exact=True).click()
+    page.set_viewport_size(size)
+    expect(message).to_be_visible()
+    assert not errors, "Uncaught renderer error during installed controls test"
+    print("Verified ten navigation views, runtime refresh, workspace records, schedule pause/cancel, "
+          "settings, connection controls, three chat suggestions, new chat, and compact navigation.")
