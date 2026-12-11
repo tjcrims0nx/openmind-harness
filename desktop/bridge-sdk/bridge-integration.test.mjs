@@ -12,6 +12,20 @@ import {verifyJournal} from '../../modules/bridge-audit/audit-journal.mjs';
 import {startDashboardServer} from '../../scripts/omh-dashboard.mjs';
 import {connectSupervisedBridge,bridgeRevision} from './dist/bridge.mjs';
 
+// The handler intentionally returns only a generic 503. Keep diagnostic
+// detail inside this synthetic integration test and never log paths, request
+// data, credentials, subprocess output, or raw errors.
+function evidenceFailureKind(error){
+ const codes=new Set(['EVIDENCE_UNAVAILABLE','EVIDENCE_INVALID','EVIDENCE_DENIED','EEXIST',
+  'EACCES','EPERM','EBUSY','ENOENT','EINVAL','EIO','ENOSPC']);
+ const acl=/^Private audit ACL required \((system-root|identity|construct|apply|read|verify|timeout|helper-failed)\)$/.exec(error?.message||'');
+ if(acl)return 'acl-'+acl[1];
+ if(error?.message==='Private audit file required')return 'private-audit-file';
+ if(error?.message==='Invalid audit salt')return 'invalid-audit-salt';
+ if(error?.message==='Audit integrity failure')return 'audit-integrity';
+ if(error?.message==='Incomplete audit journal')return 'incomplete-audit-journal';
+ return codes.has(error?.code)?error.code:'unclassified';
+}
 async function waitFor(fn){
  const end=Date.now()+10000;
  while(Date.now()<end){if(await fn())return;await sleep(20);}
@@ -63,7 +77,20 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   assert.equal(initial.bridgeRevision,bridgeRevision);
   assert.deepEqual([...initial.tools].sort(),[...EVIDENCE_TOOLS].sort());
   assert.equal((await call('omjb_status',{}, {headers:{...headers,'X-OMH-Admin-Token':'denied'}})).status,403);
-  assert.equal((await call('omjb_status',{unexpected:1})).status,400);
+  // Observe the real host method without substituting its result or adding a
+  // retry. Scope the diagnostic to the invalid-arguments assertion.
+  const callEvidence=client.callEvidence;
+  const invalidCheckStarted=performance.now();
+  let invalidFailure='not-observed';
+  client.callEvidence=async (...args)=>{
+   try{return await callEvidence.apply(client,args);}
+   catch(error){invalidFailure=evidenceFailureKind(error);throw error;}
+  };
+  try{
+   const response=await call('omjb_status',{unexpected:1});
+   assert.equal(response.status,400,
+    `Invalid arguments must be rejected before dispatch (failure: ${invalidFailure}, elapsedMs: ${Math.round(performance.now()-invalidCheckStarted)})`);
+  }finally{delete client.callEvidence;}
   assert.equal(frames.length,0,'Denied calls must not dispatch');
   locker=spawn(python,['-u','-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("BEGIN EXCLUSIVE"); print("locked",flush=True); sys.stdin.readline(); c.rollback(); c.close()',database],{stdio:['pipe','pipe','pipe'],windowsHide:true});
   lockerExit=once(locker,'close');
