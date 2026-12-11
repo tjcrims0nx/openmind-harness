@@ -4,11 +4,13 @@ const assert = require('node:assert/strict');
 const { _electron } = require('playwright-core');
 const { mkdtemp, mkdir, readFile, writeFile, rename, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
-const { join, isAbsolute } = require('node:path');
+const { join, dirname, isAbsolute } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { verifyProductionArchive } = require('../desktop/production-archive.cjs');
+const { stageWindowsRecoveryApp } = require('./checkpoint-overlap-fixture.cjs');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
@@ -54,6 +56,16 @@ async function main(attempt) {
   assert.ok(process.env.OMH_TEST_APP && isAbsolute(process.env.OMH_TEST_APP), 'Installed application path required');
   assert.match(process.env.OMH_TEST_COMMIT || '', /^[a-f0-9]{40}$/);
   assert.match(process.env.OMH_TEST_PACKAGE_SHA256 || '', /^[a-f0-9]{64}$/);
+  const installedApp = process.env.OMH_TEST_APP;
+  const verifyArchive = process.env.OMH_TEST_VERIFY_PRODUCTION_ARCHIVE === '1';
+  const testOverlap = process.env.OMH_TEST_WINDOWS_RECOVERY_OVERLAP === '1';
+  assert.ok(!testOverlap || (verifyArchive && process.platform === 'win32'), 'Recovery overlap requires the verified Windows install');
+  const asar = verifyArchive ? require('@electron/asar') : null;
+  if (verifyArchive) {
+    mark('verify-installed-production-archive');
+    verifyProductionArchive(asar, join(dirname(installedApp), 'resources', 'app.asar'));
+    console.log('PASS: installed production archive has no recovery test barrier.');
+  }
   const output = process.env.OMH_TEST_OUTPUT;
   assert.ok(output && isAbsolute(output), 'Evidence output directory required');
   const root = await mkdtemp(join(tmpdir(), 'omh-live-gui-'));
@@ -67,11 +79,11 @@ async function main(attempt) {
   let app, fixture;
   let upstreamReason = 'unavailable';
   let upstreamStatus = null;
-  async function launch({beforeWindow, extraEnv} = {}) {
+  async function launch({beforeWindow, extraEnv, executablePath=installedApp} = {}) {
     upstreamReason = 'unavailable';
     upstreamStatus = null;
     mark('electron-launch');
-    app = await _electron.launch({ executablePath: process.env.OMH_TEST_APP,
+    app = await _electron.launch({ executablePath,
       args: ['--disable-gpu', ...(process.platform === 'linux' ? ['--password-store=gnome-libsecret'] : []), '--user-data-dir=' + join(root, 'profile')], env: {...env,...extraEnv}, timeout: 45000 });
     // The runtime emits a fixed, sanitized category on stderr. Capture only
     // that category, not raw provider data, prompts, or credentials.
@@ -293,7 +305,9 @@ async function main(attempt) {
       assert.equal(userData, profile, 'Expected an isolated acceptance profile');
       await checkWindowsDuplicate(profile, process.env.OMH_TEST_APP, env);
     }
-    if (process.platform === 'win32') {
+    if (testOverlap) {
+      mark('stage-windows-recovery-test-copy');
+      const executablePath = await stageWindowsRecoveryApp(asar, installedApp, root);
       const gate=join(userData,'ci-checkpoint-overlap');
       const readOwnerKey=async() => JSON.parse(await readFile(join(userData,'Local State'),'utf8')).os_crypt?.encrypted_key;
       const bad=Buffer.from('invalid encrypted overlap fixture');
@@ -302,7 +316,7 @@ async function main(attempt) {
       const originalKey=await readOwnerKey();
       assert.ok(originalKey,'Expected an existing OS-backed profile key');
       await writeFile(checkpointFile,bad);
-      restarted=await launch({extraEnv:{OMH_TEST_CHECKPOINT_OVERLAP:'1'}, beforeWindow:async()=>{
+      restarted=await launch({executablePath,extraEnv:{OMH_TEST_CHECKPOINT_OVERLAP:'1'}, beforeWindow:async()=>{
         mark('duplicate-launch-during-startup-recovery');
         const started=Date.now();
         while(true){
@@ -404,7 +418,9 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true,duplicateDuringStartupRecovery:true} : {}),
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
+      ...(verifyArchive ? {productionArchiveHasNoRecoveryBarrier: true} : {}),
+      ...(testOverlap ? {duplicateDuringStartupRecovery:true, overlapPrimary:'disposable-copy', overlapContender:'unmodified-installed-app'} : {}),
       privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
     }, null, 2));
     console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');

@@ -176,3 +176,40 @@ test('native desktop resource allowlists contain every static local runtime impo
   assert.ok(!allowed.has(path),'retired source must not be bundled: '+path);
  }
 });
+
+test('production ASAR rejects recovery instrumentation and staging leaves installed payload intact', async () => {
+ const {mkdtemp,mkdir,readFile,rm,writeFile}=require('node:fs/promises');
+ const {tmpdir}=require('node:os');
+ const {verifyProductionArchive}=require('./production-archive.cjs');
+ const {instrumentEntry,stageWindowsRecoveryApp}=require('../scripts/checkpoint-overlap-fixture.cjs');
+ const asar=require('@electron/asar');
+ const temp=await mkdtemp(join(tmpdir(),'omh-archive-separation-'));
+ try{
+  const source=join(temp,'source');
+  const installed=join(temp,'installed');
+  const scratch=join(temp,'scratch');
+  const resources=join(installed,'resources');
+  await Promise.all([mkdir(source),mkdir(resources,{recursive:true}),mkdir(scratch)]);
+  const app=join(installed,'OpenMind Harness.exe');
+  const archive=join(resources,'app.asar');
+  await Promise.all([writeFile(app,'executable fixture'),writeFile(join(source,'main.cjs'),main),writeFile(join(source,'chat-preload.cjs'),'preload fixture')]);
+  await asar.createPackage(source,archive);
+  assert.equal(verifyProductionArchive(asar,archive),main);
+  const original=await readFile(archive);
+  const staged=await stageWindowsRecoveryApp(asar,app,scratch);
+  const instrumented=join(scratch,'recovery-only-app','resources','app.asar');
+  assert.equal(staged,join(scratch,'recovery-only-app','OpenMind Harness.exe'));
+  assert.equal((await readFile(staged,'utf8')),'executable fixture');
+  assert.deepEqual(await readFile(archive),original);
+  assert.equal(asar.extractFile(instrumented,'main.cjs').toString('utf8'),instrumentEntry(main));
+  assert.equal(asar.extractFile(instrumented,'chat-preload.cjs').toString('utf8'),'preload fixture');
+  assert.throws(()=>verifyProductionArchive(asar,instrumented),/barrier is present/);
+  assert.throws(()=>instrumentEntry('wrong source'),/one checkpoint recovery retry boundary/);
+  await writeFile(join(source,'main.cjs'),main+'\n// unrelated alteration\n');
+  const wrongSource=join(temp,'wrong-source.asar');
+  await asar.createPackage(source,wrongSource);
+  assert.throws(()=>verifyProductionArchive(asar,wrongSource),/differs from the verified source/);
+ }finally{
+  await rm(temp,{recursive:true,force:true});
+ }
+});

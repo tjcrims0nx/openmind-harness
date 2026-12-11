@@ -1,4 +1,6 @@
 'use strict';
+const {createRequire} = require('node:module');
+const {verifyProductionArchive} = require('./production-archive.cjs');
 const {createHash} = require('node:crypto');
 const {createReadStream} = require('node:fs');
 const {stat, writeFile, readFile, lstat, readdir} = require('node:fs/promises');
@@ -27,6 +29,9 @@ async function verify(target) {
   linux: ['linux-unpacked','resources'],
   win: ['win-unpacked','resources'],
  };
+ const asar = createRequire(require.resolve('app-builder-lib/package.json'))('@electron/asar');
+ verifyProductionArchive(asar, join(directory,...resources[target],'app.asar'));
+ console.log('PASS: production application archive has no recovery test barrier.');
  const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
  if (!index.isFile() || index.size === 0) throw new Error('Packaged OpenUI entrypoint is missing or empty');
