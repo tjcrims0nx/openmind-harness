@@ -251,7 +251,7 @@ async function main(attempt) {
     await page.screenshot({ path: join(output, 'live-chat-renderer-reload.png') });
     await app.close(); app = null;
     mark('process-restart');
-    const restarted = await launch();
+    let restarted = await launch();
     mark('durable-conversation');
     await restarted.waitForFunction(() => document.querySelectorAll('.message').length === 2, null, {timeout: 15000});
     assert.equal(await restarted.locator('.message.user p').innerText(), prompt);
@@ -261,6 +261,34 @@ async function main(attempt) {
     assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
     mark('restart-isolation-verified');
     await restarted.screenshot({ path: join(output, 'full-restart.png') });
+    mark('unreadable-checkpoint-recovery');
+    await app.close(); app=null;
+    const validFile=await readFile(checkpointFile);
+    const unreadable=Buffer.from('invalid encrypted fixture');
+    await writeFile(checkpointFile,unreadable);
+    restarted=await launch();
+    await restarted.getByRole('alert').filter({hasText:'Saved chats could not be loaded'}).waitFor();
+    const memoryDraft='Session draft during recovery';
+    await restarted.locator('#message').fill(memoryDraft);
+    await settings(restarted);
+    assert.equal(await restarted.locator('[data-chat-privacy=enable]').count(),0);
+    const retry=restarted.getByRole('button',{name:'Retry loading saved chats',exact:true});
+    await retry.click();
+    await restarted.getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(await restarted.locator('#message').inputValue(),memoryDraft);
+    await choose(restarted,'retry-restore');
+    await restarted.getByRole('dialog').getByRole('alert').waitFor();
+    assert.ok((await readFile(checkpointFile)).equals(unreadable),'Failed retry replaced the protected file');
+    assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.read().draft),memoryDraft);
+    await writeFile(checkpointFile,validFile);
+    await restarted.locator('[data-chat-privacy=confirm]').click();
+    await modeIs(restarted,true);
+    await closeSettings(restarted);
+    await restarted.waitForFunction(expected=>document.querySelector('#message').value===expected,draft);
+    assert.equal(await restarted.locator('.message.user p').innerText(),prompt);
+    assert.equal(await restarted.locator('.message.assistant > div').innerText(),reply);
+    assert.equal(await restarted.locator('#chat-provider').inputValue(),provider);
+    assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.privacy().restoreBlocked),false);
     mark('delete-one-chat');
     await restarted.getByRole('button',{name:'+ New',exact:true}).click();
     const survivor='Unrelated saved draft';
@@ -310,7 +338,7 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, privacyControls: {defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
     }, null, 2));
     console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
   } finally {
