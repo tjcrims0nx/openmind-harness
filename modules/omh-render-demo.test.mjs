@@ -1,10 +1,12 @@
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {once} from 'node:events';
 import test from 'node:test';
-import {createDemoServer} from '../scripts/omh-render-demo.mjs';
+import {createDemoServer} from '../scripts/omh-render-demo-server.mjs';
 
 const token='a'.repeat(43);
 const origin='https://demo.example';
@@ -112,4 +114,14 @@ test('startup fails closed without the required secret, model and origin',async 
  await assert.rejects(createDemoServer({env:{...env,OMH_WEB_ACCESS_TOKEN:'short'}}),/random/);
  await assert.rejects(createDemoServer({env:{...env,OMH_CHAT_GEMINI_MODEL:'arbitrary-model'}}),/explicitly/);
  await assert.rejects(createDemoServer({env:{...env,RENDER_EXTERNAL_URL:'http://demo.example'}}),/origin/);
+});
+
+test('the exact Render start command runs the entrypoint and reports invalid configuration',()=>{
+ const script=fileURLToPath(new URL('../scripts/omh-render-demo.mjs',import.meta.url));
+ const result=spawnSync(process.execPath,[script],{encoding:'utf8',timeout:5000,
+  env:{RENDER_EXTERNAL_URL:origin}});
+ assert.ifError(result.error);
+ assert.equal(result.status,1);
+ assert.match(result.stdout,/Starting OMH Render demo with Node/);
+ assert.match(result.stderr,/Set a random OMH_WEB_ACCESS_TOKEN/);
 });
