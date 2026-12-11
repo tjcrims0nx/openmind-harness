@@ -5,6 +5,7 @@ import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
+import {ComposerOrb,type ComposerPhase} from './ComposerOrb';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -72,6 +73,7 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ const [composerPhase,setComposerPhase]=useState<ComposerPhase>('idle');
  useLayoutEffect(()=>{
   const checkpoint=desktopCheckpoint();
   // Keep the last stable transcript and pre-send draft during an in-flight
@@ -184,14 +186,16 @@ export function App(){
   const requestedProvider=selected.id;
   const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
   setBusy(true);
+  if(publicByok)setComposerPhase('thinking');
   setDraft('');
   setHistory(input);
-  setNotice('Contacting '+selected.label+'…');
+  setNotice(publicByok?'':'Contacting '+selected.label+'…');
   const controller=new AbortController();abort.current=controller;
   let partialText='';
   try{
    const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
     partialText=text;
+    if(publicByok&&text.trim())setComposerPhase('replying');
     setHistory([...input,{role:'assistant' as const,content:text}]);
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
@@ -206,7 +210,7 @@ export function App(){
    }
    setDraft(current=>current || content);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
-  }finally{setBusy(false);abort.current=null;}
+  }finally{setBusy(false);if(publicByok)setComposerPhase('idle');abort.current=null;}
  }
 
  function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
@@ -368,13 +372,17 @@ export function App(){
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
-     {busy&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
+     {busy&&!publicByok&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
-     <form className="composer" onSubmit={submit}><label htmlFor="message" className="sr-only">Send a message</label>
-       <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
-       <div className="compose-row"><span>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
+     <form className={'composer'+(publicByok?' liquid-composer':'')} data-phase={publicByok?composerPhase:undefined} onSubmit={submit}>
+       <div className={publicByok?'liquid-compose-input':undefined}>
+        {publicByok&&<ComposerOrb phase={composerPhase}/>}
+        <label htmlFor="message" className="sr-only">Send a message</label>
+        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
+       </div>
+       <div className="compose-row"><span role={publicByok?'status':undefined}>{publicByok?(composerPhase==='thinking'?'Thinking…':composerPhase==='replying'?'Replying…':selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
