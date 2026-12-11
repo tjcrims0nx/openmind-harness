@@ -49,9 +49,11 @@ Upgrading from Desktop Beta 1? Quit OMH first and keep your existing profile and
 
 ## 🌐 Providers
 
-| Hosted | Gateway | Local |
-| --- | --- | --- |
-| OpenAI, Anthropic, Gemini, DeepSeek, Groq, Together, GLM / Z.AI, Moonshot / Kimi, Qwen | OpenRouter | Ollama |
+| Hosted providers | Local provider |
+| --- | --- |
+| OpenAI, Anthropic, Gemini, DeepSeek, Groq, Together, GLM / Z.AI, Moonshot / Kimi, Qwen | Ollama |
+
+**OpenRouter (optional):** Choose OpenRouter only if you want to use it, for example to access a free model. It isn't required and does not route requests sent to other providers. If you only want free usage, choose a free model explicitly.
 
 Provider keys stay out of the renderer. The selected provider still receives messages you send and applies its own retention policy. See [provider configuration](desktop/README.md#chat-model-setup). The release's live-provider acceptance test used **Gemini** on both platforms; that is not a claim that every provider was tested live.
 
