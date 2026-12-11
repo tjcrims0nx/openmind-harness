@@ -150,7 +150,7 @@ export function App(){
     const hosted=list.find(p=>p.id===sharedGemini&&p.available);
     setKeyProvider(current=>keyOptions.some(p=>p.id===current)?current:keyOptions[0]?.id??'');
     if(hosted)setProviderId(current=>current||hosted.id);
-    setNotice(token?'Provider key set for this tab.':hosted?'Shared Gemini is ready. You can also use your own provider key.':'Connect with your own provider key to start chatting.');
+    setNotice(token?'Provider key set for this tab.':hosted?'':'Connect with your own provider key to start chatting.');
     return;
    }
    const first=list.find(p=>p.available);
@@ -279,7 +279,7 @@ export function App(){
  }
  function selectView(next:(typeof MENU)[number]){if(publicByok)closePublicSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
- return <div className="omh-shell">
+ return <div className={'omh-shell'+(publicByok?' public-preview':'')}>
   <aside id="workspace-navigation" ref={navigation} className={'sidebar'+(menu?' expanded':'')}>
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
@@ -288,16 +288,16 @@ export function App(){
       <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
-   <div className="sidebar-foot"><span className="small-dot"/> {publicByok?'Public BYOK chat':renderDemo?'Private chat demo':'Local-first runtime'}<br/><small>{renderDemo?'Chat is not saved.':'Providers remain under your control.'}</small></div>
+   <div className="sidebar-foot"><span className="small-dot"/> {publicByok?'Guest workspace':renderDemo?'Private chat demo':'Local-first runtime'}<br/><small>{renderDemo?'Chat is not saved.':'Providers remain under your control.'}</small></div>
   </aside>
   {menu&&<button className="nav-backdrop" aria-label="Close navigation" onClick={()=>setMenu(false)}/>}
   <div className="stage">
    <header className="app-header"><div className="header-left">
-    <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>☰</button>
+    <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{publicByok?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"><path d="M4 7h16M4 12h16M4 17h16"/></svg>:'☰'}</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{publicSettings?'Settings':view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
-   <button onClick={openSettings} aria-current={publicSettings?'page':undefined} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
+   <button onClick={openSettings} aria-current={publicSettings?'page':undefined} className="settings-button settings-gear" aria-label="Settings" title="Settings">{publicByok?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
    {!publicByok&&<button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button" disabled={busy}>Connect</button>}</div></header>
    {publicSettings?<main className="web-settings" aria-labelledby="web-settings-title">
     <div className="web-settings-inner">
@@ -309,9 +309,8 @@ export function App(){
       <h2 id="web-provider-title">Providers</h2>
       <p>{providers.some(p=>p.id===sharedGemini&&p.available)?'Shared Gemini works without a key. Use the form below to connect your own provider.':'Use your own provider key to start chatting.'}</p>
       {providers.some(p=>p.id===sharedGemini&&p.available)&&
-       <button type="button" disabled={busy||providerId===sharedGemini} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>
-        {providerId===sharedGemini?'Shared Gemini selected':'Use shared Gemini'}
-       </button>}
+       (providerId===sharedGemini?<span className="web-provider-status">Shared Gemini selected</span>:
+        <button type="button" disabled={busy} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>Use shared Gemini</button>)}
       <form className="web-provider-form" aria-label="Personal provider" onSubmit={event=>{event.preventDefault();if(!busy)connectWorkspace();}}>
        <label htmlFor="web-key-provider">Provider</label>
        <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');setSettingsNotice('');}}>
@@ -346,11 +345,11 @@ export function App(){
     </div>
    </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
-     <div><span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span><h1>Chat</h1></div>
+     <div>{!publicByok&&<span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span>}<h1>Chat</h1></div>
      <div className="model-controls"><label htmlFor="chat-provider">Model</label>
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
-        {providers.map(p=><option key={p.id} value={p.id} disabled={publicByok?p.id!==sharedGemini&&p.id!==byokProvider:!p.available}>{p.label}{!publicByok&&!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
+        {providers.map(p=><option key={p.id} value={p.id} disabled={publicByok?p.id!==sharedGemini&&p.id!==byokProvider:!p.available}>{publicByok&&p.id===sharedGemini?'Gemini · shared':p.label}{!publicByok&&!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
        </select>
        <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
      </div>
@@ -363,7 +362,7 @@ export function App(){
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
        <p>Start a conversation with your chosen AI model.</p>
-       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}</button>)}</div>
+       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{publicByok&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
@@ -375,7 +374,7 @@ export function App(){
      <p className="notice" role="status">{notice}</p>
      <form className="composer" onSubmit={submit}><label htmlFor="message" className="sr-only">Send a message</label>
        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
-       <div className="compose-row"><span>{selected?selected.model:'Select a provider to begin'} · Shift+Enter for a new line</span>
+       <div className="compose-row"><span>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
