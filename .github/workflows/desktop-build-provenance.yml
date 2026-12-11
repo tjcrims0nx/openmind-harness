@@ -1,0 +1,73 @@
+name: Desktop build provenance
+on:
+  push:
+    branches: [fix/checkpoint-restart-recovery]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    uses: ./.github/workflows/desktop-packages.yml
+  attest:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [win, linux]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: omh-desktop-${{ matrix.target }}
+          path: candidate
+      - name: Validate and stage exact package subjects
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib, os, re, shutil
+          root = pathlib.Path('candidate')
+          out = pathlib.Path('subjects')
+          out.mkdir()
+          manifest = root / 'SHA256SUMS.txt'
+          suffixes = {'win': ['win-x64.exe', 'win-x64-portable.exe'], 'linux': ['linux-amd64.deb', 'linux-x86_64.AppImage']}[os.environ['TARGET']]
+          entries = {}
+          for line in manifest.read_text().splitlines():
+              match = re.fullmatch(r'([0-9a-f]{64})  (OMH-Desktop-[A-Za-z0-9.\-]+)', line)
+              if not match:
+                  raise ValueError('Invalid manifest entry')
+              digest, name = match.groups()
+              if name in entries:
+                  raise ValueError('Duplicate manifest entry')
+              entries[name] = digest
+          if len(entries) != 2 or any(sum(n.endswith(s) for n in entries) != 1 for s in suffixes):
+              raise ValueError('Unexpected package inventory')
+          for name, digest in entries.items():
+              source = root / name
+              with source.open('rb') as f:
+                  if hashlib.file_digest(f, 'sha256').hexdigest() != digest:
+                      raise ValueError('Package hash mismatch: ' + name)
+              shutil.copyfile(source, out / name)
+          shutil.copyfile(manifest, out / manifest.name)
+          PY
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: subjects/*
+      - name: Verify provenance and reject tampering
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in subjects/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop-build-provenance.yml" --source-digest "$GITHUB_SHA"
+          done
+          cp subjects/SHA256SUMS.txt tampered.txt
+          printf '\ntampered\n' >> tampered.txt
+          if gh attestation verify tampered.txt --repo "$GITHUB_REPOSITORY"; then
+            echo 'Tampered manifest unexpectedly verified' >&2
+            exit 1
+          fi
