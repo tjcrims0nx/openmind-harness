@@ -59,6 +59,8 @@ Provider keys stay out of the renderer. The selected provider still receives mes
 
 ## 🔌 MCP & plugins
 
+**Credit to Blackfrost-AI** for the audit journal and schema validator used by the evidence bridge. [See the full attribution](#mcp-bridge-attribution).
+
 Set up the optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/README.md) in **Plugins**, using an existing local evidence database. The bridge is disabled until authorized. It returns bounded, redacted evidence summaries and records audited calls. OMH does not hand the model unrestricted filesystem or command access. See [runtime and MCP documentation](docs/omh-runtime.md).
 
 ## 🖥️ Desktop application
