@@ -123,9 +123,19 @@ function xlsx(parts){
  return output.trim();
 }
 
+let pdfParser;
+async function warmPdfParser(){
+ // Load both PDF.js entrypoints before the untrusted file is sent. The
+ // Node parser imports the worker module lazily on getDocument otherwise.
+ pdfParser??=import('pdfjs-dist/legacy/build/pdf.mjs').then(async parser=>{
+  await import('pdfjs-dist/legacy/build/pdf.worker.mjs');
+  return parser;
+ });
+ return pdfParser;
+}
 async function pdf(bytes){
  if(bytes.subarray(0,5).toString()!=='%PDF-')throw Error('invalid-pdf');
- const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs');
+ const {getDocument}=await warmPdfParser();
  const task=getDocument({data:new Uint8Array(bytes),isEvalSupported:false,useSystemFonts:false,disableFontFace:true,disableRange:true,disableStream:true,enableXfa:false,stopAtErrors:true,maxImageSize:1});
  try{
   const doc=await task.promise;
@@ -163,4 +173,4 @@ async function extractDocument(type,bytes){
  return bounded(decoder.decode(bytes));
 }
 
-module.exports={extractDocument,MAX_INPUT,MAX_TEXT};
+module.exports={extractDocument,warmPdfParser,MAX_INPUT,MAX_TEXT};

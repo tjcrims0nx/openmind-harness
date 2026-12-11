@@ -1,5 +1,7 @@
 'use strict';
 const test=require('node:test');
+const {once}=require('node:events');
+const {Worker}=require('node:worker_threads');
 const assert=require('node:assert/strict');
 const {crc32}=require('node:zlib');
 const {createCipheriv,createDecipheriv,randomBytes,randomUUID}=require('node:crypto');
@@ -43,6 +45,17 @@ function pdf(){
 }
 const wordNS='http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const sheetNS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+test('PDF worker initializes the parser before receiving any document bytes', {timeout:30_000}, async t=>{
+ const worker=new Worker(join(__dirname,'document-worker.cjs'),{workerData:{type:'pdf'},stdout:true,stderr:true});
+ worker.stdout.resume();worker.stderr.resume();
+ t.after(()=>worker.terminate());
+ assert.deepEqual(await once(worker,'message'),[{kind:'ready'}]);
+ worker.postMessage(new Uint8Array(pdf()));
+ const [result]=await once(worker,'message');
+ assert.equal(result.kind,'result');
+ assert.match(result.text,/Real PDF text/);
+});
+
 test('worker extracts text from a real PDF and parses quoted CSV cells',async()=>{
  assert.match(await extractInWorker('pdf',pdf()),/Real PDF text/);
  assert.equal(await extractInWorker('csv',Buffer.from('Name,Value\r\n"Example, Inc",42\r\n')),'"Name"\t"Value"\n"Example, Inc"\t"42"');
