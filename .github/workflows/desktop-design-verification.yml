@@ -1,0 +1,25 @@
+name: Desktop design candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/desktop-preview-design]
+    paths:
+      - 'frontend-next/**'
+      - 'desktop/**'
+      - 'scripts/smoke-installed-openui-chat.cjs'
+      - 'scripts/installed-chat-fixture.cjs'
+      - '.github/workflows/desktop-design-verification.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  packages:
+    uses: ./.github/workflows/desktop-packages.yml
+  installed:
+    needs: packages
+    uses: ./.github/workflows/installed-openui-chat-check.yml
+    with:
+      mode: fixture
+      verify_recovery_barrier_isolation: true
+  runtime:
+    uses: ./.github/workflows/omh-modules.yml

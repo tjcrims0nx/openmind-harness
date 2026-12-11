@@ -9,7 +9,9 @@ const model = 'omh-installed-chat-fixture';
 const answerPrompt = 'Start with ORBIT, then output 120 numbered short sentences about astronomy, one per line.';
 const cancelPrompt = 'Write 200 numbered paragraphs about astronomy.';
 
-async function startFixture(marker, port = 11434) {
+async function startFixture(marker, port = 11434, {holdFirstDelta=false} = {}) {
+  let allowFirstDelta;
+  const firstDeltaReady = holdFirstDelta ? new Promise(resolve=>{allowFirstDelta=resolve;}) : Promise.resolve();
   let response, complete = false, cancelled = false, requests = 0, failed = false;
   const delta = text => 'data: ' + JSON.stringify({choices:[{delta:{content:text}}]}) + '\n\n';
   const server = createServer(async (req, res) => {
@@ -37,7 +39,13 @@ async function startFixture(marker, port = 11434) {
         res.once('close', () => { cancelled = !res.writableEnded; });
       }
       res.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-      if (index === 1) response = res;
+      if (index === 1) {
+        response = res;
+        if (holdFirstDelta) {
+          await Promise.race([firstDeltaReady, once(res, 'close')]);
+          if (res.destroyed) return;
+        }
+      }
       res.write(delta(index === 1 ? 'ORBIT' : 'Cancellation fixture is streaming.'));
       // The test drives the first stream to completion only after observing a
       // rendered delta. The second must stay open until the real client aborts.
@@ -50,6 +58,7 @@ async function startFixture(marker, port = 11434) {
   await once(server, 'listening');
   return {
     port: server.address().port,
+    releaseFirstDelta() { allowFirstDelta?.(); },
     finish() {
       assert.ok(response && !complete && !failed);
       complete = true;

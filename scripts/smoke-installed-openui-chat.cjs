@@ -111,10 +111,14 @@ async function main(attempt) {
     return page;
   }
   try {
-    if (controlled) fixture = await startFixture(key);
+    if (controlled) fixture = await startFixture(key, 11434, {holdFirstDelta:true});
     let page = await launch();
     const checkpointFile = join(await app.evaluate(({app}) => app.getPath('userData')), 'chat-checkpoint.v1');
-    const settings = async page => page.getByRole('button',{name:'Settings',exact:true}).click();
+    const settings = async page => {
+      await page.getByRole('button',{name:'Settings',exact:true}).click();
+      await page.getByRole('main',{name:'Settings'}).waitFor();
+    };
+    await page.locator('.native-design .composer .orb-black').waitFor();
     const choose = async (page, action) => {
       await page.locator('[data-chat-privacy='+action+']').click();
       await page.locator('[data-chat-privacy=confirm]').click();
@@ -159,6 +163,11 @@ async function main(attempt) {
     const responseEvent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/chat', {timeout: 90000});
     await page.locator('#message').fill(prompt);
     await page.locator('.composer button[type=submit]').click();
+    if (controlled) {
+      await page.locator('.assistant-waiting .orb-purple[data-active=true]').waitFor();
+      assert.equal(await page.locator('.composer canvas').count(),0,'The thinking orb cannot run in the composer');
+      fixture.releaseFirstDelta();
+    }
     const response = await responseEvent;
     let transport = 'pending';
     response.finished().then(error => { transport = error ? 'failed' : 'finished'; }, () => { transport = 'failed'; });
@@ -186,6 +195,8 @@ async function main(attempt) {
       return text && Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop') ? text : false;
     }, null, {timeout: 90000});
     const partial = await partialHandle.jsonValue();
+    await page.locator('article.assistant .orb-purple[data-drifting=true]').waitFor();
+    assert.equal(await page.locator('.assistant-waiting').count(),0,'Thinking state must finish when the first text arrives');
     await partialHandle.dispose();
     mark('request-credential-isolation');
     assert.ok(!JSON.stringify(response.request().headers()).includes(key), 'Credential in renderer request headers');
