@@ -1,0 +1,137 @@
+name: Exact attested desktop live chat
+on:
+  push:
+    branches: [test/exact-attested-desktop-live-chat]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  installed-chat:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+            installer: OMH-Desktop-0.1.0-linux-amd64.deb
+            installer_sha256: da590cc812d546443056de0fa13b2d9c19e4826a8c33e42e98abe155c9a3e7e7
+            manifest_sha256: e04dc9cf473b26bb81fda20100605872b628010ef15d113461bf8bb20a7c015c
+          - os: windows-2022
+            target: win
+            installer: OMH-Desktop-0.1.0-win-x64.exe
+            installer_sha256: 4e8723b2c9d246b4672a9a7037684c752aeb6e0b477bc29659a239463de62d2b
+            manifest_sha256: beb444397c5fbf7a9339779309c680747e796ce2d7d276203de5d3ce878587f3
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      OMH_TEST_CHAT_MODE: live
+      OMH_TEST_COMMIT: 2e140d707cbbce1849d3c4d00ff1e9c6e32f8b9b
+      VERIFIED_RUN_ID: '48711418099'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          ref: ${{ env.OMH_TEST_COMMIT }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Verify checked-out candidate revision
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
+      - name: Download and verify the exact attested installer and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+          INSTALLER: ${{ matrix.installer }}
+          INSTALLER_SHA256: ${{ matrix.installer_sha256 }}
+          MANIFEST_SHA256: ${{ matrix.manifest_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFIED_RUN_ID" | jq -e --arg sha "$OMH_TEST_COMMIT" '
+            .conclusion == "success" and .path == ".github/workflows/release-verification.yml" and
+            .event == "pull_request" and (.pull_requests | any(.number == 96)) and
+            (.head_sha == $sha or .head_sha == "fe3e6490b3f450ad00a3020f1c615bb37df057b2")
+          ' >/dev/null
+          gh run download "$VERIFIED_RUN_ID" --repo "$GITHUB_REPOSITORY" --name "omh-desktop-$TARGET" --dir candidate
+          cd candidate
+          printf '%s  %s\n' "$INSTALLER_SHA256" "$INSTALLER" "$MANIFEST_SHA256" SHA256SUMS.txt | sha256sum --strict --check -
+          for subject in "$INSTALLER" SHA256SUMS.txt; do
+            gh attestation verify "$subject" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-verification.yml" \
+              --source-digest "$OMH_TEST_COMMIT" --source-ref refs/pull/96/merge --deny-self-hosted-runners
+          done
+          echo 'PASS: Exact pinned installer and manifest match PR #96 release attestations.'
+      - name: Install pinned browser driver
+        shell: bash
+        run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+      - name: Install verified Linux candidate
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd candidate
+          sha256sum --check SHA256SUMS.txt
+          packages=(OMH-Desktop-*-linux-amd64.deb)
+          test "${#packages[@]}" -eq 1
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./${packages[0]}"
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
+          test -x "$app"
+          echo "OMH_TEST_APP=$app" >> "$GITHUB_ENV"
+          echo "OMH_TEST_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Install verified Windows candidate
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Set-Location candidate
+          $installer = @(Get-ChildItem OMH-Desktop-*-win-x64.exe)
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $hash = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not ((Get-Content SHA256SUMS.txt) -contains "$hash  $($installer[0].Name)")) { throw 'Installer hash mismatch' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-live-installed'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          if ($setup.ExitCode -ne 0 -or -not (Test-Path $app)) { throw 'Installation failed' }
+          "OMH_TEST_APP=$app" >> $env:GITHUB_ENV
+          "OMH_TEST_PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
+      - name: Exercise the installed app
+        env:
+          OMH_LIVE_CHAT_PROVIDER: ${{ vars.OMH_LIVE_CHAT_PROVIDER }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_VERIFY_PRODUCTION_ARCHIVE: '1'
+          OMH_TEST_WINDOWS_RECOVERY_OVERLAP: ${{ runner.os == 'Windows' && '1' || '0' }}
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check scripts/smoke-installed-openui-chat.cjs
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- bash -c 'set -e; printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock; xvfb-run -a node scripts/smoke-installed-openui-chat.cjs'
+          else
+            node scripts/smoke-installed-openui-chat.cjs
+          fi
+      - name: Save sanitized test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-attested-live-chat-${{ matrix.target }}
+          path: ${{ runner.temp }}/omh-installed-chat/
+          if-no-files-found: error
+      - name: Uninstall Windows test candidate
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'omh-live-installed'
+          $uninstaller = Join-Path $target 'Uninstall OpenMind Harness.exe'
+          if (Test-Path $uninstaller) {
+            $remove = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($remove.ExitCode -ne 0 -or (Test-Path (Join-Path $target 'OpenMind Harness.exe'))) { throw 'Uninstall failed' }
+          }
