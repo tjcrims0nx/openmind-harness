@@ -1,12 +1,12 @@
 # Install OpenMind Harness
 
-## Release versus candidate
-
-Published beta packages are unchanged. The upcoming desktop integration is tracked in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91); its CI artifacts are unsigned test builds, not a new release. Review the exact revision and checksum before using a candidate. Quit existing OMH processes before changing installations; retain the Electron profile, workspace, evidence database and audit history.
-
 ## Windows and Linux desktop
 
-Use the native packages from [Releases](https://github.com/tjcrims0nx/openmind-harness/releases). Verify published SHA-256 checksums before installing unsigned beta packages. See [desktop installation and removal](desktop/README.md). Set provider credentials in the desktop process environment before launch and select a provider in OpenUI. Follow the [native evidence plugin setup](desktop/README.md#set-up-the-read-only-evidence-plugin) for optional MCP.
+Download the unsigned Windows or Linux archive from the [desktop downloads table](README.md#-downloads). Extract it and verify your package against the enclosed `SHA256SUMS.txt`. Some older builds have the same package filenames, so use the manifest from the archive you downloaded.
+
+Quit running OMH processes before changing installations. Keep your Electron profile, workspace, evidence database and audit history. Follow the [platform-specific install and removal instructions](desktop/README.md#desktop-packages).
+
+Set provider credentials in the desktop process environment before launch and select a provider in OpenUI. Follow the [native evidence plugin setup](desktop/README.md#set-up-the-read-only-evidence-plugin) for optional MCP.
 
 ## Native source installation
 

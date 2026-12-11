@@ -4,16 +4,14 @@ A **native Electron window** for the existing OMH local-first runtime and black 
 
 ## Desktop packages
 
-**Version scope:** This guide describes the upcoming integration candidate in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The existing published beta below predates these fixes. Do not infer new checkpoint, runtime recovery or MCP behavior from older downloads.
-
-[Download unsigned beta v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2). Compare each download with the matching filename in [SHA256SUMS.txt](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/SHA256SUMS.txt). Windows targets x64 and Linux targets amd64/x86_64.
+Use the [Windows and Linux desktop downloads](../README.md#-downloads) for the native runtime and OpenUI workspace. Each unsigned archive includes its own `SHA256SUMS.txt`. Extract it before running the commands below.
 
 | OS | Current source build outputs | Notes |
 | --- | --- | --- |
 | Windows | NSIS installer (`.exe`) and portable `.exe` | Installer may trigger SmartScreen until signed |
 | Linux | `.AppImage` and `.deb` | Depends on desktop session/system Electron libraries |
 
-For the published beta:
+After extracting the archive, verify and install the package for your platform.
 
 - **Windows x64 installer** · Verify `OMH-Desktop-0.1.0-win-x64.exe` with `Get-FileHash .\OMH-Desktop-0.1.0-win-x64.exe -Algorithm SHA256`. Run the installer. To uninstall, select OpenMind Harness in Windows Settings → Apps.
 - **Windows x64 portable** · Verify `OMH-Desktop-0.1.0-win-x64-portable.exe` with the same PowerShell command using the portable filename. Run it directly. Quit the app and delete the EXE to remove it. User settings are stored separately.
@@ -22,7 +20,7 @@ For the published beta:
 
 Automated build: [Desktop packages](../.github/workflows/desktop-packages.yml). Artifacts appear under the completed GitHub Actions run, separately for each operating system, with a SHA256SUMS.txt manifest. The Windows portable executable has a separate filename from the NSIS installer so both survive packaging. CI builds OpenUI before packaging and checks that its chat composer renders in Electron before taking screenshots. The workflow captures **real running Electron app screenshots** (`omh-chat-desktop.png` and `omh-chat-mobile.png`) using a Linux display server and uploads them as `omh-electron-real-screenshots`. The packaging screenshots show the initial chat screen. **A green packaging job proves the artifact was created; opening it successfully requires a per-OS launch test.** These packages do not bundle an AI model, Ollama, or a background worker service.
 
-Beta 2 includes the streaming OpenUI dashboard. Clean Windows and Linux runners installed the NSIS and DEB packages, displayed a reply in two chunks on first launch and after restart, then verified removal. [Installed-app checks and screenshots](https://github.com/tjcrims0nx/openmind-harness/actions/runs/47163321483)
+For build `503a6d1`, the Windows and Linux installed tests exercised streaming, full application restart and uninstall. [Installed-app checks and screenshots](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48678413964)
 
 ## Run from source
 
