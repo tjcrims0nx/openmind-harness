@@ -11,6 +11,9 @@ on:
       verify_recovery_barrier_isolation:
         type: boolean
         default: false
+      verify_native_picker:
+        type: boolean
+        default: false
     secrets:
       OPENAI_API_KEY:
         required: false
@@ -56,6 +59,8 @@ jobs:
         run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
       - name: Install verified Linux candidate
         if: runner.os == 'Linux'
+        env:
+          OMH_TEST_NATIVE_FILE_PICKER: ${{ inputs.verify_native_picker && '1' || '0' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -63,7 +68,11 @@ jobs:
           sha256sum --check SHA256SUMS.txt
           packages=(OMH-Desktop-*-linux-amd64.deb)
           test "${#packages[@]}" -eq 1
-          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./${packages[0]}"
+          picker_deps=()
+          if [[ "$OMH_TEST_NATIVE_FILE_PICKER" == 1 ]]; then
+            picker_deps=(xdotool at-spi2-core python3-gi gir1.2-atspi-2.0)
+          fi
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${picker_deps[@]}" "./${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           echo "OMH_TEST_APP=$app" >> "$GITHUB_ENV"
@@ -101,6 +110,26 @@ jobs:
             dbus-run-session -- bash -c 'set -e; printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock; xvfb-run -a node scripts/smoke-installed-openui-chat.cjs'
           else
             node scripts/smoke-installed-openui-chat.cjs
+          fi
+      - name: Verify real native file selection, storage, and document consent
+        if: inputs.verify_native_picker
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check scripts/smoke-native-file-picker.cjs
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            xvfb-run -a dbus-run-session -- bash -c '
+              set -eo pipefail
+              dbus-update-activation-environment DISPLAY XAUTHORITY
+              printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock
+              /usr/bin/python3 scripts/native-file-dialog-linux.py --prime
+              node scripts/smoke-native-file-picker.cjs
+            '
+          else
+            node scripts/smoke-native-file-picker.cjs
           fi
       - name: Save sanitized test evidence
         if: always()
