@@ -307,7 +307,7 @@ export function App(){
      </div>
      <section aria-labelledby="web-provider-title">
       <h2 id="web-provider-title">Providers</h2>
-      <p>{providers.some(p=>p.id===sharedGemini&&p.available)?'Shared Gemini works without a key. Use the form below to connect your own provider.':'Use your own provider key to start chatting.'}</p>
+      <p>{providers.some(p=>p.id===sharedGemini&&p.available)?'Use shared Gemini, or add your own provider below.':'Use your own provider key to start chatting.'}</p>
       {providers.some(p=>p.id===sharedGemini&&p.available)&&
        (providerId===sharedGemini?<span className="web-provider-status">Shared Gemini selected</span>:
         <button type="button" disabled={busy} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>Use shared Gemini</button>)}
@@ -327,11 +327,11 @@ export function App(){
         }}>Forget personal key</button>}
        </div>
       </form>
-      <p role="status">{settingsNotice||(token?'Personal provider key is set for this tab.':'No personal provider key is set.')}</p>
+      <p className="web-provider-feedback" role="status">{settingsNotice||(token?'Personal provider key is set for this tab.':'')}</p>
      </section>
      <section aria-labelledby="web-workspace-title">
       <h2 id="web-workspace-title">Workspace</h2>
-      <p>Guest workspace. Refreshing the page clears the chat, draft, and personal provider key.</p>
+      <p>Guest workspace. Chat, drafts, and personal keys clear on refresh.</p>
       <button type="button" disabled={busy||(!draft&&!history.length)} onClick={()=>setConfirmClearChat(true)}>Clear chat and draft</button>
       {confirmClearChat&&<div className="web-setting-actions" role="group" aria-label="Confirm clear chat">
        <button type="button" disabled={busy} onClick={()=>{newChat();setConfirmClearChat(false);}}>Confirm clear</button>
@@ -340,13 +340,13 @@ export function App(){
      </section>
      <section aria-labelledby="web-mcp-title">
       <h2 id="web-mcp-title">MCP</h2>
-      <p>MCP tools aren’t connected in the public preview. The desktop app supports the local read-only evidence bridge.</p>
+      <p>Not connected in this preview. The desktop app supports the local read-only evidence bridge.</p>
      </section>
     </div>
    </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
      <div>{!publicByok&&<span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span>}<h1>Chat</h1></div>
-     <div className="model-controls"><label htmlFor="chat-provider">Model</label>
+     <div className="model-controls"><label className={publicByok?'sr-only':undefined} htmlFor="chat-provider">Model</label>
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
         {providers.map(p=><option key={p.id} value={p.id} disabled={publicByok?p.id!==sharedGemini&&p.id!==byokProvider:!p.available}>{publicByok&&p.id===sharedGemini?'Gemini · shared':p.label}{!publicByok&&!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
@@ -362,7 +362,7 @@ export function App(){
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
        <p>Start a conversation with your chosen AI model.</p>
-       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{publicByok&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
+       <div className="suggestions">{(publicByok?['Plan a project','Review code','Explain an idea']:['Plan a project','Review some code','Explain a concept']).map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{publicByok&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}

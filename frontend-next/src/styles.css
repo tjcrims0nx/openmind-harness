@@ -402,3 +402,31 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 
 .public-preview .web-provider-status{font-size:13px;color:var(--preview-accent);display:flex;align-items:center;gap:8px}
 .public-preview .web-provider-status::before{content:"";height:6px;width:6px;border-radius:50%;background:currentColor}
+
+/* Align the public workspace to one rhythm and prioritize short screens. */
+.public-preview .chat-layout{--preview-gutter:clamp(16px,4vw,32px);padding-inline:var(--preview-gutter)}
+.public-preview .chat-top{gap:8px 14px;min-height:44px}
+.public-preview .model-controls select,.public-preview .model-controls button{height:40px}
+.public-preview .empty-state h2{max-width:22ch;text-wrap:balance}
+.public-preview .suggestions{column-gap:13px;row-gap:0}
+.public-preview .suggestions button{min-height:44px;padding:5px 2px;white-space:nowrap}
+.public-preview .suggestion-arrow{width:10px;height:10px;margin-left:3px}
+.public-preview .web-settings{padding-inline:clamp(16px,4vw,36px)}
+.public-preview .web-settings-heading{padding-bottom:16px}
+.public-preview .web-settings section{gap:9px;padding-block:17px}
+.public-preview .web-settings input,.public-preview .web-settings select{min-height:44px}
+.public-preview .web-provider-feedback:empty{display:none}
+.public-preview .web-provider-form{margin-top:3px}
+.public-preview .settings-gear:focus-visible,.public-preview .menu-toggle:focus-visible,
+.public-preview .web-settings button:focus-visible{outline-color:var(--preview-accent)}
+@media(max-width:600px){
+ .public-preview .chat-layout{padding-top:10px}
+ .public-preview .suggestions{column-gap:8px;margin-top:5px}
+ .public-preview .suggestions button{padding-inline:1px}
+ .public-preview .web-settings{padding-top:16px}
+}
+@media(max-height:450px){
+ .public-preview .chat-top{min-height:38px}
+ .public-preview .model-controls select,.public-preview .model-controls button{height:36px;min-height:36px}
+ .public-preview .web-settings-heading{padding-bottom:10px}
+}
