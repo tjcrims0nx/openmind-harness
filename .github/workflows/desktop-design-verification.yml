@@ -2,7 +2,7 @@ name: Desktop design candidate
 on:
   workflow_dispatch:
   push:
-    branches: [test/desktop-preview-design]
+    branches: [test/desktop-preview-design, feat/desktop-file-attachments]
     paths:
       - 'frontend-next/**'
       - 'modules/omjb-cancellation.test.mjs'

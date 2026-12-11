@@ -6,6 +6,7 @@ const {join}=require('node:path');
 const root=join(__dirname,'..');
 const main=readFileSync(join(__dirname,'main.cjs'),'utf8');
 const config=require('./package.json');
+require('./attachments.test.cjs');
 test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.equal(config.main,'main.cjs');
  assert.match(main,/OMH_DASHBOARD_PORT:'0'/);
@@ -95,7 +96,7 @@ function checkpointHarness(t,decryptString){
  const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){},exit(){}};
  const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
  const context=vm.createContext({
-  require:name=>name==='electron'?{app,ipcMain:{on(){}},safeStorage}:require(name),
+  require:name=>name==='electron'?{app,ipcMain:{on(){},handle(){}},safeStorage}:require(name),
   process,Buffer,console:{error:message=>messages.push(message)},setTimeout:callback=>queueMicrotask(callback)
  });
  vm.runInContext(main,context);

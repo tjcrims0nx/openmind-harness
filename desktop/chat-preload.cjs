@@ -8,3 +8,9 @@ contextBridge.exposeInMainWorld('omhDesktopChat',Object.freeze({
  privacy:()=>ipcRenderer.sendSync('omh:chat-checkpoint:privacy'),
  changePrivacy:(command,id,revision)=>ipcRenderer.sendSync('omh:chat-checkpoint:change-privacy',command,id,revision)
 }));
+
+contextBridge.exposeInMainWorld('omhDesktopAttachments',Object.freeze({
+ pick:()=>ipcRenderer.invoke('omh:attachments:pick'),
+ remove:id=>ipcRenderer.invoke('omh:attachments:remove',id),
+ clear:()=>ipcRenderer.invoke('omh:attachments:clear')
+}));

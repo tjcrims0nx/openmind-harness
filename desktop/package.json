@@ -24,6 +24,7 @@
     "files": [
       "main.cjs",
       "chat-preload.cjs",
+      "attachments.cjs",
       "package.json",
       "icon.png"
     ],

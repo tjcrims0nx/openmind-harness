@@ -10,6 +10,9 @@ const {writeFile,readFile}=require('node:fs/promises');
 const {pathToFileURL}=require('node:url');
 const {createInterface}=require('node:readline');
 
+const {createAttachmentVault,EXTENSIONS}=require('./attachments.cjs');
+const attachmentVault=createAttachmentVault();
+
 let windowRef;
 let runtime;
 let dashboardURL;
@@ -204,6 +207,23 @@ function changeChatPrivacy(command,id,revision){
  checkpointRevision++;
  return {privacy:privacyState(),snapshot:chatCheckpoint||emptyChat()};
 }
+ipcMain.handle('omh:attachments:pick',(event,...args)=>{
+ if(args.length||!isWorkspaceSender(event))return {status:'denied'};
+ // Bind a pending picker to the original document as well as the WebContents.
+ return attachmentVault.pick(async()=>{
+  const selection=await dialog.showOpenDialog(windowRef,{
+   title:'Attach text files',properties:['openFile','multiSelections'],
+   filters:[{name:'Text documents and data',extensions:[...EXTENSIONS]}]
+  });
+  return selection.canceled?[]:selection.filePaths;
+ },()=>isWorkspaceSender(event));
+});
+ipcMain.handle('omh:attachments:remove',(event,id)=>isWorkspaceSender(event)&&attachmentVault.remove(id));
+ipcMain.handle('omh:attachments:clear',event=>{
+ if(!isWorkspaceSender(event))return false;
+ attachmentVault.clear();
+ return true;
+});
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
@@ -211,7 +231,9 @@ ipcMain.on('omh:chat-checkpoint:privacy',event=>{
  event.returnValue=isWorkspaceSender(event)?privacyState():null;
 });
 ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
- event.returnValue=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
+ const result=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
+ if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command))attachmentVault.clear();
+ event.returnValue=result;
 });
 ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
  let accepted=false;
@@ -324,7 +346,10 @@ function createWindow({recovery=false}={}){
  });
  const target=windowRef;
  const crashedContents=target.webContents;
- target.webContents.on('render-process-gone',(_event,details)=>recoverRenderer(crashedContents,details,'webContents'));
+ target.webContents.on('render-process-gone',(_event,details)=>{
+  if(windowRef===target)attachmentVault.clear();
+  recoverRenderer(crashedContents,details,'webContents');
+ });
  target.webContents.on('did-fail-load',(_event,code,_description,url,isMainFrame)=>{
   if(isMainFrame&&code!==-3&&dashboardURL&&(url===dashboardURL||url.startsWith(dashboardURL+'/')))showRendererRecovery(target);
  });
@@ -400,6 +425,11 @@ function createWindow({recovery=false}={}){
     })()`);
     layoutAssert.deepEqual(checkpointEvidence,{rejected:[true,true,true,true,true],unchanged:true},'Invalid checkpoint IPC writes must preserve existing state');
     console.log('OMH CI real checkpoint IPC invalid payload rejection passed');
+    const attachmentControl=await windowRef.webContents.executeJavaScript(`({
+     present:[...document.querySelectorAll('.composer .composer-attachments button')].some(button=>button.textContent.trim()==='Attach files'),
+     methods:Object.keys(window.omhDesktopAttachments).sort()
+    })`);
+    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['clear','pick','remove']},'Native composer must expose only the scoped attachment controls');
     // A different WebContents at the exact trusted URL must not gain checkpoint IPC access.
     const checkpointBefore=JSON.stringify(chatCheckpoint);
     const foreignWindow=new BrowserWindow({show:false,webPreferences:{
@@ -414,6 +444,8 @@ function createWindow({recovery=false}={}){
       return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
      layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
+     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear()])');
+     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false],'Foreign WebContents must not access attachment IPC');
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
@@ -886,6 +918,9 @@ function createWindow({recovery=false}={}){
    }catch(error){console.error('OMH screenshot capture failed:',error);app.exit(1);}
   });
  }
+ target.webContents.on('did-start-navigation',details=>{
+  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument)attachmentVault.clear();
+ });
  windowRef.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  windowRef.webContents.on('will-navigate',(event,url)=>{
   if(!dashboardURL||!url.startsWith(dashboardURL+'/'))event.preventDefault();
@@ -903,7 +938,7 @@ function createWindow({recovery=false}={}){
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
  )));
- target.on('closed',()=>{if(windowRef===target)windowRef=null;});
+ target.on('closed',()=>{if(windowRef===target){attachmentVault.clear();windowRef=null;}});
 }
 function menu(){
  const template=[

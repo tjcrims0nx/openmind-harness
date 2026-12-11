@@ -144,3 +144,14 @@ without turning off a previously enabled setting. Neither action changes
 provider credentials. Older prerelease checkpoints without an explicit consent
 record are not restored; choosing to enable saving replaces such a checkpoint
 with the current conversation. Deletion is not a secure erase of backups.
+
+### Local attachment preview
+
+In the desktop composer, **Attach files** opens the operating system file picker.
+It accepts up to four nonempty UTF-8 text files (TXT, Markdown, CSV, TSV or JSON),
+each at most 1 MiB. This first phase only stages files: it never sends their
+contents to a provider, executes them, writes them into the conversation
+checkpoint or adds them to a persistent library. The selected files are kept
+in main-process memory, separate from the encrypted chat store. Removing a
+file, changing conversations or reloading the window discards its staged copy.
+The original file is unchanged.

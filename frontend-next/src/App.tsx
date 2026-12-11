@@ -24,6 +24,15 @@ function restoreDesktopChat():DesktopSnapshot|null{
  try{return desktopCheckpoint()?.read()??null;}catch{return null;}
 }
 
+type Attachment={id:string;name:string;size:number;type:string};
+type AttachmentAPI={
+ pick:()=>Promise<{status:string;files?:Attachment[]}>;
+ remove:(id:string)=>Promise<boolean>;
+ clear:()=>Promise<boolean>;
+};
+function attachmentApi(){
+ return (window as Window & {omhDesktopAttachments?:AttachmentAPI}).omhDesktopAttachments;
+}
 type Provider={id:string;label:string;model:string;available:boolean};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
@@ -68,6 +77,36 @@ export function App(){
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
+ const attachments=attachmentApi();
+ const [files,setFiles]=useState<Attachment[]>([]);
+ const [fileNotice,setFileNotice]=useState('');
+ const [picking,setPicking]=useState(false);
+ const fileEpoch=useRef(0);
+ function resetAttachments(){
+  fileEpoch.current++;
+  setFiles([]);setFileNotice('');
+  void attachments?.clear().catch(()=>{});
+ }
+ async function pickAttachments(){
+  if(!attachments||picking)return;
+  const epoch=fileEpoch.current;
+  setPicking(true);setFileNotice('');
+  try{
+   const result=await attachments.pick();
+   if(epoch!==fileEpoch.current)return;
+   if(result.files)setFiles(result.files);
+   if(result.status==='limit')setFileNotice('Attach up to four files.');
+   else if(result.status==='invalid')setFileNotice('Choose unlinked, nonempty UTF-8 text files up to 1 MiB each. No files were added.');
+   else if(result.status==='denied'||result.status==='busy')setFileNotice('The file picker is unavailable.');
+  }catch{if(epoch===fileEpoch.current)setFileNotice('The file picker is unavailable.');}
+  finally{setPicking(false);}
+ }
+ async function removeAttachment(id:string){
+  try{
+   if(await attachments?.remove(id))setFiles(current=>current.filter(file=>file.id!==id));
+   else setFileNotice('The file could not be removed.');
+  }catch{setFileNotice('The file could not be removed.');}
+ }
  const [busy,setBusy]=useState(false);
  const [waitingForReply,setWaitingForReply]=useState(false);
  const latestAssistant=nativeDesign&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
@@ -222,6 +261,7 @@ export function App(){
   try{
    const result=api.changePrivacy(action,id,privacy.revision);
    if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
+   if(action!=='enable')resetAttachments();
    setPrivacy(result.privacy);
    setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
    setPrivacyRequest(null);setPrivacyError(false);
@@ -231,10 +271,12 @@ export function App(){
  }
  function changeProvider(id:string){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
+  if(!privacy?.enabled)resetAttachments();
   setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
+  if(!privacy?.enabled)resetAttachments();
   setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
@@ -358,6 +400,20 @@ export function App(){
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
+       {attachments&&<div className="composer-attachments">
+        {files.length>0&&<ul aria-label="Attached local files">{files.map(file=>
+         <li key={file.id}><bdi>{file.name}</bdi><span>{Math.ceil(file.size/1024)} KB</span>
+          <button type="button" disabled={picking} onClick={()=>void removeAttachment(file.id)} aria-label={`Remove ${file.name}`}>×</button>
+         </li>)}</ul>}
+        <div className="attachment-controls">
+         <button type="button" disabled={busy||picking||files.length>=4} onClick={()=>void pickAttachments()}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m8 12 5.8-5.8a3 3 0 0 1 4.2 4.3l-8 8a5 5 0 0 1-7.1-7.1L11 3.3m4.3 4.3-6.4 6.5"/></svg>
+          Attach files
+         </button>
+         <span>Local only. Files aren’t sent with messages.</span>
+        </div>
+        {fileNotice&&<p role="alert">{fileNotice}</p>}
+       </div>}
        <div className="compose-row"><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
