@@ -8,14 +8,15 @@ const { once } = require('node:events');
 const { mkdtemp, mkdir, writeFile, readFile, rm } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { tmpdir } = require('node:os');
-const { join, isAbsolute } = require('node:path');
+const { basename, join, isAbsolute } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { promisify } = require('node:util');
+const { pathToFileURL } = require('node:url');
 const { _electron } = require('playwright-core');
 const execute = promisify(execFile);
 const isLinux = process.platform === 'linux';
 const model = 'omh-picker-consent-fixture';
-const filename = 'omh native picker.csv';
+const filename = isLinux ? 'attachment.csv' : 'omh native picker.csv';
 const question = 'Summarize the attached acceptance document.';
 const followup = 'Continue without any document data.';
 
@@ -39,6 +40,45 @@ async function findXWindow(pid, title) {
     await delay(100);
   }
   throw Error('Native X11 file picker did not appear');
+}
+// Observe only the verified native dialog on the isolated CI display. OCR
+// output and captured pixels stay in memory and never reach logs/artifacts.
+async function findNativeLabel(window, label, checkFocus) {
+  const expected = label.split(' ');
+  const deadline = Date.now() + 10000;
+  do {
+    await checkFocus();
+    const { stdout: pixels } = await execute('import', ['-window', window, '-resize', '200%', '-colorspace', 'Gray', 'png:-'],
+      { encoding: 'buffer', timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
+    const scan = execute('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '11', 'tsv'],
+      { timeout: 3000, maxBuffer: 128 * 1024 });
+    scan.child.stdin.on('error', () => {});
+    scan.child.stdin.end(pixels);
+    const lines = new Map();
+    for (const row of (await scan).stdout.split('\n')) {
+      const [level, page, block, paragraph, line, , x, y, width, height, confidence, word] = row.split('\t');
+      const box = [x, y, width, height].map(Number);
+      if (level !== '5' || !word || Number(confidence) < 30 ||
+          !box.every(Number.isSafeInteger) || box.some(n => n < 0) || !box[2] || !box[3]) continue;
+      const key = [page, block, paragraph, line].join(':');
+      if (!lines.has(key)) lines.set(key, []);
+      lines.get(key).push({ word, box });
+    }
+    const matches = [];
+    for (const line of lines.values()) {
+      for (let i = 0; i <= line.length - expected.length; i++) {
+        const words = line.slice(i, i + expected.length);
+        if (words.every((w, k) => w.word === expected[k])) matches.push(words[0].box);
+      }
+    }
+    assert.ok(matches.length <= 1, 'Native action label is ambiguous');
+    if (matches.length === 1) {
+      const [x, y, width, height] = matches[0];
+      return [String(Math.floor((x + width / 2) / 2)), String(Math.floor((y + height / 2) / 2))];
+    }
+    await delay(150);
+  } while (Date.now() < deadline);
+  throw new Error('Expected action label did not appear in the native dialog');
 }
 async function linuxNativeAction(pid, title, button, selectedPath) {
   const picker = title === 'Attach files';
@@ -70,34 +110,25 @@ async function linuxNativeAction(pid, title, button, selectedPath) {
       await xdotool(['key', '--clearmodifiers', ...keys]);
     };
 
-    // Chromium disables the GTK AT-SPI bridge. Use the real GTK keyboard
-    // path, not renderer IPC or an injected answer. The exact selected file
-    // and the effects of each consent answer are asserted by the caller.
-    if (selectedPath !== undefined) {
-      await key('ctrl+l');
-      // GTK creates/focuses its location entry asynchronously. Do not type
-      // into the file list while the entry is being revealed.
-      await delay(250);
-      await key('ctrl+a');
+    const clickLabel = async (label) => {
+      const point = await findNativeLabel(window, label, assertFocus);
       await assertFocus();
-      await xdotool(['type', '--clearmodifiers', '--delay', '15', '--', selectedPath]);
-      await delay(400);
-      // Read back the actual native selection via the isolated X11 clipboard.
-      // This is a synthetic fixture path; never emit it or clipboard contents.
-      await key('ctrl+a');
-      await key('ctrl+c');
-      const copied = (await execute('xclip', ['-selection', 'clipboard', '-out'],
-        { timeout: 4000, maxBuffer: 16384 })).stdout;
-      diagnostic.pathVerified = copied === selectedPath;
-      assert.ok(diagnostic.pathVerified, 'Native location entry did not retain the exact fixture path');
-      await key('End');
-      await key('Return');
+      await xdotool(['mousemove', '--window', window, ...point, 'click',
+        '1']);
+    };
+    // Clicking the actual bookmark and then the real file row avoids GTK's
+    // ambiguous location-entry submission in Chromium's multi-file chooser.
+    if (selectedPath !== undefined) {
+      await clickLabel('Fixtures');
+      diagnostic.bookmarkActivated = true;
+      await clickLabel(basename(selectedPath));
+      diagnostic.fileRowClicked = true;
+      await clickLabel('Open');
+      diagnostic.openButtonClicked = true;
     } else if (button === 'Cancel') {
       await key('Escape');
     } else {
-      // These two-button GTK prompts start on the default Cancel button.
-      // Move focus to the affirmative button and activate that focused button.
-      await key('Tab', 'space');
+      await clickLabel(button);
     }
   } finally {
     console.log('OMH_X11_PICKER=' + JSON.stringify(diagnostic));
@@ -181,7 +212,8 @@ async function main() {
   const output = process.env.OMH_TEST_OUTPUT;
   await mkdir(output, { recursive: true });
   const root = await mkdtemp(join(tmpdir(), 'omh-native-file-ui-'));
-  const documentPath = join(root, filename);
+  const fixtureFolder = isLinux ? join(root, 'fixtures') : root;
+  const documentPath = join(fixtureFolder, filename);
   const marker = 'native-picker-evidence-' + randomUUID();
   const profile = join(root, 'profile');
   const vaultName = join(profile, 'file-library.v1');
@@ -226,6 +258,17 @@ async function main() {
   }
   try {
     await mkdir(env.XDG_CONFIG_HOME, { recursive: true });
+    if (isLinux) {
+      await mkdir(fixtureFolder);
+      // Seed only a standard GTK folder bookmark in the disposable CI
+      // profile. The native chooser still resolves the actual file selection.
+      for (const version of ['gtk-3.0', 'gtk-4.0']) {
+        const config = join(env.XDG_CONFIG_HOME, version);
+        await mkdir(config);
+        await writeFile(join(config, 'bookmarks'), pathToFileURL(fixtureFolder).href + ' Fixtures\n',
+          { flag: 'wx', mode: 0o600 });
+      }
+    }
     await writeFile(documentPath, 'record,content\nselection,' + marker + '\n', { flag: 'wx' });
     upstream = await liveLoopback(marker);
     mark('launch-installed-app');

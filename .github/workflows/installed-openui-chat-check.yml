@@ -70,7 +70,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           picker_deps=()
           if [[ "$OMH_TEST_NATIVE_FILE_PICKER" == 1 ]]; then
-            picker_deps=(xdotool x11-utils xclip)
+            picker_deps=(xdotool x11-utils imagemagick tesseract-ocr tesseract-ocr-eng)
           fi
           bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${picker_deps[@]}" "./${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
