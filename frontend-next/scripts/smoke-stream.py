@@ -15,13 +15,32 @@ def wait_for_scroll(page, condition):
     raise AssertionError("Conversation failed to reach the expected scroll position")
 
 
+def assert_reply_contrast(paragraph):
+    # Resolve OpenUI's computed color through sRGB, including CSS oklch() colors.
+    contrast = paragraph.evaluate("""element => {
+        const canvas = document.createElement('canvas').getContext('2d');
+        function luminance(color) {
+            canvas.fillStyle = color;
+            canvas.fillRect(0, 0, 1, 1);
+            const channels = Array.from(canvas.getImageData(0, 0, 1, 1).data).slice(0, 3)
+                .map(byte => byte / 255)
+                .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+            return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+        }
+        const ink = luminance(getComputedStyle(element).color);
+        const base = luminance(getComputedStyle(element.closest('.stage')).backgroundColor);
+        return (Math.max(ink, base) + 0.05) / (Math.min(ink, base) + 0.05);
+    }""")
+    assert contrast >= 4.5, f"Assistant reply contrast is {contrast:.2f}:1"
+
+
 with TemporaryDirectory() as state, sync_playwright() as playwright:
     with Popen(["node", Path(__file__).with_name("stream-fixture.mjs"), state],
                stdin=PIPE, stdout=PIPE, text=True) as server:
         try:
             url = server.stdout.readline().strip()
             browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
-            page = browser.new_page()
+            page = browser.new_page(color_scheme="light")
             submissions = []
             page.on("request", lambda req: submissions.append(req.post_data_json)
                     if req.method == "POST" and req.url == url + "/api/chat" else None)
@@ -72,6 +91,11 @@ with TemporaryDirectory() as state, sync_playwright() as playwright:
             page.get_by_role("button", name="Send ↑").click()
             partial = page.get_by_text("A visible partial answer.", exact=True)
             expect(partial).to_be_visible()
+            # The installed dashboard serves a CSP that blocks injected style elements.
+            # Measure the rendered paragraph with both OS appearance settings.
+            for scheme in ("light", "dark"):
+                page.emulate_media(color_scheme=scheme)
+                assert_reply_contrast(partial)
             server.stdin.write("disconnect\n")
             server.stdin.flush()
             expect(page.get_by_role("button", name="+ New")).to_be_enabled()
