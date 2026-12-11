@@ -6,7 +6,8 @@ and the corresponding public key. It does not publish a release or sign Windows 
 On a trusted offline computer, create a passphrase-protected certification key
 and a signing-only subkey. Record the two full fingerprints, keep the primary
 private key and revocation certificate backed up offline, and independently
-publish the **primary fingerprint** for users. Use a project identity, not a
+publish the **primary fingerprint** for users. Commit **only** the armored public
+key to `keys/openmind-linux-release.asc`. Do not commit a placeholder key. Use a project identity, not a
 personal email address unless you intend to disclose it.
 
 Create a GitHub environment named `linux-release-signing`. Restrict deployment to
@@ -27,9 +28,11 @@ full fingerprints. Never use `--export-secret-keys` for CI or put secret values
 in files committed to the repository, chat, workflow inputs, or command-line flags.
 
 ## Run and verify
-After full **Release candidate verification** passes from the protected default
-branch, dispatch **Sign verified Linux release manifest** on that branch with
-the verification run ID. A release reviewer must approve the protected job.
+After secure setup and repository review, set the repository variable
+`OMH_LINUX_RELEASE_SIGNING_ENABLED=true`. Dispatch **Release candidate verification**
+on the protected default branch. After full verification passes, the same run
+automatically queues Linux signing; a release reviewer must approve the protected job.
+PRs and non-default branches never receive the signing secrets.
 It rechecks the manifest and the provenance of the two exact Linux packages and
 the manifest from that run. Download its artifact: only the checksum manifest,
 detached signature and public key are included. A separate release approval
@@ -45,9 +48,6 @@ sha256sum --strict --check SHA256SUMS.txt
 ```
 
 ## Windows
-Windows uses Authenticode with a verified publisher certificate and trusted timestamp.
-A locally generated self-signed certificate is not a public publisher identity.
-Use an approved public-trust provider, such as Microsoft Artifact Signing, and
-verify the expected publisher and timestamp on the installed executable and both
-distributed EXEs. Recompute checksums and provenance after signing, then rerun
-installed-app acceptance using those exact signed bytes.
+Windows installers intentionally remain unsigned and do not require a signing
+certificate. Verify their SHA-256 checksums and GitHub build attestations; neither
+is a Windows publisher signature.

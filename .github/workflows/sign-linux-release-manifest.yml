@@ -1,11 +1,6 @@
 name: Sign verified Linux release manifest
 on:
-  workflow_dispatch:
-    inputs:
-      verification_run:
-        description: Successful release verification run ID on the default branch
-        required: true
-        type: string
+  workflow_call:
 
 permissions:
   actions: read
@@ -14,7 +9,7 @@ permissions:
 
 jobs:
   sign:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     environment: linux-release-signing
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -22,21 +17,15 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Verify exact default-branch packages and provenance
+      - uses: actions/download-artifact@v4
+        with:
+          name: omh-desktop-linux
+          path: candidate
+      - name: Verify exact same-run Linux packages and provenance
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ inputs.verification_run }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/release-run.json"
-          jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$DEFAULT_BRANCH" --arg sha "$GITHUB_SHA" '
-            .head_repository.full_name == $repo and .head_branch == $branch and .head_sha == $sha and
-            .path == ".github/workflows/release-verification.yml" and
-            .event == "workflow_dispatch" and .status == "completed" and .conclusion == "success"
-          ' "$RUNNER_TEMP/release-run.json" >/dev/null
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name omh-desktop-linux --dir candidate
           cd candidate
           python3 - <<'PY'
           import pathlib, re
@@ -64,7 +53,7 @@ jobs:
           OMH_LINUX_SIGNING_FINGERPRINT: ${{ vars.OMH_LINUX_SIGNING_FINGERPRINT }}
           OMH_LINUX_SIGNING_SUBKEY: ${{ secrets.OMH_LINUX_SIGNING_SUBKEY }}
           OMH_LINUX_SIGNING_PASSPHRASE: ${{ secrets.OMH_LINUX_SIGNING_PASSPHRASE }}
-        run: bash scripts/sign-linux-release-manifest.sh candidate/SHA256SUMS.txt signed-linux
+        run: bash scripts/sign-linux-release-manifest.sh candidate/SHA256SUMS.txt signed-linux keys/openmind-linux-release.asc
       - uses: actions/upload-artifact@v4
         with:
           name: signed-linux-release-manifest

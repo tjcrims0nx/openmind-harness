@@ -1,7 +1,7 @@
 name: Linux release signing test (disposable key)
 on:
   push:
-    branches: [ci/linux-release-signing-setup]
+    branches: [ci/linux-release-signing-setup, ci/automatic-linux-manifest-signing]
   pull_request:
     paths:
       - 'scripts/*linux-release-sign*.sh'
