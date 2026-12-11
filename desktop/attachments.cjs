@@ -7,7 +7,7 @@ const {TextDecoder}=require('node:util');
 
 const MAX_FILES=4;
 const MAX_BYTES=1024*1024;
-const EXTENSIONS=Object.freeze(['txt','md','csv','tsv','json']);
+const EXTENSIONS=Object.freeze(['txt','md','csv','tsv','json','pdf','docx','xlsx']);
 const decoder=new TextDecoder('utf-8',{fatal:true});
 const invalidControls=/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
 const unsafeName=/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u;
@@ -33,7 +33,11 @@ async function ingest(path){
    offset+=bytesRead;
   }
   if(!unchanged(await fd.stat({bigint:true}))||!unchanged(await lstat(path,{bigint:true})))throw Error('invalid-file');
-  if(invalidControls.test(decoder.decode(bytes)))throw Error('invalid-file');
+  if(type==='pdf'){
+   if(bytes.subarray(0,5).toString()!=='%PDF-')throw Error('invalid-file');
+  }else if(type==='docx'||type==='xlsx'){
+   if(!bytes.subarray(0,4).equals(Buffer.from([0x50,0x4b,3,4])))throw Error('invalid-file');
+  }else if(invalidControls.test(decoder.decode(bytes)))throw Error('invalid-file');
   return {id:randomUUID(),name,size:bytes.length,type,bytes,sha256:createHash('sha256').update(bytes).digest('hex')};
  }finally{await fd.close();}
 }
@@ -46,6 +50,12 @@ function createAttachmentVault(){
  const list=()=>[...entries.values()].map(({id,name,size,type})=>({id,name,size,type}));
  return {
   list,
+  copy(id){
+   if(typeof id!=='string')return null;
+   const file=entries.get(id);
+   return file?{...file,bytes:Buffer.from(file.bytes)}:null;
+  },
+  has:id=>typeof id==='string'&&entries.has(id),
   remove(id){
    if(typeof id!=='string'||!entries.has(id))return false;
    entries.get(id).bytes.fill(0);

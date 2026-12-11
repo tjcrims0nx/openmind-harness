@@ -12,6 +12,19 @@ const {createInterface}=require('node:readline');
 
 const {createAttachmentVault,EXTENSIONS}=require('./attachments.cjs');
 const attachmentVault=createAttachmentVault();
+const {openFileLibrary}=require('./file-library.cjs');
+const {extractInWorker}=require('./document-worker.cjs');
+let savingLibrary=false;
+function documentLibrary(path=join(app.getPath('userData'),'file-library.v1')){
+ return openFileLibrary(path,{
+  available:checkpointEncryptionAvailable,
+  encrypt:value=>safeStorage.encryptString(value),
+  decrypt:value=>safeStorage.decryptString(value)
+ });
+}
+function libraryFailure(error){
+ return {status:error?.message==='secure-storage-unavailable'?'storage-unavailable':'unavailable'};
+}
 
 let windowRef;
 let runtime;
@@ -212,8 +225,8 @@ ipcMain.handle('omh:attachments:pick',(event,...args)=>{
  // Bind a pending picker to the original document as well as the WebContents.
  return attachmentVault.pick(async()=>{
   const selection=await dialog.showOpenDialog(windowRef,{
-   title:'Attach text files',properties:['openFile','multiSelections'],
-   filters:[{name:'Text documents and data',extensions:[...EXTENSIONS]}]
+   title:'Attach files',properties:['openFile','multiSelections'],
+   filters:[{name:'Documents and text data',extensions:[...EXTENSIONS]}]
   });
   return selection.canceled?[]:selection.filePaths;
  },()=>isWorkspaceSender(event));
@@ -223,6 +236,41 @@ ipcMain.handle('omh:attachments:clear',event=>{
  if(!isWorkspaceSender(event))return false;
  attachmentVault.clear();
  return true;
+});
+ipcMain.handle('omh:files:list',event=>{
+ if(!isWorkspaceSender(event))return {status:'denied'};
+ try{return {status:'ok',files:documentLibrary().list()};}catch(error){return libraryFailure(error);}
+});
+ipcMain.handle('omh:files:preview',(event,id)=>{
+ if(!isWorkspaceSender(event))return {status:'denied'};
+ try{return {status:'ok',file:documentLibrary().preview(id)};}catch(error){return libraryFailure(error);}
+});
+ipcMain.handle('omh:files:remove',(event,id)=>{
+ if(!isWorkspaceSender(event))return {status:'denied'};
+ try{return {status:documentLibrary().remove(id)?'ok':'missing'};}catch(error){return libraryFailure(error);}
+});
+ipcMain.handle('omh:files:save',async(event,id)=>{
+ if(!isWorkspaceSender(event)||!attachmentVault.has(id))return {status:'denied'};
+ if(savingLibrary)return {status:'busy'};
+ if(!checkpointEncryptionAvailable())return {status:'storage-unavailable'};
+ savingLibrary=true;
+ let selected;
+ try{
+  const confirmation=await dialog.showMessageBox(windowRef,{
+   type:'question',title:'Save to File Library?',message:'Keep an encrypted copy of the extracted text on this device?',
+   detail:'The original file stays where it is. This won’t send anything to a provider or change your chat privacy setting.',
+   buttons:['Cancel','Save locally'],defaultId:0,cancelId:0,noLink:true
+  });
+  if(confirmation.response!==1)return {status:'cancelled'};
+  if(!isWorkspaceSender(event)||(selected=attachmentVault.copy(id))===null)return {status:'denied'};
+  const {bytes,...metadata}=selected;
+  let text;
+  try{text=await extractInWorker(metadata.type,bytes);}catch{return {status:'unreadable'};}
+  if(!text.trim())return {status:'no-text'};
+  if(!isWorkspaceSender(event)||!attachmentVault.has(id))return {status:'denied'};
+  return {status:'ok',file:documentLibrary().save({...metadata,text})};
+ }catch(error){return libraryFailure(error);}
+ finally{selected?.bytes.fill(0);savingLibrary=false;}
 });
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
@@ -429,7 +477,22 @@ function createWindow({recovery=false}={}){
      present:[...document.querySelectorAll('.composer .attach-trigger')].some(button=>button.textContent.trim()==='Attach files'),
      methods:Object.keys(window.omhDesktopAttachments).sort()
     })`);
-    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['clear','pick','remove']},'Native composer must expose only the scoped attachment controls');
+    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['clear','listSaved','pick','previewSaved','remove','removeSaved','save']},'Native composer must expose only the scoped attachment controls');
+    const nativeCsv=await extractInWorker('csv',Buffer.from('name,value\n"sample, item",42\n'));
+    layoutAssert.equal(nativeCsv,'"name"\t"value"\n"sample, item"\t"42"','Bundled document worker must extract CSV from the real desktop process');
+    const testLibrary=join(folder,'.file-library-verification.v1');
+    const testLibraryId=randomUUID();
+    try{
+     const entry={id:testLibraryId,name:'library-check.csv',type:'csv',size:28,sha256:'ab'.repeat(32),text:nativeCsv};
+     layoutAssert.equal(documentLibrary(testLibrary).save(entry).id,testLibraryId);
+     const encryptedFile=await readFile(testLibrary);
+     layoutAssert.equal(encryptedFile.includes(Buffer.from(entry.name)),false);
+     layoutAssert.equal(encryptedFile.includes(Buffer.from('sample, item')),false);
+     layoutAssert.equal(documentLibrary(testLibrary).preview(testLibraryId)?.text,nativeCsv);
+     layoutAssert.equal(documentLibrary(testLibrary).remove(testLibraryId),true);
+     layoutAssert.deepEqual(documentLibrary(testLibrary).list(),[]);
+    }finally{rmSync(testLibrary,{force:true});}
+    console.log('OMH CI native document worker and OS-encrypted library reload passed');
     // A different WebContents at the exact trusted URL must not gain checkpoint IPC access.
     const checkpointBefore=JSON.stringify(chatCheckpoint);
     const foreignWindow=new BrowserWindow({show:false,webPreferences:{
@@ -444,8 +507,8 @@ function createWindow({recovery=false}={}){
       return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
      layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
-     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear()])');
-     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false],'Foreign WebContents must not access attachment IPC');
+     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear(),window.omhDesktopAttachments.listSaved(),window.omhDesktopAttachments.previewSaved("missing"),window.omhDesktopAttachments.removeSaved("missing"),window.omhDesktopAttachments.save("missing")])');
+     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false,{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'}],'Foreign WebContents must not access attachment IPC');
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');

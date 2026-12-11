@@ -46,7 +46,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install desktop build tooling
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Build pinned desktop MCP bridge
         working-directory: desktop
         run: |
@@ -268,7 +268,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install desktop dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
       - name: Build pinned desktop MCP bridge
         working-directory: desktop
         run: |

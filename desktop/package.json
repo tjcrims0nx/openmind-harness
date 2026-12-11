@@ -10,6 +10,12 @@
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never"
   },
+  "dependencies": {
+    "csv-parse": "7.0.3",
+    "pdfjs-dist": "6.5.438",
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0"
+  },
   "devDependencies": {
     "electron": "45.4.1",
     "electron-builder": "26.18.0",
@@ -25,6 +31,9 @@
       "main.cjs",
       "chat-preload.cjs",
       "attachments.cjs",
+      "document-extractor.cjs",
+      "document-worker.cjs",
+      "file-library.cjs",
       "package.json",
       "icon.png"
     ],

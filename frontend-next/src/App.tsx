@@ -6,6 +6,7 @@ import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 import {ChatOrb} from './ComposerOrb';
+import {FileLibrary,libraryMessage,type LocalFile,type AttachmentAPI} from './FileLibrary';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -24,12 +25,6 @@ function restoreDesktopChat():DesktopSnapshot|null{
  try{return desktopCheckpoint()?.read()??null;}catch{return null;}
 }
 
-type Attachment={id:string;name:string;size:number;type:string};
-type AttachmentAPI={
- pick:()=>Promise<{status:string;files?:Attachment[]}>;
- remove:(id:string)=>Promise<boolean>;
- clear:()=>Promise<boolean>;
-};
 function attachmentApi(){
  return (window as Window & {omhDesktopAttachments?:AttachmentAPI}).omhDesktopAttachments;
 }
@@ -78,9 +73,10 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const attachments=attachmentApi();
- const [files,setFiles]=useState<Attachment[]>([]);
+ const [files,setFiles]=useState<LocalFile[]>([]);
  const [fileNotice,setFileNotice]=useState('');
  const [picking,setPicking]=useState(false);
+ const [savingFile,setSavingFile]=useState<string|null>(null);
  const fileEpoch=useRef(0);
  function resetAttachments(){
   fileEpoch.current++;
@@ -96,10 +92,22 @@ export function App(){
    if(epoch!==fileEpoch.current)return;
    if(result.files)setFiles(result.files);
    if(result.status==='limit')setFileNotice('Attach up to four files.');
-   else if(result.status==='invalid')setFileNotice('Choose unlinked, nonempty UTF-8 text files up to 1 MiB each. No files were added.');
+   else if(result.status==='invalid')setFileNotice('Choose supported PDF, DOCX, XLSX, or text files up to 1 MiB each. No files were added.');
    else if(result.status==='denied'||result.status==='busy')setFileNotice('The file picker is unavailable.');
   }catch{if(epoch===fileEpoch.current)setFileNotice('The file picker is unavailable.');}
   finally{setPicking(false);}
+ }
+ async function saveAttachment(id:string){
+  if(!attachments||savingFile)return;
+  const epoch=fileEpoch.current;
+  setSavingFile(id);setFileNotice('');
+  try{
+   const result=await attachments.save(id);
+   if(epoch!==fileEpoch.current)return;
+   if(result.status==='ok')setFileNotice('Extracted text saved in Settings → File Library.');
+   else if(result.status!=='cancelled')setFileNotice(libraryMessage(result.status));
+  }catch{if(epoch===fileEpoch.current)setFileNotice(libraryMessage('unavailable'));}
+  finally{setSavingFile(null);}
  }
  async function removeAttachment(id:string){
   try{
@@ -345,6 +353,7 @@ export function App(){
       <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
+     {attachments&&<FileLibrary api={attachments}/>}
      <section aria-labelledby="native-workspace-title">
       <h3 id="native-workspace-title">Workspace</h3>
       <p>View local workspace information and runtime controls.</p>
@@ -403,14 +412,15 @@ export function App(){
        {attachments&&(files.length>0||fileNotice)&&<div className="composer-attachments">
         {files.length>0&&<ul aria-label="Attached local files">{files.map(file=>
          <li key={file.id}><bdi title={file.name}>{file.name}</bdi><span>{Math.ceil(file.size/1024)} KB</span>
-          <button type="button" disabled={picking} onClick={()=>void removeAttachment(file.id)} aria-label={`Remove ${file.name}`}>×</button>
+          <button type="button" disabled={picking||Boolean(savingFile)} onClick={()=>void saveAttachment(file.id)} aria-label={`Save ${file.name} locally`}>Save</button>
+          <button type="button" disabled={picking||Boolean(savingFile)} onClick={()=>void removeAttachment(file.id)} aria-label={`Remove ${file.name}`}>×</button>
          </li>)}</ul>}
         {files.length>0&&<span className="sr-only">Files stay in this window and are not sent with messages.</span>}
         {fileNotice&&<p role="alert">{fileNotice}</p>}
        </div>}
        <div className="compose-row">
         {attachments&&<>
-         <button className="attach-trigger" type="button" aria-describedby="attachment-scope" title="Attach local files (not sent to providers)" disabled={busy||picking||files.length>=4} onClick={()=>void pickAttachments()}>
+         <button className="attach-trigger" type="button" aria-describedby="attachment-scope" title="Attach local files (not sent to providers)" disabled={busy||picking||Boolean(savingFile)||files.length>=4} onClick={()=>void pickAttachments()}>
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="m8 12 5.8-5.8a3 3 0 0 1 4.2 4.3l-8 8a5 5 0 0 1-7.1-7.1L11 3.3m4.3 4.3-6.4 6.5"/></svg>
           Attach files
          </button>

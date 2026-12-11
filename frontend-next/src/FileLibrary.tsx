@@ -1,0 +1,79 @@
+import {useEffect,useState} from 'react';
+
+export type LocalFile={id:string;name:string;size:number;type:string};
+export type LibraryResult={status:string;files?:LocalFile[];file?:LocalFile&{text?:string}};
+export type AttachmentAPI={
+ pick:()=>Promise<{status:string;files?:LocalFile[]}>;
+ remove:(id:string)=>Promise<boolean>;
+ clear:()=>Promise<boolean>;
+ save:(id:string)=>Promise<LibraryResult>;
+ listSaved:()=>Promise<LibraryResult>;
+ previewSaved:(id:string)=>Promise<LibraryResult>;
+ removeSaved:(id:string)=>Promise<LibraryResult>;
+};
+export function libraryMessage(status:string){
+ switch(status){
+  case 'storage-unavailable':return 'Secure storage is unavailable. Nothing was saved in plaintext.';
+  case 'unreadable':return 'This file could not be read. It may be damaged, protected, or exceed the extraction limits.';
+  case 'no-text':return 'No text was found. Scanned PDFs need OCR, which is not available yet.';
+  case 'busy':return 'A file is already being processed.';
+  default:return 'The file library is unavailable. Existing files have not been changed.';
+ }
+}
+export function FileLibrary({api}:{api:AttachmentAPI}){
+ const [items,setItems]=useState<LocalFile[]>([]);
+ const [preview,setPreview]=useState<LibraryResult['file']>();
+ const [confirm,setConfirm]=useState<LocalFile|null>(null);
+ const [notice,setNotice]=useState('');
+ const [pending,setPending]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  void api.listSaved().then(result=>{
+   if(!active)return;
+   if(result.status==='ok')setItems(result.files??[]);
+   else setNotice(libraryMessage(result.status));
+  },()=>{if(active)setNotice(libraryMessage('unavailable'));});
+  return ()=>{active=false;};
+ },[api]);
+ async function show(id:string){
+  setPending(true);setNotice('');
+  try{
+   const result=await api.previewSaved(id);
+   if(result.status==='ok'&&result.file)setPreview(result.file);
+   else setNotice(libraryMessage(result.status));
+  }catch{setNotice(libraryMessage('unavailable'));}
+  finally{setPending(false);}
+ }
+ async function remove(id:string){
+  setPending(true);setNotice('');
+  try{
+   const result=await api.removeSaved(id);
+   if(result.status==='ok'){
+    setItems(items=>items.filter(item=>item.id!==id));
+    setPreview(file=>file?.id===id?undefined:file);
+    setConfirm(null);
+   }else setNotice(libraryMessage(result.status));
+  }catch{setNotice(libraryMessage('unavailable'));}
+  finally{setPending(false);}
+ }
+ return <section className="native-file-library" aria-label="File Library">
+  <h2>File Library</h2>
+  <p>Saved text is encrypted on this device. It is separate from saved chats and is never sent to providers.</p>
+  {notice&&<p role="alert">{notice}</p>}
+  {!items.length?<p>No saved files.</p>:<ul>{items.map(item=><li key={item.id}>
+   <bdi>{item.name}</bdi>
+   <button type="button" disabled={pending} onClick={()=>void show(item.id)}>Preview</button>
+   <button type="button" disabled={pending} onClick={()=>setConfirm(item)} aria-label={`Remove ${item.name} from library`}>Remove</button>
+  </li>)}</ul>}
+  {confirm&&<div role="group" aria-label="Confirm file removal">
+   <p>Remove the saved text for <bdi>{confirm.name}</bdi>? The original file will not be deleted.</p>
+   <button type="button" disabled={pending} onClick={()=>void remove(confirm.id)}>Remove saved text</button>{' '}
+   <button type="button" disabled={pending} onClick={()=>setConfirm(null)}>Keep file</button>
+  </div>}
+  {preview&&<section aria-label="Extracted text">
+   <h3><bdi>{preview.name}</bdi></h3>
+   <pre tabIndex={0}>{preview.text}</pre>
+   <button type="button" onClick={()=>setPreview(undefined)}>Close preview</button>
+  </section>}
+ </section>;
+}

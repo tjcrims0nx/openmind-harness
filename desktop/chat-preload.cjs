@@ -12,5 +12,9 @@ contextBridge.exposeInMainWorld('omhDesktopChat',Object.freeze({
 contextBridge.exposeInMainWorld('omhDesktopAttachments',Object.freeze({
  pick:()=>ipcRenderer.invoke('omh:attachments:pick'),
  remove:id=>ipcRenderer.invoke('omh:attachments:remove',id),
- clear:()=>ipcRenderer.invoke('omh:attachments:clear')
+ clear:()=>ipcRenderer.invoke('omh:attachments:clear'),
+ save:id=>ipcRenderer.invoke('omh:files:save',id),
+ listSaved:()=>ipcRenderer.invoke('omh:files:list'),
+ previewSaved:id=>ipcRenderer.invoke('omh:files:preview',id),
+ removeSaved:id=>ipcRenderer.invoke('omh:files:remove',id)
 }));

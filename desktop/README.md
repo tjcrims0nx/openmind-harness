@@ -145,13 +145,21 @@ provider credentials. Older prerelease checkpoints without an explicit consent
 record are not restored; choosing to enable saving replaces such a checkpoint
 with the current conversation. Deletion is not a secure erase of backups.
 
-### Local attachment preview
+### Local attachments and File Library
 
-In the desktop composer, **Attach files** opens the operating system file picker.
-It accepts up to four nonempty UTF-8 text files (TXT, Markdown, CSV, TSV or JSON),
-each at most 1 MiB. This first phase only stages files: it never sends their
-contents to a provider, executes them, writes them into the conversation
-checkpoint or adds them to a persistent library. The selected files are kept
-in main-process memory, separate from the encrypted chat store. Removing a
-file, changing conversations or reloading the window discards its staged copy.
-The original file is unchanged.
+The native composer picker accepts up to four files, each up to 1 MiB:
+PDF, DOCX, XLSX, CSV, TSV, TXT, Markdown or JSON. Files are staged in memory,
+not sent to providers, and not added to the file library automatically.
+
+Select **Save** on an attachment and confirm **Save locally** to extract its
+text in a separate worker and store an encrypted copy in **Settings → File
+Library**. The library stores plain-text extracts inside encrypted records,
+not original binaries. It supports preview and removal, survives app restarts,
+and is separate from conversation storage and provider credentials. It writes
+nothing if OS-backed secure storage is unavailable. Removing a saved extract
+does not delete the original file. Chat deletion does not delete the File Library.
+
+PDF extraction reads the text layer only, without OCR. DOCX extracts main-body
+paragraphs. XLSX extracts worksheet cells and cached values, not formulas,
+macros, charts or external data. The library is bounded to 32 records and caps
+extraction output and archive expansion.
