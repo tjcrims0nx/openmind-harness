@@ -35,36 +35,57 @@ function checkpointEncryptionAvailable(){
  return safeStorage.isEncryptionAvailable() &&
   (process.platform!=='linux'||['gnome_libsecret','kwallet','kwallet5','kwallet6'].includes(safeStorage.getSelectedStorageBackend()));
 }
-function restoreChatCheckpoint(){
+// Keep failure categories independent of OS error messages, paths and chat content.
+function loadChatCheckpoint(){
+ let stage='profile';
  try{
   const path=checkpointPath();
+  stage='stat';
   const info=lstatSync(path);
-  if(!info.isFile()||info.nlink!==1||info.size>16000000)throw Error('Invalid checkpoint file');
-  if(!checkpointEncryptionAvailable())throw Error('Secure storage unavailable');
-  const stored=JSON.parse(safeStorage.decryptString(readFileSync(path)));
+  if(!info.isFile()||info.nlink!==1||info.size>16000000)return 'invalid-file';
+  stage='secure-storage';
+  if(!checkpointEncryptionAvailable())return stage;
+  stage='read';
+  const encrypted=readFileSync(path);
+  stage='decrypt';
+  const plaintext=safeStorage.decryptString(encrypted);
+  stage='invalid-content';
+  const stored=JSON.parse(plaintext);
   // Older files have no affirmative consent. Leave them untouched and hidden.
-  if(stored?.version!==2||stored?.consent!==true)return;
+  if(stored?.version!==2||stored?.consent!==true)return 'no-consent';
   const snapshot=validatedChatCheckpoint(stored.active);
   const list=stored.archived;
   const idOk=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
-  if(!snapshot||!idOk(stored.activeId)||!Array.isArray(list)||list.length>24)throw Error('Invalid checkpoint');
+  if(!snapshot||!idOk(stored.activeId)||!Array.isArray(list)||list.length>24)return stage;
   const restored=new Map();
   for(const item of list){
-   if(!Array.isArray(item)||item.length!==2||!idOk(item[0])||item[0]===stored.activeId||restored.has(item[0]))throw Error('Invalid conversation');
+   if(!Array.isArray(item)||item.length!==2||!idOk(item[0])||item[0]===stored.activeId||restored.has(item[0]))return stage;
    const validated=validatedChatCheckpoint(item[1]);
-   if(!validated)throw Error('Invalid conversation checkpoint');
+   if(!validated)return stage;
    restored.set(item[0],validated);
   }
   savingChats=true;
   activeChatId=stored.activeId;
   archivedChats=restored;
   chatCheckpoint=snapshot;
+  checkpointBlocked=false;
+  return 'restored';
  }catch(error){
-  if(error.code!=='ENOENT'){
-   checkpointBlocked=true;
-   console.error('OMH checkpoint restore failed; existing file preserved');
-  }
+  return stage==='stat'&&error.code==='ENOENT'?'missing':stage;
  }
+}
+async function restoreChatCheckpoint(){
+ let result=loadChatCheckpoint();
+ if(result==='missing'||result==='no-consent'||result==='restored')return;
+ checkpointBlocked=true;
+ // An existing file that disappears during recovery must stay protected.
+ for(const waitMs of [150,450]){
+  if(!['profile','stat','read','secure-storage','decrypt'].includes(result))break;
+  await new Promise(resolve=>setTimeout(resolve,waitMs));
+  result=loadChatCheckpoint();
+  if(result==='restored')return;
+ }
+ console.error('OMH checkpoint restore failed ('+result+'); existing file preserved');
 }
 function persistChatCheckpoint(snapshot){
  let fd,temporary;
@@ -128,7 +149,7 @@ function validatedChatCheckpoint(value){
 const emptyChat=()=>({providerId:'',draft:'',history:[]});
 const hasChat=snapshot=>Boolean(snapshot&&(snapshot.draft||snapshot.history.length));
 function privacyState(){
- return {enabled:savingChats,revision:checkpointRevision,activeId:activeChatId,
+ return {enabled:savingChats,restoreBlocked:checkpointBlocked,revision:checkpointRevision,activeId:activeChatId,
   conversations:savingChats?[...archivedChats,...(hasChat(chatCheckpoint)?[[activeChatId,chatCheckpoint]]:[])]
    .map(([id,snapshot])=>({id,title:(snapshot.history.find(m=>m.role==='user')?.content||snapshot.draft||'Conversation').slice(0,80)})):[]};
 }
@@ -141,7 +162,9 @@ function removeSavedFile(){
 }
 function changeChatPrivacy(command,id,revision){
  if(revision!==checkpointRevision)return null;
- if(command==='enable'){
+ if(command==='retry-restore'){
+  if(!checkpointBlocked||loadChatCheckpoint()!=='restored')return null;
+ }else if(command==='enable'){
   if(!savingChats){
    // Preserve unreadable existing data unless the user explicitly deletes it.
    if(!persistChatCheckpoint(envelope(chatCheckpoint)))return null;
@@ -928,7 +951,9 @@ function stopRuntime(event){
 // profile. Acquire it before checkpoint restoration or runtime creation.
 // Electron-as-Node runtime children execute the dashboard, not this file.
 if(!app.requestSingleInstanceLock()){
- app.quit();
+ // quit() defers teardown. On Windows that lets Chromium initialize OSCrypt
+ // and write a second key before the owner has flushed its Local State.
+ app.exit(0);
 }else{
  app.on('second-instance',()=>{
   if(quitting)return;
@@ -945,9 +970,10 @@ if(!app.requestSingleInstanceLock()){
  app.on('before-quit',stopRuntime);
  app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
  app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
- app.whenReady().then(()=>{
+ app.whenReady().then(async()=>{
   app.setAppUserModelId('app.openmind.harness.desktop');
-  restoreChatCheckpoint();
+  await restoreChatCheckpoint();
+  if(quitting)return;
   menu();
   createWindow();
   if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();

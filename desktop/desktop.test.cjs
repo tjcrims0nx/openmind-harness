@@ -60,14 +60,14 @@ test('durable checkpoint retains authorization and rejects insecure storage',()=
  assert.match(main,/safeStorage\.isEncryptionAvailable\(\)/);
  assert.match(main,/\['gnome_libsecret','kwallet','kwallet5','kwallet6'\]\.includes\(safeStorage\.getSelectedStorageBackend\(\)\)/);
  assert.match(main,/const encoded=JSON\.stringify\(snapshot\);[\s\S]*?safeStorage\.encryptString\(encoded\)/);
- assert.match(main,/safeStorage\.decryptString\(readFileSync\(path\)\)/);
+ assert.match(main,/safeStorage\.decryptString\(encrypted\)/);
  assert.match(main,/openSync\(temporary,'wx',0o600\)/);
  assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
  assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
  assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*if\(savingChats\)reportCheckpointPersistence\(persistChatCheckpoint\(envelope\(snapshot\)\)\)/);
  assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
  assert.match(main,/checkpointBlocked=true/);
- assert.match(main,/restoreChatCheckpoint\(\);\s*menu\(\)/);
+ assert.match(main,/await restoreChatCheckpoint\(\);\s*if\(quitting\)return;\s*menu\(\)/);
 });
 
 test('checkpoint failure warns once until durable writes recover',async()=>{
@@ -82,6 +82,68 @@ test('checkpoint failure warns once until durable writes recover',async()=>{
  assert.equal(warnings[0].type,'warning');
  assert.match(warnings[0].message,/memory only/);
  assert.match(warnings[0].detail,/may be lost/);
+});
+
+function checkpointHarness(t,decryptString){
+ const vm=require('node:vm');
+ const fs=require('node:fs');
+ const profile=fs.mkdtempSync(join(require('node:os').tmpdir(),'omh-checkpoint-'));
+ t.after(()=>fs.rmSync(profile,{recursive:true,force:true}));
+ const file=join(profile,'chat-checkpoint.v1');
+ fs.writeFileSync(file,'fixture ciphertext');
+ const messages=[];
+ const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){},exit(){}};
+ const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
+ const context=vm.createContext({
+  require:name=>name==='electron'?{app,ipcMain:{on(){}},safeStorage}:require(name),
+  process,Buffer,console:{error:message=>messages.push(message)},setTimeout:callback=>queueMicrotask(callback)
+ });
+ vm.runInContext(main,context);
+ return {context,file,messages,app};
+}
+
+test('startup retries temporary decryption failure before loading the saved conversation',async t=>{
+ const active={providerId:'ollama',draft:'saved draft',history:[]};
+ const saved=JSON.stringify({version:2,consent:true,activeId:require('node:crypto').randomUUID(),active,archived:[]});
+ let attempts=0;
+ const {context,messages}=checkpointHarness(t,()=>{
+  if(++attempts===1)throw Error('synthetic provider detail');
+  return saved;
+ });
+ await context.restoreChatCheckpoint();
+ assert.equal(attempts,2);
+ assert.equal(context.privacyState().enabled,true);
+ assert.equal(context.privacyState().restoreBlocked,false);
+ assert.equal(context.privacyState().conversations[0].title,active.draft);
+ assert.deepEqual(messages,[]);
+});
+
+test('failed restore is bounded, sanitized and keeps the original file protected',async t=>{
+ let attempts=0;
+ const {context,file,messages}=checkpointHarness(t,()=>{
+  attempts++;
+  throw Error('synthetic sensitive detail');
+ });
+ await context.restoreChatCheckpoint();
+ assert.equal(attempts,3);
+ assert.equal(context.privacyState().enabled,false);
+ assert.equal(context.privacyState().restoreBlocked,true);
+ assert.deepEqual(messages,['OMH checkpoint restore failed (decrypt); existing file preserved']);
+ assert.equal(context.changeChatPrivacy('enable',null,0),null);
+ assert.equal(context.changeChatPrivacy('retry-restore',null,0),null);
+ assert.equal(readFileSync(file,'utf8'),'fixture ciphertext');
+ require('node:fs').unlinkSync(file);
+ assert.equal(context.changeChatPrivacy('retry-restore',null,0),null);
+ assert.equal(context.privacyState().restoreBlocked,true);
+});
+
+test('unavailable profile directory leaves the desktop in memory-only mode',async t=>{
+ const {app,context,messages}=checkpointHarness(t,()=>assert.fail('No file to decrypt'));
+ app.getPath=()=>{throw Error('private profile path');};
+ await context.restoreChatCheckpoint();
+ assert.equal(context.privacyState().enabled,false);
+ assert.equal(context.privacyState().restoreBlocked,true);
+ assert.deepEqual(messages,['OMH checkpoint restore failed (profile); existing file preserved']);
 });
 
 test('native desktop resource allowlists contain every static local runtime import',()=>{
@@ -112,5 +174,42 @@ test('native desktop resource allowlists contain every static local runtime impo
  for(const path of ["scripts/delete-env.sh","commands/delete-env.md","scripts/set-custom-endpoint.sh","commands/custom-endpoint.md","scripts/set-autonomy.sh","plugins/openmind-guard/index.js","eval/run.sh","scripts/antigravity-bridge.mjs","scripts/antigravity-login.mjs"]){
   assert.ok(!existsSync(join(root,path)),'retired source must not return: '+path);
   assert.ok(!allowed.has(path),'retired source must not be bundled: '+path);
+ }
+});
+
+test('production ASAR rejects recovery instrumentation and staging leaves installed payload intact', async () => {
+ const {mkdtemp,mkdir,readFile,rm,writeFile}=require('node:fs/promises');
+ const {tmpdir}=require('node:os');
+ const {verifyProductionArchive}=require('./production-archive.cjs');
+ const {instrumentEntry,stageWindowsRecoveryApp}=require('../scripts/checkpoint-overlap-fixture.cjs');
+ const asar=require('@electron/asar');
+ const temp=await mkdtemp(join(tmpdir(),'omh-archive-separation-'));
+ try{
+  const source=join(temp,'source');
+  const installed=join(temp,'installed');
+  const scratch=join(temp,'scratch');
+  const resources=join(installed,'resources');
+  await Promise.all([mkdir(source),mkdir(resources,{recursive:true}),mkdir(scratch)]);
+  const app=join(installed,'OpenMind Harness.exe');
+  const archive=join(resources,'app.asar');
+  await Promise.all([writeFile(app,'executable fixture'),writeFile(join(source,'main.cjs'),main),writeFile(join(source,'chat-preload.cjs'),'preload fixture')]);
+  await asar.createPackage(source,archive);
+  assert.equal(verifyProductionArchive(asar,archive),main);
+  const original=await readFile(archive);
+  const staged=await stageWindowsRecoveryApp(asar,app,scratch);
+  const instrumented=join(scratch,'recovery-only-app','resources','app.asar');
+  assert.equal(staged,join(scratch,'recovery-only-app','OpenMind Harness.exe'));
+  assert.equal((await readFile(staged,'utf8')),'executable fixture');
+  assert.deepEqual(await readFile(archive),original);
+  assert.equal(asar.extractFile(instrumented,'main.cjs').toString('utf8'),instrumentEntry(main));
+  assert.equal(asar.extractFile(instrumented,'chat-preload.cjs').toString('utf8'),'preload fixture');
+  assert.throws(()=>verifyProductionArchive(asar,instrumented),/barrier is present/);
+  assert.throws(()=>instrumentEntry('wrong source'),/one checkpoint recovery retry boundary/);
+  await writeFile(join(source,'main.cjs'),main+'\n// unrelated alteration\n');
+  const wrongSource=join(temp,'wrong-source.asar');
+  await asar.createPackage(source,wrongSource);
+  assert.throws(()=>verifyProductionArchive(asar,wrongSource),/differs from the verified source/);
+ }finally{
+  await rm(temp,{recursive:true,force:true});
  }
 });

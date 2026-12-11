@@ -8,6 +8,9 @@ on:
       live_provider:
         type: string
         required: false
+      verify_recovery_barrier_isolation:
+        type: boolean
+        default: false
     secrets:
       OPENAI_API_KEY:
         required: false
@@ -50,7 +53,7 @@ jobs:
           path: candidate
       - name: Install pinned browser driver
         shell: bash
-        run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+        run: npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
       - name: Install verified Linux candidate
         if: runner.os == 'Linux'
         shell: bash
@@ -87,6 +90,8 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_VERIFY_PRODUCTION_ARCHIVE: ${{ inputs.verify_recovery_barrier_isolation && '1' || '0' }}
+          OMH_TEST_WINDOWS_RECOVERY_OVERLAP: ${{ inputs.verify_recovery_barrier_isolation && runner.os == 'Windows' && '1' || '0' }}
           OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
         shell: bash
         run: |

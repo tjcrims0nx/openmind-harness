@@ -8,8 +8,8 @@ import {RuntimeView} from './RuntimeView';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
-type PrivacyState={enabled:boolean;revision:number;activeId:string;conversations:{id:string;title:string}[]};
-type PrivacyAction='enable'|'disable'|'delete-all'|'new'|'open'|'delete';
+type PrivacyState={enabled:boolean;restoreBlocked:boolean;revision:number;activeId:string;conversations:{id:string;title:string}[]};
+type PrivacyAction='retry-restore'|'enable'|'disable'|'delete-all'|'new'|'open'|'delete';
 type DesktopCheckpoint={
  read:()=>DesktopSnapshot|null;
  write:(snapshot:DesktopSnapshot,revision:number)=>boolean;
@@ -216,6 +216,7 @@ export function App(){
    setPrivacy(result.privacy);
    setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
    setPrivacyRequest(null);setPrivacyError(false);
+   if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
    return true;
   }catch{setPrivacyError(true);return false;}
  }
@@ -292,6 +293,7 @@ export function App(){
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
+     {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
@@ -314,8 +316,9 @@ export function App(){
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
-       <p>{privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
-       {!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
+       <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
+       {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
+        :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
         :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
        <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
        {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
