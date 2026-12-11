@@ -33,18 +33,18 @@
 
 ### Desktop build status
 
-The Windows and Linux build from `main` at `503a6d1` includes the native runtime, the scoped MCP bridge and opt-in encrypted chat storage. CI installed the Windows installer and Ubuntu package, streamed a reply on two launches, and verified uninstall. [Installed desktop results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48678413964)
+The Windows and Linux build from `main` at `485b378` includes the native runtime, the scoped MCP bridge and opt-in encrypted chat storage. CI installed the Windows installer and Ubuntu package, streamed a reply on two launches, and verified uninstall. [Installed desktop results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48684916678)
 
 ### 📥 Downloads
 
-**Windows and Linux desktop · unsigned build `503a6d1`**
+**OpenMind Harness Desktop · Beta 1** · Windows x64 and Linux amd64 · unsigned
 
-| Platform | Download | Included packages |
+| Platform | Installer | Portable |
 | --- | --- | --- |
-| Windows x64 | [Windows archive](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48677436147/artifacts/16470941665) | NSIS installer and portable EXE |
-| Linux x86_64 / amd64 | [Linux archive](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48677436147/artifacts/16469503827) | AppImage and Debian / Ubuntu package |
+| Windows x64 | [Download Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-win-x64-portable.exe) |
+| Linux x86_64 / amd64 | [Download Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-linux-x86_64.AppImage) |
 
-Sign in to GitHub, extract the ZIP and compare the package’s SHA-256 with its filename in the enclosed `SHA256SUMS.txt`. GitHub retains these artifacts until December 25, 2026 (UTC). After they expire, choose a successful desktop package run on `main` and use the checksum manifest from that run. [Desktop package builds](https://github.com/tjcrims0nx/openmind-harness/actions/workflows/desktop-packages.yml?query=branch%3Amain+event%3Apush)
+These packages come from commit `485b378`. Verify your file against the [Beta 1 SHA-256 manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/SHA256SUMS.txt). [Release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.1)
 
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
@@ -73,7 +73,7 @@ Retired OpenCode execution is no longer supported. Native tasks require explicit
 
 ### 🚀 Quick start
 
-For Windows or Linux, download the archive for your platform above. To build from source or install the native runtime, follow the [installation guide](INSTALL.md).
+For Windows or Linux, download the package for your platform above. To build from source or install the native runtime, follow the [installation guide](INSTALL.md).
 
 ### 🌐 Providers
 

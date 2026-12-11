@@ -2,7 +2,7 @@
 
 ## Windows and Linux desktop
 
-Download the unsigned Windows or Linux archive from the [desktop downloads table](README.md#-downloads). Extract it and verify your package against the enclosed `SHA256SUMS.txt`. Some older builds have the same package filenames, so use the manifest from the archive you downloaded.
+Download your unsigned Windows or Linux package from the [desktop downloads table](README.md#-downloads). Check its SHA-256 against the matching filename in the [Desktop Beta 1 manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/SHA256SUMS.txt). Older packages share the same filenames.
 
 Quit running OMH processes before changing installations. Keep your Electron profile, workspace, evidence database and audit history. Follow the [platform-specific install and removal instructions](desktop/README.md#desktop-packages).
 
