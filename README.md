@@ -46,6 +46,19 @@ The Windows and Linux build from `main` at `485b378` includes the native runtime
 
 These packages come from commit `485b378`. Verify your file against the [Beta 1 SHA-256 manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/SHA256SUMS.txt). [Release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.1)
 
+#### Verify desktop build provenance
+
+The existing public Beta 1 downloads are unsigned and predate the build-attestation workflow. For future attested candidates, obtain the installer and matching platform manifest from the verified workflow run. Install a current GitHub CLI and verify each downloaded file against the expected repository, workflow and full candidate commit SHA:
+
+```sh
+gh attestation verify YOUR_INSTALLER --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest EXPECTED_COMMIT_SHA
+gh attestation verify SHA256SUMS.txt --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest EXPECTED_COMMIT_SHA
+```
+
+Replace the placeholders with the actual filename and independently confirmed full commit SHA recorded by the release workflow (for pull requests, this may be the tested merge commit). For standalone provenance workflow artifacts, use `desktop-build-provenance.yml` instead. Verify the installer hash against the matching manifest as well. On Linux use `sha256sum -c SHA256SUMS.txt` when both listed packages are present; on Windows use `Get-FileHash -Algorithm SHA256 YOUR_INSTALLER` in PowerShell and compare the digest with the manifest.
+
+A failed attestation or hash check is a reason not to install. Build attestations establish GitHub workflow provenance, not Windows Authenticode publisher identity or Linux release-key signing. Those publisher signatures remain outstanding.
+
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
 | Platform | Package | Download |
