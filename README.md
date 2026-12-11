@@ -4,7 +4,7 @@
 > OpenMind Harness is currently in beta and requires further testing and validation. Features, integrations, and platform support may be incomplete, unstable, or change without notice. Expect bugs; verify behavior in a non-production environment before relying on it for important work. Please report reproducible issues through [GitHub Issues](https://github.com/tjcrims0nx/openmind-harness/issues).
 
 <p align="center">
-  <img src="docs/images/omh-hero-mcp.webp" alt="OpenMind Harness · local AI runtime, agents, providers and MCP" width="100%">
+  <img src="docs/images/omh-openui-desktop.png" alt="OpenMind Harness desktop OpenUI workspace with model selection, settings, schedules, and skills" width="100%">
 </p>
 
 <h1 align="center">OpenMind Harness</h1>
@@ -124,10 +124,9 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 - 🔧 [Desktop setup and limitations](desktop/README.md) · [Desktop build workflow](.github/workflows/desktop-packages.yml).
 
 <p align="center">
-  <img src="docs/images/omh-openui-desktop.webp" alt="OpenMind Harness chat interface on desktop" width="720">
   <img src="docs/images/omh-openui-mobile.webp" alt="OpenMind Harness chat interface on mobile" width="220">
 </p>
-<p align="center"><sub>Chat-first OpenUI interface — desktop and mobile.</sub></p>
+<p align="center"><sub>OpenUI chat in a narrow layout.</sub></p>
 
 The desktop packages are unsigned. The installed tests cover the Windows NSIS installer and Ubuntu DEB. Live-provider results and their tested revisions are listed in the [desktop verification details](desktop/README.md#installed-chat-verification).
 
