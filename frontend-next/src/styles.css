@@ -297,3 +297,19 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  .stage::before{animation:omh-current-cyan 11s ease-in-out -4s infinite alternate}
  .stage::after{animation:omh-current-violet 15s ease-in-out -9s infinite alternate}
 }
+
+/* Hosted preview settings are a workspace page, not a dialog. */
+.web-settings{min-height:0;min-width:0;flex:1;overflow:auto;padding:clamp(16px,4vw,36px)}
+.web-settings-inner{width:min(100%,690px);margin:0 auto;display:grid;gap:14px}
+.web-settings-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.web-settings h1,.web-settings h2,.web-settings p{margin:0}
+.web-settings h1{font-size:clamp(24px,6vw,38px)}
+.web-settings h2{font-size:18px}
+.web-settings p,.web-settings label{color:#c7a8dc;font-size:14px;line-height:1.55}
+.web-settings section{min-width:0;display:grid;gap:12px;border:1px solid #654078;border-radius:14px;background:#100b16;padding:clamp(14px,4vw,22px)}
+.web-settings button{justify-self:start;border:1px solid #654078;background:#30203d;color:#f5f2ff;border-radius:9px;padding:9px 13px;min-height:42px}
+.web-settings button.primary{background:#8a22b4;border-color:#b65cee}
+.web-settings button:disabled{opacity:.65}
+.web-provider-form{display:grid;gap:8px;min-width:0}
+.web-provider-form input,.web-provider-form select{min-width:0;width:100%;font-size:16px;background:#100b16;color:#f5f2ff;border:1px solid #654078;border-radius:9px;padding:10px}
+.web-setting-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}

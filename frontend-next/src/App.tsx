@@ -84,6 +84,11 @@ export function App(){
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
+ const [confirmClearChat,setConfirmClearChat]=useState(false);
+ const [settingsNotice,setSettingsNotice]=useState('');
+ const publicSettings=publicByok&&showSettings;
+ const webSettingsHeading=useRef<HTMLHeadingElement>(null);
+ useEffect(()=>{if(publicSettings)webSettingsHeading.current?.focus();},[publicSettings]);
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
  const menuToggle = useRef<HTMLButtonElement>(null);
@@ -218,7 +223,7 @@ export function App(){
    setToken(nextToken);
    setTokenDraft('');
    setNotice('Provider key set for this tab.');
-   setShowConnect(false);
+   setSettingsNotice('Provider key is set for this tab.');
    return;
   }
   if(!local && nextToken!==token){
@@ -255,18 +260,31 @@ export function App(){
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
  }
+ function closePublicSettings(){
+  setTokenDraft('');
+  setConfirmClearChat(false);
+  setShowSettings(false);
+ }
  function openSettings(){
+  if(publicByok){
+   setTokenDraft('');
+   setKeyProvider(current=>byokProvider||current||providers.find(p=>p.id!==sharedGemini)?.id||'');
+   setSettingsNotice('');
+   setConfirmClearChat(false);
+   setShowSettings(true);
+   return;
+  }
   setPrivacy(desktopCheckpoint()?.privacy()??null);
   setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
  }
- function selectView(next:(typeof MENU)[number]){setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function selectView(next:(typeof MENU)[number]){if(publicByok)closePublicSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  return <div className="omh-shell">
   <aside id="workspace-navigation" ref={navigation} className={'sidebar'+(menu?' expanded':'')}>
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
-    {(renderDemo?MENU.slice(0,1):MENU).map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
+    {(renderDemo?MENU.slice(0,1):MENU).map((item,index)=><button key={item} className={!publicSettings&&view===item?'selected':''} onClick={()=>selectView(item)}>
       <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
@@ -277,11 +295,56 @@ export function App(){
    <header className="app-header"><div className="header-left">
     <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>☰</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
-    <strong>OpenMind Harness</strong><span className="divider">/</span><span>{view}</span>
+    <strong>OpenMind Harness</strong><span className="divider">/</span><span>{publicSettings?'Settings':view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
-   <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
-   <button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button" disabled={busy}>{publicByok?'Provider key':'Connect'}</button></div></header>
-   {view==='Chat'?<main className="chat-layout">
+   <button onClick={openSettings} aria-current={publicSettings?'page':undefined} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
+   {!publicByok&&<button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button" disabled={busy}>Connect</button>}</div></header>
+   {publicSettings?<main className="web-settings" aria-labelledby="web-settings-title">
+    <div className="web-settings-inner">
+     <div className="web-settings-heading">
+      <div><span className="eyebrow">WORKSPACE</span><h1 id="web-settings-title" tabIndex={-1} ref={webSettingsHeading}>Settings</h1></div>
+      <button type="button" onClick={closePublicSettings}>Back to chat</button>
+     </div>
+     <section aria-labelledby="web-provider-title">
+      <h2 id="web-provider-title">Providers</h2>
+      <p>{providers.some(p=>p.id===sharedGemini&&p.available)?'Shared Gemini works without a key. Use the form below to connect your own provider.':'Use your own provider key to start chatting.'}</p>
+      {providers.some(p=>p.id===sharedGemini&&p.available)&&
+       <button type="button" disabled={busy||providerId===sharedGemini} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>
+        {providerId===sharedGemini?'Shared Gemini selected':'Use shared Gemini'}
+       </button>}
+      <form className="web-provider-form" aria-label="Personal provider" onSubmit={event=>{event.preventDefault();if(!busy)connectWorkspace();}}>
+       <label htmlFor="web-key-provider">Provider</label>
+       <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');setSettingsNotice('');}}>
+        {providers.filter(p=>p.id!==sharedGemini).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
+       </select>
+       <label htmlFor="web-provider-key">Provider API key</label>
+       <input id="web-provider-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
+        maxLength={512} disabled={busy} value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste your provider key"/>
+       <div className="web-setting-actions">
+        <button className="primary" type="submit" disabled={busy||!keyProvider||!/^[!-~]{8,512}$/.test(tokenDraft.trim())}>Use provider</button>
+        {token&&<button type="button" disabled={busy} onClick={()=>{
+         if(providerId===byokProvider)changeProvider(providers.some(p=>p.id===sharedGemini&&p.available)?sharedGemini:'');
+         setToken('');setTokenDraft('');setByokProvider('');setSettingsNotice('Personal provider key removed.');
+        }}>Forget personal key</button>}
+       </div>
+      </form>
+      <p role="status">{settingsNotice||(token?'Personal provider key is set for this tab.':'No personal provider key is set.')}</p>
+     </section>
+     <section aria-labelledby="web-workspace-title">
+      <h2 id="web-workspace-title">Workspace</h2>
+      <p>Guest workspace. Refreshing the page clears the chat, draft, and personal provider key.</p>
+      <button type="button" disabled={busy||(!draft&&!history.length)} onClick={()=>setConfirmClearChat(true)}>Clear chat and draft</button>
+      {confirmClearChat&&<div className="web-setting-actions" role="group" aria-label="Confirm clear chat">
+       <button type="button" disabled={busy} onClick={()=>{newChat();setConfirmClearChat(false);}}>Confirm clear</button>
+       <button type="button" onClick={()=>setConfirmClearChat(false)}>Cancel</button>
+      </div>}
+     </section>
+     <section aria-labelledby="web-mcp-title">
+      <h2 id="web-mcp-title">MCP</h2>
+      <p>MCP tools aren’t connected in the public preview. The desktop app supports the local read-only evidence bridge.</p>
+     </section>
+    </div>
+   </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
      <div><span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span><h1>Chat</h1></div>
      <div className="model-controls"><label htmlFor="chat-provider">Model</label>
@@ -322,25 +385,22 @@ export function App(){
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
-  {showConnect&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
+  {showConnect&&!publicByok&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
     <section className="connect-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowConnect(false)}>×</button>
       <img src="/app-icon.webp" alt="" width="44" height="44"/>
-      <h2 id="connect-title">{publicByok?'Bring your own provider key':'Connect your workspace'}</h2>
-      <p>{publicByok?'No signup. Choose the provider that issued your key. Refreshing clears your key and chat.':local?'This local OMH session reads credentials from the server environment.':'Enter your dashboard access token. This is not your provider API key and is kept only in this browser tab.'}</p>
-      {publicByok&&<><label htmlFor="key-provider">Provider</label><select id="key-provider" value={keyProvider} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');}}>
-        {providers.filter(p=>p.id!==sharedGemini).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
-      </select></>}
-      {!local&&<><label htmlFor="access-token">{publicByok?'Provider API key':'Dashboard access token'}</label><input id="access-token" type="password" autoComplete="off" value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder={publicByok?'Paste your provider key':'Paste OMH_WEB_ACCESS_TOKEN'}/></>}
+      <h2 id="connect-title">Connect your workspace</h2>
+      <p>{local?'This local OMH session reads credentials from the server environment.':'Enter your dashboard access token. This is not your provider API key and is kept only in this browser tab.'}</p>
+      {!local&&<><label htmlFor="access-token">Dashboard access token</label><input id="access-token" type="password" autoComplete="off" value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste OMH_WEB_ACCESS_TOKEN"/></>}
       <div className="dialog-actions"><button onClick={()=>setShowConnect(false)}>Cancel</button>
-       <button className="primary" disabled={busy||(publicByok&&(!keyProvider||!/^[!-~]{8,512}$/.test(tokenDraft.trim())))} onClick={connectWorkspace}>{local?'Refresh providers':'Connect'}</button></div>
+       <button className="primary" disabled={busy} onClick={connectWorkspace}>{local?'Refresh providers':'Connect'}</button></div>
     </section>
    </Modal>}
-  {showSettings&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
+  {showSettings&&!publicByok&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
     <section className="connect-dialog settings-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
-      <p>{publicByok?'Use your own provider key for this tab.':'Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.'}</p>
+      <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
        <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
@@ -363,10 +423,9 @@ export function App(){
       </section>}
       <h3>Providers</h3>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{(publicByok?(p.id===sharedGemini?p.available:p.id===byokProvider&&Boolean(token)):p.available)?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
       </ul>}
-      {publicByok&&<div className="dialog-actions"><button disabled={busy||!token} onClick={()=>{setToken('');setTokenDraft('');setByokProvider('');setProviderId(providers.some(p=>p.id===sharedGemini&&p.available)?sharedGemini:'');setHistory([]);setDraft('');setNotice('Provider key and chat cleared.');}}>Clear provider key and chat</button></div>}
-      {!local&&!publicByok&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
+      {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
       <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
