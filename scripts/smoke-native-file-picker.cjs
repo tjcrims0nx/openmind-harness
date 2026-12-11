@@ -40,6 +40,58 @@ async function findXWindow(pid, title) {
   }
   throw Error('Native X11 file picker did not appear');
 }
+async function linuxNativeAction(pid, title, button, selectedPath) {
+  const picker = title === 'Attach files';
+  const confirm = ({ 'Save to File Library?': 'Save locally', 'Share document text?': 'Share and send' })[title];
+  assert.ok(picker || confirm, 'Unexpected native dialog');
+  if (selectedPath !== undefined) {
+    assert.ok(picker && button === 'Open' && isAbsolute(selectedPath), 'Invalid picker action');
+  } else {
+    assert.ok(button === 'Cancel' || (!picker && button === confirm), 'Unexpected native button');
+  }
+  const window = await findXWindow(pid, title);
+  const properties = (await execute('xprop', ['-id', window, 'WM_TRANSIENT_FOR', '_NET_WM_WINDOW_TYPE'],
+    { timeout: 4000 })).stdout;
+  const parent = properties.match(/^WM_TRANSIENT_FOR\(WINDOW\): window id # (0x[1-9a-f][0-9a-f]*)/mi)?.[1];
+  const typedDialog = /^_NET_WM_WINDOW_TYPE\([^)]*\) = [^\n]*_NET_WM_WINDOW_TYPE_DIALOG/m.test(properties);
+  const ownerProperties = parent ? (await execute('xprop', ['-id', parent, '_NET_WM_PID'],
+    { timeout: 4000 })).stdout : '';
+  const owned = Number(ownerProperties.match(/^_NET_WM_PID\(CARDINAL\) = (\d+)$/m)?.[1]) === pid;
+  const diagnostic = { typedDialog, transient: Boolean(parent), owned, focused: false };
+  try {
+    assert.ok(typedDialog && owned, 'Native dialog must be transient for the installed app');
+    await xdotool(['windowfocus', '--sync', window]);
+    const assertFocus = async () => {
+      diagnostic.focused = (await xdotool(['getwindowfocus'])) === window;
+      assert.ok(diagnostic.focused, 'Native dialog did not retain X11 focus');
+    };
+    const key = async (...keys) => {
+      await assertFocus();
+      await xdotool(['key', '--clearmodifiers', ...keys]);
+    };
+
+    // Chromium disables the GTK AT-SPI bridge. Use the real GTK keyboard
+    // path, not renderer IPC or an injected answer. The exact selected file
+    // and the effects of each consent answer are asserted by the caller.
+    if (selectedPath !== undefined) {
+      await key('ctrl+l');
+      await assertFocus();
+      await xdotool(['type', '--clearmodifiers', '--delay', '3', '--', selectedPath]);
+      // GTK updates location completion asynchronously after the last key.
+      // Submitting while that update is pending leaves the chooser open.
+      await delay(400);
+      await key('Return');
+    } else if (button === 'Cancel') {
+      await key('Escape');
+    } else {
+      // These two-button GTK prompts start on the default Cancel button.
+      // Move focus to the affirmative button and activate that focused button.
+      await key('Tab', 'space');
+    }
+  } finally {
+    console.log('OMH_X11_PICKER=' + JSON.stringify(diagnostic));
+  }
+}
 async function nativeAction(app, title, button, selectedPath) {
   // Playwright's OS spawn process can be a Windows cmd.exe wrapper.
   // The Electron main process is the owner we need, not its launcher.
@@ -62,52 +114,7 @@ async function nativeAction(app, title, button, selectedPath) {
     });
     return;
   }
-  if (title === 'Attach files') {
-    const window = await findXWindow(pid, title);
-    const rawProperties=(await execute('xprop',['-id',window,'WM_CLASS','WM_TRANSIENT_FOR','_NET_WM_WINDOW_TYPE'],{timeout:4000})).stdout;
-    console.log('OMH_X11_PICKER='+JSON.stringify({
-      hasClass:/^WM_CLASS\(STRING\) = /m.test(rawProperties),
-      transient:/^WM_TRANSIENT_FOR\(WINDOW\): window id # 0x[1-9a-f]/mi.test(rawProperties),
-      typedDialog:/^_NET_WM_WINDOW_TYPE\([^)]*\) = [^\n]*_NET_WM_WINDOW_TYPE_DIALOG/m.test(rawProperties)
-    }));
-    await xdotool(['windowfocus', '--sync', window]);
-    if (!selectedPath) {
-      assert.equal(button, 'Cancel');
-      await xdotool(['key', '--clearmodifiers', 'Escape']);
-      return;
-    }
-    assert.equal(button, 'Open');
-    await xdotool(['key', '--clearmodifiers', 'ctrl+l']);
-  }
-  function emitLinuxDiagnostics(stdout){
-    const keys=['apps','ownedApps','gtkApps','windows','ownedDialogs','exactTitle','foreignTitle',
-      'editable','focusedEditable','locationLabel','buttons','expectedButton','scope'];
-    for(const raw of String(stdout||'').split(/\r?\n/)){
-      const line=raw.trim();
-      if(['location-verified','button-invoked'].includes(line))console.log('OMH_NATIVE_HELPER_DETAIL='+line);
-      if(!line.startsWith('OMH_GTK_PICKER='))continue;
-      try{
-        const stats=JSON.parse(line.slice('OMH_GTK_PICKER='.length));
-        if(stats&&typeof stats==='object'&&!Array.isArray(stats)&&Object.keys(stats).length===keys.length&&
-           keys.every(key=>Number.isInteger(stats[key])&&stats[key]>=0&&stats[key]<=16384))
-          console.log('OMH_GTK_PICKER='+JSON.stringify(Object.fromEntries(keys.map(key=>[key,stats[key]]))));
-      }catch{}
-    }
-  }
-  const result = await execute('/usr/bin/python3', [
-    join(__dirname, 'native-file-dialog-linux.py'), '--pid', String(pid),
-    '--title', title, '--button', button,
-    ...(selectedPath ? ['--selection', selectedPath] : [])
-  ], { timeout: selectedPath ? 34000 : 20000 }).catch(error=>{
-    emitLinuxDiagnostics(error.stdout);
-    // Only preserve allowlisted helper diagnostics, never paths or UI dumps.
-    const allowed=['Native location entry not found','Native location entry did not accept the file path',
-      'Native location entry did not retain the file path','Expected native dialog button not found',
-      'Native dialog button did not accept its OS accessibility action','Native dialog action is ambiguous'];
-    for(const line of String(error.stderr||'').split(/\r?\n/))if(allowed.includes(line.trim()))console.log('OMH_NATIVE_HELPER_DETAIL='+line.trim());
-    throw error;
-  });
-  emitLinuxDiagnostics(result.stdout);
+  await linuxNativeAction(pid, title, button, selectedPath);
 }
 async function liveLoopback(marker) {
   const observations = [];
@@ -168,13 +175,13 @@ async function main() {
   const profile = join(root, 'profile');
   const vaultName = join(profile, 'file-library.v1');
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-    /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|AT_SPI_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
+    /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|TMP|TEMP|TMPDIR|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|LANG)$/i.test(name)));
   Object.assign(env, {
     XDG_CONFIG_HOME: join(root, 'config'),
     OMH_WORKSPACE: join(root, 'workspace'),
     OMH_STATE_DIR: join(root, 'state'),
     OMH_OLLAMA_MODEL: model
-  }, isLinux ? { GTK_USE_PORTAL: '0', GTK_A11Y: '1', NO_AT_BRIDGE: '0', GTK_MODULES: 'atk-bridge' } : {});
+  }, isLinux ? { GTK_USE_PORTAL: '0' } : {});
   let app, upstream;
   const evidence = {
     platform: process.platform,

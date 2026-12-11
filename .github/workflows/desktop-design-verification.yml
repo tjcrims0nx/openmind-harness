@@ -11,7 +11,6 @@ on:
       - 'scripts/smoke-installed-openui-chat.cjs'
       - 'scripts/smoke-native-file-picker.cjs'
       - 'scripts/native-file-picker-windows.ps1'
-      - 'scripts/native-file-dialog-linux.py'
       - '.github/workflows/installed-openui-chat-check.yml'
       - 'scripts/installed-chat-fixture.cjs'
       - '.github/workflows/desktop-design-verification.yml'

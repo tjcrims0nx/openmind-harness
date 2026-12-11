@@ -70,7 +70,7 @@ jobs:
           test "${#packages[@]}" -eq 1
           picker_deps=()
           if [[ "$OMH_TEST_NATIVE_FILE_PICKER" == 1 ]]; then
-            picker_deps=(xdotool x11-utils at-spi2-core python3-gi gir1.2-atspi-2.0)
+            picker_deps=(xdotool x11-utils)
           fi
           bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${picker_deps[@]}" "./${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
@@ -125,7 +125,6 @@ jobs:
               set -eo pipefail
               dbus-update-activation-environment DISPLAY XAUTHORITY
               printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock
-              /usr/bin/python3 scripts/native-file-dialog-linux.py --prime
               node scripts/smoke-native-file-picker.cjs
             '
           else
