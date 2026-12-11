@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 
-export function ChatOrb({variant,active=false}:{variant:'silver'|'purple';active?:boolean}){
+export function ChatOrb({variant,active=false,drifting=false}:{variant:'silver'|'purple';active?:boolean;drifting?:boolean}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const [gpuReady,setGpuReady]=useState(false);
  useEffect(()=>{
@@ -31,7 +31,7 @@ export function ChatOrb({variant,active=false}:{variant:'silver'|'purple';active
    setGpuReady(false);
   };
  },[active]);
- return <span className={'composer-orb orb-'+variant} aria-hidden="true" data-active={active?'true':undefined} data-renderer={active&&gpuReady?'webgpu':'css'}>
+ return <span className={'composer-orb orb-'+variant} aria-hidden="true" data-active={active?'true':undefined} data-drifting={variant==='purple'&&drifting&&!active?'true':undefined} data-renderer={active&&gpuReady?'webgpu':'css'}>
   <span className="composer-orb-fallback"/>
   {active&&<canvas ref={canvas} width={64} height={64}/>}
  </span>;

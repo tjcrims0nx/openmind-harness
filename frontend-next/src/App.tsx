@@ -74,6 +74,7 @@ export function App(){
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
  const [waitingForReply,setWaitingForReply]=useState(false);
+ const latestAssistant=publicByok&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
  useLayoutEffect(()=>{
   const checkpoint=desktopCheckpoint();
   // Keep the last stable transcript and pre-send draft during an in-flight
@@ -369,7 +370,7 @@ export function App(){
        <div className="suggestions">{(publicByok?['Plan a project','Review code','Explain an idea']:['Plan a project','Review some code','Explain a concept']).map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{publicByok&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className={publicByok&&m.role==='assistant'?'message-role assistant-byline':'message-role'}>
-        {publicByok&&m.role==='assistant'&&<ChatOrb variant="purple"/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
+        {publicByok&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
