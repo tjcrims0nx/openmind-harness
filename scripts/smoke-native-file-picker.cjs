@@ -75,11 +75,22 @@ async function linuxNativeAction(pid, title, button, selectedPath) {
     // and the effects of each consent answer are asserted by the caller.
     if (selectedPath !== undefined) {
       await key('ctrl+l');
+      // GTK creates/focuses its location entry asynchronously. Do not type
+      // into the file list while the entry is being revealed.
+      await delay(250);
+      await key('ctrl+a');
       await assertFocus();
-      await xdotool(['type', '--clearmodifiers', '--delay', '3', '--', selectedPath]);
-      // GTK updates location completion asynchronously after the last key.
-      // Submitting while that update is pending leaves the chooser open.
+      await xdotool(['type', '--clearmodifiers', '--delay', '15', '--', selectedPath]);
       await delay(400);
+      // Read back the actual native selection via the isolated X11 clipboard.
+      // This is a synthetic fixture path; never emit it or clipboard contents.
+      await key('ctrl+a');
+      await key('ctrl+c');
+      const copied = (await execute('xclip', ['-selection', 'clipboard', '-out'],
+        { timeout: 4000, maxBuffer: 16384 })).stdout;
+      diagnostic.pathVerified = copied === selectedPath;
+      assert.ok(diagnostic.pathVerified, 'Native location entry did not retain the exact fixture path');
+      await key('End');
       await key('Return');
     } else if (button === 'Cancel') {
       await key('Escape');
