@@ -430,3 +430,29 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  .public-preview .model-controls select,.public-preview .model-controls button{height:36px;min-height:36px}
  .public-preview .web-settings-heading{padding-bottom:10px}
 }
+
+
+/* Preview-only refinement: shared spacing, focus and response rhythm. */
+.public-preview{
+ --preview-space-1:4px;--preview-space-2:8px;--preview-space-3:12px;--preview-space-4:16px;
+ --preview-radius-control:10px;--preview-radius-surface:16px;
+}
+.public-preview button:focus-visible,.public-preview select:focus-visible,.public-preview input:focus-visible{
+ outline:2px solid var(--preview-accent);outline-offset:3px;
+}
+.public-preview .composer{border-radius:var(--preview-radius-surface);padding:var(--preview-space-3) var(--preview-space-4)}
+.public-preview .composer textarea{line-height:1.55;resize:none}
+.public-preview .compose-row{gap:var(--preview-space-2)}
+.public-preview .compose-row button,.public-preview .model-controls select,.public-preview .model-controls button{border-radius:var(--preview-radius-control)}
+.public-preview .message.assistant{padding-inline:0;width:100%;max-width:100%}
+.public-preview .message.assistant h1,.public-preview .message.assistant h2,.public-preview .message.assistant h3{letter-spacing:-.025em;line-height:1.3}
+.public-preview .message.assistant pre{border:1px solid var(--preview-line);border-radius:var(--preview-radius-control);padding:var(--preview-space-3);background:var(--preview-panel)}
+.public-preview .message.assistant a{text-underline-offset:3px}
+.public-preview .sidebar nav button,.public-preview .model-controls button,.public-preview .settings-gear{transition:background-color .16s ease,color .16s ease}
+@media(max-width:600px){
+ .public-preview .composer{padding:var(--preview-space-2) var(--preview-space-3)}
+ .public-preview .compose-row button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+ .public-preview .sidebar nav button,.public-preview .model-controls button,.public-preview .settings-gear{transition:none}
+}
