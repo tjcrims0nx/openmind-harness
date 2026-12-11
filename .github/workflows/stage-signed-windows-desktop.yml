@@ -1,0 +1,161 @@
+name: Stage signed Windows desktop (no publication)
+on:
+  workflow_dispatch:
+    inputs:
+      verification_run:
+        description: Successful full Release candidate verification run ID for this default-branch commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  signed-package:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    environment: windows-release-signing
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Require a full release-verification run at the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.verification_run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUN_ID -notmatch '^[1-9][0-9]*$') { throw 'Invalid verification run ID' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN_ID" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.head_sha -cne $env:GITHUB_SHA -or
+              $run.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or
+              $run.head_branch -cne $env:DEFAULT_BRANCH -or $run.event -cne 'workflow_dispatch' -or
+              $run.path -cne '.github/workflows/release-verification.yml' -or
+              $run.status -cne 'completed' -or $run.conclusion -cne 'success') { throw 'Full release verification is required on this exact commit' }
+          $jobs = gh run view $env:RUN_ID --repo $env:GITHUB_REPOSITORY --json jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not inspect release verification jobs' }
+          foreach ($name in 'verify', 'provenance (win)', 'provenance (linux)') {
+            if (@($jobs.jobs | Where-Object { $_.name -ceq $name -and $_.conclusion -ceq 'success' }).Count -ne 1) {
+              throw "Required verification job missing or not successful: $name"
+            }
+          }
+      - name: Build dependencies before authenticating to Azure
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ErrorActionPreference = 'Stop'
+          npm --prefix desktop install --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk run build
+          node --test desktop/bridge-sdk/bridge-integration.test.mjs
+          npm --prefix frontend-next install --no-audit --no-fund
+          npm --prefix frontend-next run build
+          node --test desktop/desktop.test.cjs
+          node --test desktop/windows-release-signing-config.test.cjs
+          node desktop/make-icon.cjs
+      - name: Validate signing profile settings
+        working-directory: desktop
+        env:
+          OMH_AZURE_SIGNING_ENDPOINT: ${{ vars.OMH_AZURE_SIGNING_ENDPOINT }}
+          OMH_AZURE_SIGNING_ACCOUNT: ${{ vars.OMH_AZURE_SIGNING_ACCOUNT }}
+          OMH_AZURE_SIGNING_PROFILE: ${{ vars.OMH_AZURE_SIGNING_PROFILE }}
+          OMH_WINDOWS_PUBLISHER_NAME: ${{ vars.OMH_WINDOWS_PUBLISHER_NAME }}
+          OMH_WINDOWS_PUBLISHER_SUBJECT: ${{ vars.OMH_WINDOWS_PUBLISHER_SUBJECT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:OMH_WINDOWS_PUBLISHER_SUBJECT)) { throw 'Configure the approved Authenticode subject' }
+          node windows-release-signing-config.cjs "$env:RUNNER_TEMP\omh-windows-signing.json"
+          if ($LASTEXITCODE -ne 0) { throw 'Missing or invalid Windows signing settings' }
+      - name: Authenticate through GitHub OIDC (no stored Azure client secret)
+        uses: azure/login@8216e11d8cd9b42fe925c852af8e76311ff067ac # v2
+        with:
+          client-id: ${{ vars.OMH_AZURE_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ vars.OMH_AZURE_SIGNING_TENANT_ID }}
+          subscription-id: ${{ vars.OMH_AZURE_SIGNING_SUBSCRIPTION_ID }}
+      - name: Build and sign NSIS and portable files
+        working-directory: desktop
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npx --no-install electron-builder --config "$env:RUNNER_TEMP\omh-windows-signing.json" --win nsis portable --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'Signing build failed' }
+          node verify-packages.cjs win
+          if ($LASTEXITCODE -ne 0) { throw 'Signed package verification failed' }
+      - name: Verify the signatures and install the signed package
+        env:
+          OMH_WINDOWS_PUBLISHER_SUBJECT: ${{ vars.OMH_WINDOWS_PUBLISHER_SUBJECT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $PWD 'dist/desktop'
+          $nsis = @(Get-ChildItem $out -Filter 'OMH-Desktop-*-win-x64.exe' -File)
+          $portable = @(Get-ChildItem $out -Filter 'OMH-Desktop-*-win-x64-portable.exe' -File)
+          if ($nsis.Count -ne 1 -or $portable.Count -ne 1) { throw 'Expected exactly two Windows packages' }
+          function Assert-PublisherSignature([string]$file) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate -or
+                $signature.SignerCertificate.Subject -cne $env:OMH_WINDOWS_PUBLISHER_SUBJECT -or
+                $null -eq $signature.TimeStamperCertificate) {
+              throw "Missing or unexpected trusted publisher signature on $(Split-Path -Leaf $file)"
+            }
+          }
+          Assert-PublisherSignature $nsis[0].FullName
+          Assert-PublisherSignature $portable[0].FullName
+          Assert-PublisherSignature (Join-Path $out 'win-unpacked/OpenMind Harness.exe')
+          $target = Join-Path $env:RUNNER_TEMP 'omh-signed-installed'
+          $setup = Start-Process $nsis[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Signed NSIS install failed' }
+          Assert-PublisherSignature (Join-Path $target 'OpenMind Harness.exe')
+          Write-Output 'PASS: Both Windows packages and the installed app have the expected timestamped Authenticode signature.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-windows-desktop-candidate
+          path: |
+            dist/desktop/OMH-Desktop-*-win-x64.exe
+            dist/desktop/OMH-Desktop-*-win-x64-portable.exe
+            dist/desktop/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  attest-signed-packages:
+    needs: signed-package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-windows-desktop-candidate
+          path: signed
+      - name: Recheck hashes of the signed packages
+        run: |
+          set -euo pipefail
+          cd signed
+          [[ "$(wc -l < SHA256SUMS.txt)" == 2 ]]
+          sha256sum --strict --check SHA256SUMS.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: signed/*
+      - name: Verify provenance of exact signed packages and manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in signed/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/stage-signed-windows-desktop.yml" \
+              --source-digest "$GITHUB_SHA"
+          done
