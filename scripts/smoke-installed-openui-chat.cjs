@@ -358,6 +358,7 @@ async function main(attempt) {
     const unreadable=Buffer.from('invalid encrypted fixture');
     await writeFile(checkpointFile,unreadable);
     restarted=await launch();
+    mark('unreadable-checkpoint-cancel-retry');
     await restarted.getByRole('alert').filter({hasText:'Saved chats could not be loaded'}).waitFor();
     const memoryDraft='Session draft during recovery';
     await restarted.locator('#message').fill(memoryDraft);
@@ -366,9 +367,12 @@ async function main(attempt) {
     const retry=restarted.getByRole('button',{name:'Retry loading saved chats',exact:true});
     await retry.click();
     await restarted.getByRole('button',{name:'Cancel',exact:true}).click();
+    await closeSettings(restarted);
     assert.equal(await restarted.locator('#message').inputValue(),memoryDraft);
+    mark('unreadable-checkpoint-failed-retry');
+    await settings(restarted);
     await choose(restarted,'retry-restore');
-    await restarted.getByRole('dialog').getByRole('alert').waitFor();
+    await restarted.getByRole('main',{name:'Settings'}).getByRole('alert').filter({hasText:'Could not change chat storage'}).waitFor();
     assert.ok((await readFile(checkpointFile)).equals(unreadable),'Failed retry replaced the protected file');
     assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.read().draft),memoryDraft);
     await writeFile(checkpointFile,validFile);

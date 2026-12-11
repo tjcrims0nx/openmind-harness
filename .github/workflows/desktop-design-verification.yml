@@ -5,6 +5,8 @@ on:
     branches: [test/desktop-preview-design]
     paths:
       - 'frontend-next/**'
+      - 'modules/omjb-cancellation.test.mjs'
+      - '.github/workflows/installed-stream.yml'
       - 'desktop/**'
       - 'scripts/smoke-installed-openui-chat.cjs'
       - 'scripts/installed-chat-fixture.cjs'
@@ -21,5 +23,10 @@ jobs:
     with:
       mode: fixture
       verify_recovery_barrier_isolation: true
+  streaming:
+    needs: packages
+    uses: ./.github/workflows/installed-stream.yml
+    with:
+      use_caller_packages: true
   runtime:
     uses: ./.github/workflows/omh-modules.yml
