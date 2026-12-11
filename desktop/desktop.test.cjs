@@ -92,7 +92,7 @@ function checkpointHarness(t,decryptString){
  const file=join(profile,'chat-checkpoint.v1');
  fs.writeFileSync(file,'fixture ciphertext');
  const messages=[];
- const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){}};
+ const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,exit(){}};
  const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
  const context=vm.createContext({
   require:name=>name==='electron'?{app,ipcMain:{on(){}},safeStorage}:require(name),

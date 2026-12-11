@@ -2,11 +2,13 @@
 // Run the same UI assertions against installed binaries in controlled and live modes.
 const assert = require('node:assert/strict');
 const { _electron } = require('playwright-core');
-const { mkdtemp, mkdir, readFile, writeFile, rm } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, writeFile, rename, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join, isAbsolute } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
@@ -14,6 +16,29 @@ function mark(name) { stage = name; console.log('OMH_ACCEPTANCE_STAGE=' + name);
 class ConfirmedGemini503 extends Error {
   constructor(atStage) { super('Confirmed upstream Gemini 503'); this.atStage = atStage; }
 }
+async function checkWindowsDuplicate(profile, appPath, env) {
+  const file = join(profile, 'Local State');
+  const backup = file + '.test-backup';
+  const ownerKey = JSON.parse(await readFile(file, 'utf8')).os_crypt?.encrypted_key;
+  assert.ok(ownerKey, 'Primary profile has no OS-backed key');
+  // In this disposable test profile model the first-launch interval before
+  // Chromium has flushed the owner's key. Never log or export the key bytes.
+  await rename(file, backup);
+  try {
+    await promisify(execFile)(appPath, ['--user-data-dir=' + profile, '--disable-gpu'], {env, timeout:20000, windowsHide:true});
+    let settings;
+    try {
+      settings = await readFile(file, 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    const writtenKey = settings && JSON.parse(settings).os_crypt?.encrypted_key;
+    assert.ok(!writtenKey || writtenKey === ownerKey, 'Duplicate launch replaced the primary profile encryption key');
+  } finally {
+    await rename(backup, file);
+  }
+}
+
 async function main(attempt) {
   mark('environment');
   const mode = process.env.OMH_TEST_CHAT_MODE || 'live';
@@ -261,6 +286,12 @@ async function main(attempt) {
     assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
     mark('restart-isolation-verified');
     await restarted.screenshot({ path: join(output, 'full-restart.png') });
+    if (process.platform === 'win32') {
+      mark('duplicate-launch-preserves-profile-key');
+      const profile = join(root, 'profile');
+      assert.equal(userData, profile, 'Expected an isolated acceptance profile');
+      await checkWindowsDuplicate(profile, process.env.OMH_TEST_APP, env);
+    }
     mark('unreadable-checkpoint-recovery');
     await app.close(); app=null;
     const validFile=await readFile(checkpointFile);
@@ -338,7 +369,8 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
+      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
+      privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}
     }, null, 2));
     console.log('PASS: installed OpenUI ' + mode + ' ' + provider + ' incremental stream, cancellation, credential isolation and durable restart.');
   } finally {

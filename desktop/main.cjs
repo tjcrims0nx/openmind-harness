@@ -950,7 +950,9 @@ function stopRuntime(event){
 // profile. Acquire it before checkpoint restoration or runtime creation.
 // Electron-as-Node runtime children execute the dashboard, not this file.
 if(!app.requestSingleInstanceLock()){
- app.quit();
+ // quit() defers teardown. On Windows that lets Chromium initialize OSCrypt
+ // and write a second key before the owner has flushed its Local State.
+ app.exit(0);
 }else{
  app.on('second-instance',()=>{
   if(quitting)return;
