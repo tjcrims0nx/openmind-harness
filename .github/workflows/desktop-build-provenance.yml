@@ -37,7 +37,7 @@ jobs:
           suffixes = {'win': ['win-x64.exe', 'win-x64-portable.exe'], 'linux': ['linux-amd64.deb', 'linux-x86_64.AppImage']}[os.environ['TARGET']]
           entries = {}
           for line in manifest.read_text().splitlines():
-              match = re.fullmatch(r'([0-9a-f]{64})  (OMH-Desktop-[A-Za-z0-9.\-]+)', line)
+              match = re.fullmatch(r'([0-9a-f]{64})  (OMH-Desktop-[A-Za-z0-9._\-]+)', line)
               if not match:
                   raise ValueError('Invalid manifest entry')
               digest, name = match.groups()
