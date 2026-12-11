@@ -24,11 +24,12 @@ function restoreDesktopChat():DesktopSnapshot|null{
 }
 
 type Provider={id:string;label:string;model:string;available:boolean};
+const renderDemo = import.meta.env.MODE === 'render-demo';
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
- return host==='127.0.0.1'||host==='localhost';
+ return !renderDemo && (host==='127.0.0.1'||host==='localhost');
 }
 
 function AssistantReply({text,streaming,onCompose}:{text:string;streaming:boolean;onCompose:(value:string)=>void}){
@@ -137,7 +138,7 @@ export function App(){
    setProviders(list);
    const first=list.find(p=>p.available);
    setProviderId(current=>list.some(p=>p.id===current&&p.available)?current:'');
-   setNotice(first?'Providers ready. Select the model you want to use.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
+   setNotice(first?'Providers ready. Select the model you want to use.':renderDemo?'No demo model is configured.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
    if(first)setShowConnect(false);
   }catch(error){
    if(lookup.signal.aborted)return;
@@ -242,11 +243,11 @@ export function App(){
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
-    {MENU.map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
+    {(renderDemo?MENU.slice(0,1):MENU).map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
       <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
-   <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
+   <div className="sidebar-foot"><span className="small-dot"/> {renderDemo?'Private chat demo':'Local-first runtime'}<br/><small>{renderDemo?'Chat is not saved.':'Providers remain under your control.'}</small></div>
   </aside>
   {menu&&<button className="nav-backdrop" aria-label="Close navigation" onClick={()=>setMenu(false)}/>}
   <div className="stage">
@@ -259,7 +260,7 @@ export function App(){
    <button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button">Connect</button></div></header>
    {view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
-     <div><span className="eyebrow">UNIVERSAL AI WORKSPACE</span><h1>Chat</h1></div>
+     <div><span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span><h1>Chat</h1></div>
      <div className="model-controls"><label htmlFor="chat-provider">Model</label>
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
