@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {readFile, readdir} from 'node:fs/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {configs} from '../lib/provider-config.mjs';
 import {checkMessages, handleChat, listChatProviders, verifyWebAccess} from '../lib/omh-chat.mjs';
 
 const dist = fileURLToPath(new URL('../frontend-next/dist/', import.meta.url));
@@ -83,19 +84,37 @@ async function loadAssets(root){
 
 export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,now=Date.now}={}){
  const origin=publicOrigin(env);
+ const byok=env.OMH_PUBLIC_BYOK==='1';
+ const supported=configs.filter(config=>config.key&&config.url.startsWith('https://'));
+ const publicGemini=byok&&env.OMH_PUBLIC_GEMINI==='1';
+ const publicModel=env.OMH_CHAT_GEMINI_MODEL??'gemini-3.5-flash-lite';
+ if(publicGemini&&(!env.GEMINI_API_KEY?.trim()||!/^gemini-[A-Za-z0-9._-]{1,80}$/.test(publicModel))){
+  throw Error('Public Gemini requires a server-side key and valid Gemini model.');
+ }
+ const publicGeminiCap=publicGemini?boundedInteger(env.OMH_PUBLIC_GEMINI_DAILY_LIMIT,10,50):0;
+ const publicGeminiEnv=publicGemini?Object.freeze({
+  GEMINI_API_KEY:env.GEMINI_API_KEY,OMH_CHAT_GEMINI_MODEL:publicModel,
+ }):null;
  const token=env.OMH_WEB_ACCESS_TOKEN;
- if(!/^[A-Za-z0-9_-]{43,128}$/.test(token??''))throw Error('Set a random OMH_WEB_ACCESS_TOKEN (at least 43 URL-safe characters).');
- if(!env.GEMINI_API_KEY?.trim()||!/^gemini-[A-Za-z0-9._-]{1,80}$/.test(env.OMH_CHAT_GEMINI_MODEL??'')){
+ if(!byok&&!/^[A-Za-z0-9_-]{43,128}$/.test(token??''))throw Error('Set a random OMH_WEB_ACCESS_TOKEN (at least 43 URL-safe characters).');
+ if(!byok&&(!env.GEMINI_API_KEY?.trim()||!/^gemini-[A-Za-z0-9._-]{1,80}$/.test(env.OMH_CHAT_GEMINI_MODEL??''))){
   throw Error('Set GEMINI_API_KEY and OMH_CHAT_GEMINI_MODEL explicitly.');
  }
  const chatEnv=Object.freeze({
   OMH_WEB_ACCESS_TOKEN:token, GEMINI_API_KEY:env.GEMINI_API_KEY,
   OMH_CHAT_GEMINI_MODEL:env.OMH_CHAT_GEMINI_MODEL,
  });
- const providers=listChatProviders(chatEnv).filter(provider=>provider.id==='gemini');
+ const providers=byok
+  ?[
+   ...(publicGemini?[{id:'hosted-gemini',label:'Gemini (shared demo)',model:publicModel,available:true}]:[]),
+   ...listChatProviders({}).filter(provider=>supported.some(config=>config.id===provider.id)),
+  ]
+  :listChatProviders(chatEnv).filter(provider=>provider.id==='gemini');
  const dailyCap=boundedInteger(env.OMH_DEMO_DAILY_LIMIT,20,100);
  const assets=await loadAssets(root);
- let active=false;
+ let active=0;
+ let sharedActive=false;
+ let sharedUsed=0;
  let day=-1;
  let used=0;
  const server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},async (req,res)=>{
@@ -114,10 +133,12 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
     return res.end(req.method==='HEAD'?undefined:asset.bytes);
    }
    if(!['GET','POST'].includes(req.method))return reply(res,405,{error:'Method not allowed'});
-   const access=verifyWebAccess({headers:{
+   const access=byok
+    ? {ok:req.headers['sec-fetch-site']!=='cross-site',status:403}
+    : verifyWebAccess({headers:{
     authorization:req.headers.authorization,'sec-fetch-site':req.headers['sec-fetch-site'],
    }},chatEnv);
-   if(!access.ok)return reply(res,access.status,{error:'Demo access token required or request denied'});
+   if(!access.ok)return reply(res,access.status,{error:byok?'Cross-site request denied':'Demo access token required or request denied'});
    const sentOrigin=req.headers.origin;
    if((sentOrigin!==undefined&&sentOrigin!==origin)||(req.method==='POST'&&sentOrigin===undefined&&!hasSameOriginReferer(req,origin))){
     return reply(res,403,{error:'Origin not allowed'});
@@ -128,21 +149,42 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    const body=await readBody(req);
    if(res.destroyed)return;
    if(!body||typeof body!=='object'||Array.isArray(body)||
-      Object.keys(body).length!==2||body.provider!=='gemini'||!checkMessages(body.messages)){
+      Object.keys(body).length!==2||(!byok&&body.provider!=='gemini')||!checkMessages(body.messages)){
     return reply(res,400,{error:'Invalid demo chat request'});
    }
-   if(active)return reply(res,429,{error:'One reply can stream at a time'});
+   let requestEnv=chatEnv;
+   let provider=body.provider;
+   const shared=byok&&provider==='hosted-gemini';
+   if(shared){
+    if(!publicGeminiEnv)return reply(res,503,{error:'Shared Gemini is not enabled'});
+    if(req.headers.authorization!==undefined)return reply(res,400,{error:'Shared Gemini does not accept a visitor key'});
+    if(sharedActive)return reply(res,429,{error:'Shared Gemini is busy; try again shortly'});
+    requestEnv=publicGeminiEnv;
+    provider='gemini';
+   }else if(byok){
+    const config=supported.find(candidate=>candidate.id===body.provider);
+    if(!config)return reply(res,400,{error:'Select a supported hosted provider'});
+    const credential=/^Bearer ([!-~]{8,512})$/.exec(req.headers.authorization??'')?.[1];
+    if(!credential)return reply(res,401,{error:'Enter your own provider API key'});
+    // Do not inherit the host environment, shared secrets, or desktop overrides.
+    requestEnv=Object.freeze({[config.key]:credential});
+   }
+   if(active>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
    const current=Math.floor(now()/86400000);
-   if(current!==day){day=current;used=0;}
-   if(used>=dailyCap)return reply(res,429,{error:'Demo daily request limit reached'});
-   used++;
-   active=true;
+   if(current!==day){day=current;used=0;sharedUsed=0;}
+   if(shared&&sharedUsed>=publicGeminiCap)return reply(res,429,{error:'Shared Gemini daily limit reached; use your own provider key'});
+   if(!shared&&used>=dailyCap)return reply(res,429,{error:'Demo daily request limit reached'});
+   if(shared){sharedActive=true;sharedUsed++;}
+   else used++;
+   active++;
    try{
-    await handleChat({method:'POST',headers:req.headers,body},adaptResponse(res),{
-     env:chatEnv,fetcher,accessCheck:()=>access,streamResponse:res,timeoutMs:65000,
+    // Forward only protocol metadata to the shared chat handler for BYOK.
+    const chatHeaders=byok?{'content-type':req.headers['content-type'],accept:req.headers.accept}:req.headers;
+    await handleChat({method:'POST',headers:chatHeaders,body:{provider,messages:body.messages}},adaptResponse(res),{
+     env:requestEnv,fetcher,accessCheck:()=>access,streamResponse:res,timeoutMs:65000,logProviderErrors:!byok,
      systemPrompt:'Answer in Markdown. Do not include remote images.',
     });
-   }finally{active=false;}
+   }finally{active--;if(shared)sharedActive=false;}
   }catch(error){
    if(!res.headersSent&&!res.destroyed)reply(res,error.status===413?413:400,{error:'Invalid or oversized request'});
    else if(!res.writableEnded&&!res.destroyed)res.destroy();

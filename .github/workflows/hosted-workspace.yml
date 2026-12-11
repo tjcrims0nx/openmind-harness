@@ -1,0 +1,27 @@
+name: Hosted workspace verification
+on:
+  push:
+    branches: [feat/public-byok-workspace]
+  pull_request:
+    paths:
+      - 'hosted-workspace/**'
+      - 'scripts/omh-render-demo*.mjs'
+      - 'modules/omh-render-demo.test.mjs'
+      - 'frontend-next/**'
+      - '.github/workflows/hosted-workspace.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - run: npm --prefix hosted-workspace ci
+      - run: npm --prefix hosted-workspace test
+      - run: node --test modules/omh-render-demo.test.mjs
+      - run: npm --prefix frontend-next ci --include=dev
+      - run: npm --prefix frontend-next run build -- --mode render-byok
+      - run: npm --prefix frontend-next run build -- --mode render-demo

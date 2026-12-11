@@ -125,3 +125,93 @@ test('the exact Render start command runs the entrypoint and reports invalid con
  assert.match(result.stdout,/Starting OMH Render demo with Node/);
  assert.match(result.stderr,/Set a random OMH_WEB_ACCESS_TOKEN/);
 });
+
+test('public BYOK accepts no shared credential, isolates provider keys and allows no desktop routes',async t=>{
+ const seen=[];
+ const {get,post}=await fixture(t,{
+  env:{...env,OMH_PUBLIC_BYOK:'1'},
+  fetcher:async (url,options)=>{
+   seen.push([url,options.headers['x-goog-api-key'],options.headers.Authorization,options.redirect]);
+   if(url.startsWith('https://generativelanguage.googleapis.com/'))return new Response(frame('Gemini reply','STOP'));
+   return new Response('data: '+JSON.stringify({choices:[{delta:{content:'OpenAI reply'},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n');
+  },
+ });
+ const list=await (await get()).json();
+ assert.ok(list.providers.some(p=>p.id==='gemini'));
+ assert.ok(list.providers.some(p=>p.id==='openai'));
+ assert.ok(list.providers.every(p=>!p.available&&p.id!=='ollama'));
+ assert.equal((await get('/api/session')).status,404);
+ assert.equal((await get('/api/state')).status,404);
+ assert.equal((await post(request,{Authorization:undefined})).status,401);
+ assert.equal((await post(request,{Authorization:'Bearer short'})).status,401);
+ assert.equal((await post({...request,provider:'ollama'},{Authorization:'Bearer test-rejected-key'})).status,400);
+ assert.equal((await post({...request,endpoint:'https://example.invalid/'},{Authorization:'Bearer test-rejected-key'})).status,400);
+ assert.equal((await post(request,{Origin:'https://other.example',Authorization:'Bearer test-rejected-key'})).status,403);
+ assert.deepEqual(seen,[]);
+ const gemini=await post(request,{Authorization:'Bearer test-visitor-gemini'});
+ const openai=await post({...request,provider:'openai'},{Authorization:'Bearer test-visitor-openai'});
+ assert.match(await gemini.text(),/"done":true/);
+ assert.match(await openai.text(),/"done":true/);
+ assert.equal(seen.length,2);
+ assert.deepEqual(seen[0],['https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse','test-visitor-gemini',undefined,'error']);
+ assert.deepEqual(seen[1],['https://api.openai.com/v1/chat/completions',undefined,'Bearer test-visitor-openai','error']);
+});
+
+test('BYOK credentials never appear in provider-failure output or responses',async t=>{
+ const secret='test-visitor-no-logs-sentinel';
+ let attempt=0;
+ const {post}=await fixture(t,{env:{...env,OMH_PUBLIC_BYOK:'1'},fetcher:async (_url,opts)=>{
+  assert.equal(opts.headers['x-goog-api-key'],secret);
+  if(++attempt===1)return new Response(JSON.stringify({error:secret}),{status:401});
+  const failure=Error(secret);
+  failure.name=secret;
+  throw failure;
+ }});
+ const output=[];
+ for(const method of ['log','info','warn','error']){
+  const original=console[method];
+  console[method]=(...args)=>output.push(args.map(String).join(' '));
+  t.after(()=>{console[method]=original;});
+ }
+ for(let i=0;i<2;i++){
+  const response=await post(request,{Authorization:'Bearer '+secret});
+  assert.equal(response.status,502);
+  assert.doesNotMatch(await response.text(),new RegExp(secret));
+  assert.doesNotMatch(JSON.stringify([...response.headers]),new RegExp(secret));
+ }
+ assert.equal(attempt,2);
+ assert.deepEqual(output,[]);
+});
+
+test('shared Gemini is opt-in, never returns the server key, and has a separate quota from BYOK',async t=>{
+ const secret='test-shared-gemini-server-key';
+ const seen=[];
+ const hosted={...request,provider:'hosted-gemini'};
+ const {get,post}=await fixture(t,{
+  env:{...env,OMH_PUBLIC_BYOK:'1',OMH_PUBLIC_GEMINI:'1',OMH_PUBLIC_GEMINI_DAILY_LIMIT:'1',GEMINI_API_KEY:secret},
+  fetcher:async (_url,{headers})=>{
+   seen.push(headers['x-goog-api-key']);
+   return new Response(frame('Hello','STOP'));
+  },
+ });
+ const list=await (await get()).text();
+ assert.match(list,/"id":"hosted-gemini"/);
+ assert.doesNotMatch(list,new RegExp(secret));
+ assert.equal((await post(hosted,{Authorization:'Bearer test-visitor-cannot-use-shared-header'})).status,400);
+ assert.equal((await post(request,{Authorization:undefined})).status,401);
+ const shared=await post(hosted,{Authorization:undefined});
+ assert.equal(shared.status,200);
+ const streamed=await shared.text();
+ assert.match(streamed,/"done":true/);
+ assert.doesNotMatch(streamed,new RegExp(secret));
+ const capped=await post(hosted,{Authorization:undefined});
+ assert.equal(capped.status,429);
+ assert.doesNotMatch(await capped.text(),new RegExp(secret));
+ const own=await post(request,{Authorization:'Bearer test-visitor-own-key'});
+ assert.equal(own.status,200);
+ assert.match(await own.text(),/"done":true/);
+ assert.deepEqual(seen,[secret,'test-visitor-own-key']);
+ const disabled=await fixture(t,{env:{...env,OMH_PUBLIC_BYOK:'1'}});
+ assert.equal((await disabled.post(hosted,{Authorization:undefined})).status,503);
+ assert.doesNotMatch(await (await disabled.get()).text(),/"id":"hosted-gemini"/);
+});
