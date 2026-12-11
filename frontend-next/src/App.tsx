@@ -387,7 +387,7 @@ export function App(){
      <p className="notice" role="status">{notice}</p>
      <form className={'composer'+(publicByok?' liquid-composer':'')} aria-busy={publicByok?busy:undefined} onSubmit={submit}>
        <div className={publicByok?'liquid-compose-input':undefined}>
-        {publicByok&&<ChatOrb variant="silver"/>}
+        {publicByok&&<ChatOrb variant="black"/>}
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>

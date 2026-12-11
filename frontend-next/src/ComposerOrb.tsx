@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 
-export function ChatOrb({variant,active=false,drifting=false}:{variant:'silver'|'purple';active?:boolean;drifting?:boolean}){
+export function ChatOrb({variant,active=false,drifting=false}:{variant:'black'|'purple';active?:boolean;drifting?:boolean}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const [gpuReady,setGpuReady]=useState(false);
  useEffect(()=>{
