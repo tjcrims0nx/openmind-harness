@@ -1,5 +1,6 @@
 """Drive buttons in a real GTK dialog by PID, title, role and label."""
 import argparse
+import os
 import sys
 import time
 
@@ -29,25 +30,49 @@ def descendants(root):
     raise RuntimeError("Native dialog accessibility tree exceeded the inspection budget")
 
 
-def find_button(pid, title, label):
+def controls(pid, title):
     desktop = Atspi.get_desktop(0)
     for app in children(desktop):
         try:
             if app.get_process_id() != pid:
                 continue
-            # Search only windows in the target Electron process, never unrelated UI.
             for window in children(app):
                 if (window.get_name() == title and
                         window.get_role() in (Atspi.Role.DIALOG, Atspi.Role.FRAME, Atspi.Role.ALERT)):
-                    for control in descendants(window):
-                        if (control.get_role() == Atspi.Role.PUSH_BUTTON and
-                                control.get_name().replace("_", "") == label and
-                                control.get_state_set().contains(Atspi.StateType.SHOWING) and
-                                control.get_state_set().contains(Atspi.StateType.ENABLED)):
-                            yield control
+                    yield from descendants(window)
         except GLib.Error:
-            # Elements may disappear while enumerating transient windows.
+            # Elements may disappear while GTK replaces the location widget.
             continue
+
+
+def choose_control(pid, title, label=None):
+    for control in controls(pid, title):
+        try:
+            state = control.get_state_set()
+            if not (state.contains(Atspi.StateType.SHOWING) and state.contains(Atspi.StateType.ENABLED)):
+                continue
+            if label is None:
+                if (control.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT) and
+                        state.contains(Atspi.StateType.FOCUSED) and
+                        state.contains(Atspi.StateType.EDITABLE)):
+                    yield control
+            elif (control.get_role() == Atspi.Role.PUSH_BUTTON and
+                  control.get_name().replace("_", "") == label):
+                yield control
+        except GLib.Error:
+            continue
+
+
+def wait_for_control(pid, title, label=None):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        matches = list(choose_control(pid, title, label))
+        if len(matches) > 1:
+            raise RuntimeError("Native dialog action is ambiguous")
+        if len(matches) == 1:
+            return matches[0]
+        time.sleep(0.12)
+    raise RuntimeError("Native location entry not found" if label is None else "Expected native dialog button not found")
 
 
 def main():
@@ -56,6 +81,7 @@ def main():
     parser.add_argument("--pid", type=int)
     parser.add_argument("--title")
     parser.add_argument("--button")
+    parser.add_argument("--selection")
     args = parser.parse_args()
     Atspi.init()
     if args.prime:
@@ -64,18 +90,22 @@ def main():
         return
     if not args.pid or not args.title or not args.button:
         parser.error("pid, title and button are required")
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline:
-        matches = list(find_button(args.pid, args.title, args.button))
-        if len(matches) > 1:
-            raise RuntimeError("Native dialog action is ambiguous")
-        if len(matches) == 1:
-            action = matches[0].get_action_iface()
-            if action is None or action.get_n_actions() < 1 or not action.do_action(0):
-                raise RuntimeError("Native dialog button did not accept its OS accessibility action")
-            return
-        time.sleep(0.12)
-    raise RuntimeError("Expected native dialog button was not found")
+    if args.selection is not None:
+        if args.title != "Attach files" or args.button != "Open" or not os.path.isabs(args.selection):
+            parser.error("selection requires an absolute path and the Open button")
+        entry = wait_for_control(args.pid, args.title)
+        editable = entry.get_editable_text_iface()
+        text = entry.get_text_iface()
+        if editable is None or text is None or not editable.set_text_contents(args.selection):
+            raise RuntimeError("Native location entry did not accept the file path")
+        if text.get_text(0, text.get_character_count()) != args.selection:
+            raise RuntimeError("Native location entry did not retain the file path")
+        print("location-verified", flush=True)
+    control = wait_for_control(args.pid, args.title, args.button)
+    action = control.get_action_iface()
+    if action is None or action.get_n_actions() < 1 or not action.do_action(0):
+        raise RuntimeError("Native dialog button did not accept its OS accessibility action")
+    print("button-invoked", flush=True)
 
 
 if __name__ == "__main__":

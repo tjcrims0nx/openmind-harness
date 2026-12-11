@@ -49,7 +49,13 @@ async function nativeAction(app, title, button, selectedPath) {
       '-File', join(__dirname, 'native-file-picker-windows.ps1'),
       '-AppPid', String(pid), '-Title', title, '-Button', button,
       ...(selectedPath ? ['-Selection', selectedPath] : [])
-    ], { timeout: 24000, windowsHide: true });
+    ], { timeout: 38000, windowsHide: true }).catch(error=>{
+      for(const raw of String(error.stderr||'').split(/\r?\n/)){
+        const line=raw.trim();
+        if(/^OMH_WINDOWS_NATIVE_PICKER=native-(?:helper-setup|find-owned-dialog|close-file-picker|fill-filename|press-button)$/.test(line))console.log(line);
+      }
+      throw error;
+    });
     return;
   }
   if (title === 'Attach files') {
@@ -58,19 +64,24 @@ async function nativeAction(app, title, button, selectedPath) {
     if (!selectedPath) {
       assert.equal(button, 'Cancel');
       await xdotool(['key', '--clearmodifiers', 'Escape']);
-    } else {
-      assert.equal(button, 'Open');
-      await xdotool(['key', '--clearmodifiers', 'ctrl+l']);
-      await delay(180);
-      await xdotool(['type', '--clearmodifiers', '--delay', '8', '--', selectedPath]);
-      await xdotool(['key', '--clearmodifiers', 'Return']);
+      return;
     }
-    return;
+    assert.equal(button, 'Open');
+    await xdotool(['key', '--clearmodifiers', 'ctrl+l']);
   }
-  await execute('/usr/bin/python3', [
+  const result = await execute('/usr/bin/python3', [
     join(__dirname, 'native-file-dialog-linux.py'), '--pid', String(pid),
-    '--title', title, '--button', button
-  ], { timeout: 24000 });
+    '--title', title, '--button', button,
+    ...(selectedPath ? ['--selection', selectedPath] : [])
+  ], { timeout: selectedPath ? 34000 : 20000 }).catch(error=>{
+    // Only preserve allowlisted helper diagnostics, never paths or UI dumps.
+    const allowed=['Native location entry not found','Native location entry did not accept the file path',
+      'Native location entry did not retain the file path','Expected native dialog button not found',
+      'Native dialog button did not accept its OS accessibility action','Native dialog action is ambiguous'];
+    for(const line of String(error.stderr||'').split(/\r?\n/))if(allowed.includes(line.trim()))console.log('OMH_NATIVE_HELPER_DETAIL='+line.trim());
+    throw error;
+  });
+  for(const line of result.stdout.split(/\r?\n/))if(['location-verified','button-invoked'].includes(line.trim()))console.log('OMH_NATIVE_HELPER_DETAIL='+line.trim());
 }
 async function liveLoopback(marker) {
   const observations = [];
@@ -186,8 +197,18 @@ async function main() {
     mark('select-real-file-through-os-picker');
     await attach.click();
     await nativeAction(app, 'Attach files', 'Open', documentPath);
+    mark('wait-for-selected-file-in-composer');
     const chips = page.getByRole('list', { name: 'Attached local files' });
-    await chips.getByText(filename, { exact: true }).waitFor({ timeout: 15000 });
+    await chips.getByText(filename, { exact: true }).waitFor({ timeout: 15000 }).catch(async error=>{
+      const state=await page.evaluate(()=>{
+        const button=document.querySelector('.attach-trigger');
+        const alert=document.querySelector('.composer-attachments [role=alert]');
+        return {pickerPending:button?.disabled===true,chooserAlert:!!alert,
+          chips:document.querySelectorAll('[aria-label="Attached local files"] li').length};
+      }).catch(()=>null);
+      if(state)console.log('OMH_NATIVE_PICKER_STATE='+JSON.stringify(state));
+      throw error;
+    });
     evidence.osPickerFileSelected = true;
     assert.equal(upstream.count, 0);
     await assert.rejects(readFile(vaultName), { code: 'ENOENT' });
