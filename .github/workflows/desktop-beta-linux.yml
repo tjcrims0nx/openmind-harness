@@ -9,11 +9,14 @@ permissions:
 
 jobs:
   published-deb:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PACKAGE: OMH-Desktop-0.1.0-linux-amd64.deb
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Verify the published beta and install it
         env:
           GH_TOKEN: ${{ github.token }}
@@ -21,23 +24,24 @@ jobs:
           set -euo pipefail
           test "$(dpkg --print-architecture)" = amd64
           test ! -e /usr/bin/openmind-harness-desktop
-          gh release download v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE"
-          echo "ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13  $PACKAGE" | sha256sum --check
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth "./$PACKAGE"
+          gh release download desktop-v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE"
+          echo "9e0ffc86889c30365be8d1a0805dec6aed382bb63247738aeacbda901201d4f8  $PACKAGE" | sha256sum --check
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./$PACKAGE"
           test "$(dpkg-query -W -f='${Version}' openmind-harness-desktop)" = 0.1.0
       - name: Launch the installed GUI twice under the same profile
         run: |
           set -euo pipefail
           export XDG_CONFIG_HOME="$RUNNER_TEMP/omh-beta-profile"
+          bash scripts/ci-linux-secure-storage.sh bash -euo pipefail <<'LAUNCHES'
           for launch in first restart; do
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-beta-evidence/$launch"
-            timeout 75s xvfb-run -a --server-args="-screen 0 1680x1050x24" /usr/bin/openmind-harness-desktop --disable-gpu
+            timeout 75s xvfb-run -a --server-args="-screen 0 1680x1050x24" /usr/bin/openmind-harness-desktop --disable-gpu --password-store=gnome-libsecret
             for size in desktop mobile; do
               screenshot="$OMH_DESKTOP_SCREENSHOT_DIR/omh-chat-$size.png"
               test "$(file --brief --mime-type "$screenshot")" = image/png
             done
           done
+          LAUNCHES
       - name: Uninstall and verify removal
         if: always()
         run: |

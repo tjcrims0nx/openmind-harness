@@ -31,22 +31,20 @@
 
 ---
 
-### Desktop integration status — 2026-12-10
+### Desktop build status
 
-The upcoming Windows/Linux desktop update is being integrated in [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91). The earlier verified code baseline was [`907ce8c`](https://github.com/tjcrims0nx/openmind-harness/commit/907ce8c785ac3aca215b41dfcaaadbf3ae419cf8): all six workflows passed, including installed NSIS/DEB tests against real Gemini. The Windows test recovered from an upstream 503 on its second isolated attempt; Linux passed on its first. [Release regression results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680320) · [Live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48619680394).
-
-The combined candidate includes explicit consent for encrypted chat saving, deletion controls, and desktop profile ownership. See [candidate regression](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630716) and [installed live-provider acceptance](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48661630767) for current results. The existing beta downloads below remain unchanged. Candidate documentation describes the source tree, not guarantees about older installers. Fresh integration CI and review are required before merging; publisher signing and broader platform/provider coverage remain outstanding.
+The Windows and Linux build from `main` at `485b378` includes the native runtime, the scoped MCP bridge and opt-in encrypted chat storage. CI installed the Windows installer and Ubuntu package, streamed a reply on two launches, and verified uninstall. [Installed desktop results](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48684916678)
 
 ### 📥 Downloads
 
-**Desktop — v0.1.0-beta.2 (unsigned beta)**
+**OpenMind Harness Desktop · Beta 1** · Windows x64 and Linux amd64 · unsigned
 
-| Platform | Downloads |
-| --- | --- |
-| Windows x64 | [Installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64.exe) · [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64-portable.exe) |
-| Linux x86_64 / amd64 | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-amd64.deb) |
+| Platform | Installer | Portable |
+| --- | --- | --- |
+| Windows x64 | [Download Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-win-x64-portable.exe) |
+| Linux x86_64 / amd64 | [Download Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/OMH-Desktop-0.1.0-linux-x86_64.AppImage) |
 
-Compare your download with its entry in [SHA256SUMS.txt](https://github.com/tjcrims0nx/openmind-harness/releases/download/v0.1.0-beta.2/SHA256SUMS.txt).
+These packages come from commit `485b378`. Verify your file against the [Beta 1 SHA-256 manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.1/SHA256SUMS.txt). [Release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.1)
 
 **iOS / iPadOS — v0.1.0-beta.1 (unsigned beta)**
 
@@ -57,8 +55,6 @@ Compare your download with its entry in [SHA256SUMS.txt](https://github.com/tjcr
 Native SwiftUI dashboard with custom providers (custom-openai, custom-anthropic). Sideload the unsigned IPA with your own signing. Built from omh-iOS `7a5ad32`.
 
 **Android 8+** · [OMH-Droid alpha APK, checksums and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This debug-signed native chat client supports HTTPS providers and local conversation history. Agent execution, MCP and sandboxing are available only in other OMH environments. [Android installation instructions](https://github.com/tjcrims0nx/OMH-Droid#installation)
-
-[All desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
 The Windows and Linux desktop packages include the streaming OpenUI dashboard. See the [desktop install and removal instructions](desktop/README.md#desktop-packages).
 
@@ -77,9 +73,7 @@ Retired OpenCode execution is no longer supported. Native tasks require explicit
 
 ### 🚀 Quick start
 
-**Desktop beta:** [v0.1.0-beta.2](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.2) — Windows x64 `.exe`, Linux amd64 `.deb` / x86_64 `.AppImage`. Packages are unsigned; review the published SHA-256 checksums before installation. See [desktop documentation](desktop/README.md) for limitations.
-
-Use the native desktop packages above, or build OpenUI from source and use the native runtime installer on Windows or Linux. See [desktop documentation](desktop/README.md).
+For Windows or Linux, download the package for your platform above. To build from source or install the native runtime, follow the [installation guide](INSTALL.md).
 
 ### 🌐 Providers
 
@@ -122,7 +116,7 @@ OMH includes an optional **read-only evidence MCP** for the separate [OpenMind J
 </p>
 <p align="center"><sub>Chat-first OpenUI interface — desktop and mobile.</sub></p>
 
-**Unsigned beta, not a signed production release.** Candidate acceptance covers Windows NSIS and Ubuntu DEB installations, not every portable format, machine, provider or mobile client. Controlled transport tests and live provider tests are separate. One optional older published-binary check is skipped. See [desktop verification details](desktop/README.md#installed-chat-verification). Windows publisher signing remains pending.
+The desktop packages are unsigned. The installed tests cover the Windows NSIS installer and Ubuntu DEB. Live-provider results and their tested revisions are listed in the [desktop verification details](desktop/README.md#installed-chat-verification).
 
 ### 🛡️ Security & verification
 

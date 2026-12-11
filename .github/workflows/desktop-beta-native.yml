@@ -17,10 +17,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $package = 'OMH-Desktop-0.1.0-win-x64.exe'
-          gh release download v0.1.0-beta.1 --repo $env:GITHUB_REPOSITORY --pattern $package
+          $package = 'OMH-Desktop-0.1.0-win-x64-portable.exe'
+          gh release download desktop-v0.1.0-beta.1 --repo $env:GITHUB_REPOSITORY --pattern $package
           if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
-          if ((Get-FileHash $package).Hash -ne '1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7') { throw 'Unexpected package digest' }
+          if ((Get-FileHash $package).Hash -ne '93a63c04d49506452636f6c01ec9863aef96f2650920a1a607bc70a2b255bd4c') { throw 'Unexpected package digest' }
           (Get-AuthenticodeSignature $package).Status
           $target = Join-Path $env:LOCALAPPDATA 'Programs/openmind-harness-desktop'
           if (Test-Path $target) { throw 'Install directory already exists' }

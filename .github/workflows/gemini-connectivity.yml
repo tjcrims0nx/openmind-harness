@@ -13,7 +13,7 @@ on:
       published_desktop_chat:
         type: boolean
         default: false
-        description: Exercise Gemini in the published desktop betas
+        description: Exercise Gemini in the published native desktop packages
   push:
     branches: [main]
     paths:
@@ -73,19 +73,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {release: v0.1.0-beta.1, os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: ed4929cdef6ed8de625736b2c9df1d3cfd2a00950f8cb6466f9575f16f9a6f13}
-          - {release: v0.1.0-beta.1, os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 62df82c2987e09689171bd872b89d31076d69c0db479d6f2c491c535444447ac}
-          - {release: v0.1.0-beta.1, os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 1c4e50f5ece7bb479bdeef2d72eed603d2ef40c057834e289fd8d813481513a7}
-          - {release: v0.1.0-beta.2, os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: e9d8b0d4cc829097232342c251564b6876052100b81e92c8ec494da0252c23ef}
-          - {release: v0.1.0-beta.2, os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: d3d423a800c4623e2ab597cb0b570f083286c00c596ecdb72cf2daf8ae9c019a}
-          - {release: v0.1.0-beta.2, os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 0499809ab44bbc5064025662db583e2edfd12d79bbea9c6454a75a5cd07877b9}
-          - {release: v0.1.0-beta.2, os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: fb00b8fb3707e279bcef4085f59fa198f4b0f5d6ac86cfb90dccf9a0c49f19d1}
-    name: Published ${{ matrix.release }} ${{ matrix.format }}
+          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: 9e0ffc86889c30365be8d1a0805dec6aed382bb63247738aeacbda901201d4f8}
+          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: e42edf00e1f37d1d8bbe595a07646cfeaf0c54e59d27641e929b7c49d40ee520}
+          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: b87bea5ebddeeb3b2b9b2add7c3b0190a002ef8cc8d8ee3f3c45433546f110b0}
+          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: 93a63c04d49506452636f6c01ec9863aef96f2650920a1a607bc70a2b255bd4c}
+    name: Published Desktop Beta 1 ${{ matrix.format }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
       PACKAGE: ${{ matrix.file }}
-      RELEASE: ${{ matrix.release }}
+      RELEASE: desktop-v0.1.0-beta.1
     steps:
       - uses: actions/checkout@v5
         with:
@@ -117,35 +114,23 @@ jobs:
       - name: Install Windows NSIS
         if: matrix.format == 'nsis'
         run: |
-          $target = Join-Path $env:RUNNER_TEMP 'omh-beta2'
+          $target = Join-Path $env:RUNNER_TEMP 'omh-native-beta1'
           if ((Start-Process ".\$env:PACKAGE" -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
           "OMH_TEST_APP=$target\OpenMind Harness.exe" >> $env:GITHUB_ENV
       - name: Select published Windows portable launcher
         if: matrix.format == 'portable'
         run: |
           "OMH_TEST_APP=$((Resolve-Path $env:PACKAGE).Path)" >> $env:GITHUB_ENV
-      - name: Verify classic live Gemini chat and fresh chat after restart
-        if: matrix.release == 'v0.1.0-beta.1'
-        shell: bash
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --classic-gemini
-          else
-            python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --classic-gemini
-          fi
       - name: Verify visible streaming, completion and fresh chat after restart
-        if: matrix.release == 'v0.1.0-beta.2'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a python desktop/smoke-installed.py "$OMH_TEST_APP" evidence
+            xvfb-run -a python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --check-controls
           else
-            python desktop/smoke-installed.py "$OMH_TEST_APP" evidence
+            python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --check-controls
           fi
-      - name: Verify installed Beta.2 live Gemini chat
-        if: matrix.release == 'v0.1.0-beta.2' && (matrix.format == 'deb' || matrix.format == 'nsis')
+      - name: Verify installed Desktop Beta 1 live Gemini chat
+        if: matrix.format == 'deb' || matrix.format == 'nsis'
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -160,7 +145,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: published-${{ matrix.release }}-${{ matrix.format }}
+          name: published-desktop-beta1-${{ matrix.format }}
           path: |
             evidence/*.png
             ${{ runner.temp }}/omh-desktop-restart.png

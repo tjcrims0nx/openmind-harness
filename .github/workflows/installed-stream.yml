@@ -1,9 +1,19 @@
 name: Installed desktop streaming
 on:
   workflow_dispatch:
+    inputs:
+      package_sha:
+        description: Main commit whose desktop packages should be tested
+        type: string
+        required: false
+      live_verified_packages:
+        description: Use the main build that passed installed live-provider acceptance
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'desktop/smoke-installed.py'
+      - 'desktop/smoke_controls.py'
       - '.github/workflows/installed-stream.yml'
 permissions:
   actions: read
@@ -14,8 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, target: linux}
-          - {os: windows-2022, target: win}
+          - {os: ubuntu-24.04, target: linux, format: deb}
+          - {os: ubuntu-24.04, target: linux, format: appimage}
+          - {os: windows-2022, target: win, format: nsis}
+          - {os: windows-2022, target: win, format: portable}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -25,11 +37,19 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.package_sha || github.event.pull_request.base.sha || github.sha }}
+          LIVE_VERIFIED: ${{ inputs.live_verified_packages && 'true' || 'false' }}
         run: |
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop-packages.yml/runs?head_sha=$SOURCE_SHA&per_page=100" |
-            jq -r --arg sha "$SOURCE_SHA" '[.workflow_runs[] | select(
-              .head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success"
+          workflow=desktop-packages.yml
+          event=push
+          if [[ "$LIVE_VERIFIED" == true ]]; then
+            workflow=installed-openui-live-chat.yml
+            event=workflow_dispatch
+          fi
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit SHA"; exit 1; }
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$SOURCE_SHA&per_page=100" |
+            jq -r --arg sha "$SOURCE_SHA" --arg event "$event" '[.workflow_runs[] | select(
+              .head_sha == $sha and .head_branch == "main" and .event == $event and .conclusion == "success"
             )][0].id // empty')
           test -n "$run_id" || { echo "Missing successful desktop package build for $SOURCE_SHA"; exit 1; }
           echo "run=$run_id" >> "$GITHUB_OUTPUT"
@@ -50,14 +70,22 @@ jobs:
         run: sha256sum --check SHA256SUMS.txt
       - name: Install Linux package
         id: install_linux
-        if: runner.os == 'Linux'
+        if: matrix.format == 'deb'
         run: |
           test ! -e /usr/bin/openmind-harness-desktop
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth ./packages/*.deb
+          bash scripts/ci-ubuntu-install.sh xvfb xauth ./packages/*.deb
+          echo "OMH_TEST_APP=/usr/bin/openmind-harness-desktop" >> "$GITHUB_ENV"
+      - name: Prepare Linux portable AppImage
+        if: matrix.format == 'appimage'
+        run: |
+          bash scripts/ci-ubuntu-install.sh xvfb xauth libfuse2t64
+          files=(packages/*.AppImage)
+          test "${#files[@]}" -eq 1
+          chmod +x "${files[0]}"
+          echo "OMH_TEST_APP=$PWD/${files[0]}" >> "$GITHUB_ENV"
       - name: Exercise installed Linux GUI twice
         if: runner.os == 'Linux'
-        run: xvfb-run -a python desktop/smoke-installed.py /usr/bin/openmind-harness-desktop evidence
+        run: xvfb-run -a python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --check-controls
       - name: Uninstall Linux package
         if: always() && steps.install_linux.outcome == 'success'
         run: |
@@ -66,7 +94,7 @@ jobs:
           test ! -L /usr/bin/openmind-harness-desktop
       - name: Install Windows package
         id: install_windows
-        if: runner.os == 'Windows'
+        if: matrix.format == 'nsis'
         shell: pwsh
         run: |
           $setup = @(Get-ChildItem packages/*.exe | Where-Object Name -NotLike '*-portable.exe')
@@ -74,9 +102,16 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
           if (Test-Path $target) { throw 'Install path exists' }
           if ((Start-Process $setup[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
+          "OMH_TEST_APP=$target\OpenMind Harness.exe" >> $env:GITHUB_ENV
+      - name: Select Windows portable launcher
+        if: matrix.format == 'portable'
+        run: |
+          $files = @(Get-ChildItem packages/*-portable.exe)
+          if ($files.Count -ne 1) { throw 'Expected one portable launcher' }
+          "OMH_TEST_APP=$($files[0].FullName)" >> $env:GITHUB_ENV
       - name: Exercise installed Windows GUI twice
         if: runner.os == 'Windows'
-        run: python desktop/smoke-installed.py "$env:RUNNER_TEMP/omh-installed/OpenMind Harness.exe" evidence
+        run: python desktop/smoke-installed.py "$env:OMH_TEST_APP" evidence --check-controls
       - name: Uninstall Windows package
         if: always() && steps.install_windows.outcome == 'success'
         run: |
@@ -86,6 +121,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-stream-${{ matrix.target }}
+          name: installed-stream-${{ matrix.format }}
           path: evidence/*.png
           if-no-files-found: warn
