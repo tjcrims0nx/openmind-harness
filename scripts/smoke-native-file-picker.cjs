@@ -41,8 +41,11 @@ async function findXWindow(pid, title) {
   throw Error('Native X11 file picker did not appear');
 }
 async function nativeAction(app, title, button, selectedPath) {
-  const pid = app.process().pid;
+  // Playwright's OS spawn process can be a Windows cmd.exe wrapper.
+  // The Electron main process is the owner we need, not its launcher.
+  const pid = await app.evaluate(() => process.pid);
   assert.ok(Number.isInteger(pid) && pid > 0);
+  console.log('OMH_NATIVE_OWNER=' + JSON.stringify({launcherMatchesMain:app.process().pid===pid}));
   if (!isLinux) {
     await execute('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
@@ -53,6 +56,7 @@ async function nativeAction(app, title, button, selectedPath) {
       for(const raw of String(error.stderr||'').split(/\r?\n/)){
         const line=raw.trim();
         if(/^OMH_WINDOWS_NATIVE_PICKER=native-(?:helper-setup|find-owned-dialog|close-file-picker|fill-filename|press-button)$/.test(line))console.log(line);
+        if(/^OMH_WINDOWS_NATIVE_PICKER_COUNTS=visible:\d{1,5},exactVisible:\d{1,5},exactHidden:\d{1,5},exactPid:\d{1,5},exactOwner:\d{1,5},exactForeign:\d{1,5},targetWindows:\d{1,5},targetVisible:\d{1,5},ownedDialog:\d{1,5},ownedChrome:\d{1,5},ownedShell:\d{1,5},ownedOther:\d{1,5},foreignDialog:\d{1,5}$/.test(line))console.log(line);
       }
       throw error;
     });
@@ -60,6 +64,12 @@ async function nativeAction(app, title, button, selectedPath) {
   }
   if (title === 'Attach files') {
     const window = await findXWindow(pid, title);
+    const rawProperties=(await execute('xprop',['-id',window,'WM_CLASS','WM_TRANSIENT_FOR','_NET_WM_WINDOW_TYPE'],{timeout:4000})).stdout;
+    console.log('OMH_X11_PICKER='+JSON.stringify({
+      hasClass:/^WM_CLASS\(STRING\) = /m.test(rawProperties),
+      transient:/^WM_TRANSIENT_FOR\(WINDOW\): window id # 0x[1-9a-f]/mi.test(rawProperties),
+      typedDialog:/^_NET_WM_WINDOW_TYPE\([^)]*\) = [^\n]*_NET_WM_WINDOW_TYPE_DIALOG/m.test(rawProperties)
+    }));
     await xdotool(['windowfocus', '--sync', window]);
     if (!selectedPath) {
       assert.equal(button, 'Cancel');
@@ -69,11 +79,27 @@ async function nativeAction(app, title, button, selectedPath) {
     assert.equal(button, 'Open');
     await xdotool(['key', '--clearmodifiers', 'ctrl+l']);
   }
+  function emitLinuxDiagnostics(stdout){
+    const keys=['apps','ownedApps','gtkApps','windows','ownedDialogs','exactTitle','foreignTitle',
+      'editable','focusedEditable','locationLabel','buttons','expectedButton','scope'];
+    for(const raw of String(stdout||'').split(/\r?\n/)){
+      const line=raw.trim();
+      if(['location-verified','button-invoked'].includes(line))console.log('OMH_NATIVE_HELPER_DETAIL='+line);
+      if(!line.startsWith('OMH_GTK_PICKER='))continue;
+      try{
+        const stats=JSON.parse(line.slice('OMH_GTK_PICKER='.length));
+        if(stats&&typeof stats==='object'&&!Array.isArray(stats)&&Object.keys(stats).length===keys.length&&
+           keys.every(key=>Number.isInteger(stats[key])&&stats[key]>=0&&stats[key]<=16384))
+          console.log('OMH_GTK_PICKER='+JSON.stringify(Object.fromEntries(keys.map(key=>[key,stats[key]]))));
+      }catch{}
+    }
+  }
   const result = await execute('/usr/bin/python3', [
     join(__dirname, 'native-file-dialog-linux.py'), '--pid', String(pid),
     '--title', title, '--button', button,
     ...(selectedPath ? ['--selection', selectedPath] : [])
   ], { timeout: selectedPath ? 34000 : 20000 }).catch(error=>{
+    emitLinuxDiagnostics(error.stdout);
     // Only preserve allowlisted helper diagnostics, never paths or UI dumps.
     const allowed=['Native location entry not found','Native location entry did not accept the file path',
       'Native location entry did not retain the file path','Expected native dialog button not found',
@@ -81,7 +107,7 @@ async function nativeAction(app, title, button, selectedPath) {
     for(const line of String(error.stderr||'').split(/\r?\n/))if(allowed.includes(line.trim()))console.log('OMH_NATIVE_HELPER_DETAIL='+line.trim());
     throw error;
   });
-  for(const line of result.stdout.split(/\r?\n/))if(['location-verified','button-invoked'].includes(line.trim()))console.log('OMH_NATIVE_HELPER_DETAIL='+line.trim());
+  emitLinuxDiagnostics(result.stdout);
 }
 async function liveLoopback(marker) {
   const observations = [];
@@ -148,7 +174,7 @@ async function main() {
     OMH_WORKSPACE: join(root, 'workspace'),
     OMH_STATE_DIR: join(root, 'state'),
     OMH_OLLAMA_MODEL: model
-  }, isLinux ? { GTK_USE_PORTAL: '0', NO_AT_BRIDGE: '0', GTK_MODULES: 'atk-bridge' } : {});
+  }, isLinux ? { GTK_USE_PORTAL: '0', GTK_A11Y: '1', NO_AT_BRIDGE: '0', GTK_MODULES: 'atk-bridge' } : {});
   let app, upstream;
   const evidence = {
     platform: process.platform,

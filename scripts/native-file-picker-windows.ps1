@@ -1,5 +1,5 @@
 param(
-  [Parameter(Mandatory = $true)][int]$AppPid,
+  [Parameter(Mandatory = $true)][ValidateRange(1,2147483647)][int]$AppPid,
   [Parameter(Mandatory = $true)][string]$Title,
   [Parameter(Mandatory = $true)][string]$Button,
   [string]$Selection
@@ -47,21 +47,69 @@ public static class OmhNativeDialog
         GetClassName(hwnd, value, value.Capacity);
         return value.ToString();
     }
-    private static bool OwnedBy(IntPtr hwnd, int appPid)
+    private static uint ProcessId(IntPtr hwnd)
     {
-        for (var current = hwnd; current != IntPtr.Zero; current = GetWindow(current, 4))
+        uint pid;
+        GetWindowThreadProcessId(hwnd, out pid);
+        return pid;
+    }
+    private static int Ownership(IntPtr hwnd, int appPid)
+    {
+        if (ProcessId(hwnd) == (uint)appPid) return 1;
+        var current = GetWindow(hwnd, 4); // GW_OWNER: IFileDialog can be an owned shell popup.
+        for (int depth = 0; depth < 32 && current != IntPtr.Zero; depth++, current = GetWindow(current, 4))
         {
-            uint pid;
-            GetWindowThreadProcessId(current, out pid);
-            if (pid == (uint)appPid) return true;
+            if (ProcessId(current) == (uint)appPid) return 2;
         }
-        return false;
+        return 0;
+    }
+    public static string Diagnostics(int appPid, string expectedTitle)
+    {
+        int visible=0, exactVisible=0, exactHidden=0, exactPid=0, exactOwner=0, exactForeign=0,
+            targetWindows=0, targetVisible=0, ownedDialog=0, ownedChrome=0, ownedShell=0,
+            ownedOther=0, foreignDialog=0;
+        EnumWindows((hwnd, unused) => {
+            bool shown = IsWindowVisible(hwnd);
+            bool exact = String.Equals(Caption(hwnd), expectedTitle, StringComparison.Ordinal);
+            int ownership = Ownership(hwnd, appPid);
+            if (ownership == 1) targetWindows++;
+            if (!shown)
+            {
+                if (exact) exactHidden++;
+                return true;
+            }
+            visible++;
+            if (ownership == 1) targetVisible++;
+            if (exact)
+            {
+                exactVisible++;
+                if (ownership == 1) exactPid++;
+                else if (ownership == 2) exactOwner++;
+                else exactForeign++;
+            }
+            string kind = ClassName(hwnd);
+            if (ownership == 0)
+            {
+                if (kind == "#32770") foreignDialog++;
+            }
+            else if (kind == "#32770") ownedDialog++;
+            else if (kind.StartsWith("Chrome_WidgetWin_", StringComparison.Ordinal)) ownedChrome++;
+            else if (kind == "CabinetWClass" || kind == "ExploreWClass" || kind == "ApplicationFrameWindow" ||
+                     kind == "DirectUIHWND") ownedShell++;
+            else ownedOther++;
+            return true;
+        }, IntPtr.Zero);
+        return String.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "visible:{0},exactVisible:{1},exactHidden:{2},exactPid:{3},exactOwner:{4},exactForeign:{5}," +
+            "targetWindows:{6},targetVisible:{7},ownedDialog:{8},ownedChrome:{9},ownedShell:{10},ownedOther:{11},foreignDialog:{12}",
+            visible, exactVisible, exactHidden, exactPid, exactOwner, exactForeign, targetWindows, targetVisible,
+            ownedDialog, ownedChrome, ownedShell, ownedOther, foreignDialog);
     }
     public static IntPtr[] FindDialogs(int appPid, string title)
     {
         var matches = new List<IntPtr>();
         EnumWindows((hwnd, unused) => {
-            if (IsWindowVisible(hwnd) && String.Equals(Caption(hwnd), title, StringComparison.Ordinal) && OwnedBy(hwnd, appPid))
+            if (IsWindowVisible(hwnd) && String.Equals(Caption(hwnd), title, StringComparison.Ordinal) && Ownership(hwnd, appPid) != 0)
                 matches.Add(hwnd);
             return true;
         }, IntPtr.Zero);
@@ -177,5 +225,10 @@ public static class OmhNativeDialog
   # Only a fixed stage code is emitted. Never log the selected path, raw
   # accessibility tree, command line, or provider/document data.
   [Console]::Error.WriteLine('OMH_WINDOWS_NATIVE_PICKER=' + $stage)
+  if ($stage -ne 'native-helper-setup') {
+    try {
+      [Console]::Error.WriteLine('OMH_WINDOWS_NATIVE_PICKER_COUNTS=' + [OmhNativeDialog]::Diagnostics($AppPid, $Title))
+    } catch {}  # Preserve the original failure code if the diagnostics themselves are unavailable.
+  }
   exit 1
 }
