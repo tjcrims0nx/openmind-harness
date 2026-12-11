@@ -1,0 +1,110 @@
+name: Desktop upgrade verification (read-only release prep)
+on:
+  push:
+    branches: [test/desktop-upgrade-pr96]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+            file: OMH-Desktop-0.1.0-linux-amd64.deb
+            old_sha: 9e0ffc86889c30365be8d1a0805dec6aed382bb63247738aeacbda901201d4f8
+            candidate_sha: 17d81b0855fc5816b185dc8c1c63a54fefe43757d2569c21f8424469885212f9
+          - os: windows-2022
+            target: win
+            file: OMH-Desktop-0.1.0-win-x64.exe
+            old_sha: b87bea5ebddeeb3b2b9b2add7c3b0190a002ef8cc8d8ee3f3c45433546f110b0
+            candidate_sha: 9e24ea17f4a22d32bcb90070214b9c0faa13541890bf4fd774fffaaa724da63f
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      FILE: ${{ matrix.file }}
+      OLD_SHA: ${{ matrix.old_sha }}
+      CANDIDATE_SHA: ${{ matrix.candidate_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Download exact published baseline and candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/48705515096" --jq .head_sha)" = 579d0dbff3eebea5fb18be0bda1b1c280e057bfd
+          gh release download desktop-v0.1.0-beta.1 --repo "$GITHUB_REPOSITORY" --dir baseline --pattern "$FILE"
+          gh run download 48705515096 --repo "$GITHUB_REPOSITORY" --name "omh-desktop-$TARGET" --dir candidate
+          echo "$OLD_SHA  baseline/$FILE" | sha256sum -c
+          echo "$CANDIDATE_SHA  candidate/$FILE" | sha256sum -c
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          node --check scripts/smoke-desktop-upgrade.cjs
+      - name: Upgrade the installed Linux DEB without purging data
+        if: runner.os == 'Linux'
+        env:
+          OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-upgrade
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e /usr/bin/openmind-harness-desktop
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./baseline/$FILE"
+          export OMH_TEST_APP="$(readlink -f /usr/bin/openmind-harness-desktop)"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock
+            xvfb-run -a node scripts/smoke-desktop-upgrade.cjs baseline
+            dpkg-deb --fsys-tarfile "candidate/$FILE" > "$RUNNER_TEMP/omh-candidate.tar"
+            member=$(tar -tf "$RUNNER_TEMP/omh-candidate.tar" | grep "/resources/app.asar$")
+            tar -xOf "$RUNNER_TEMP/omh-candidate.tar" "$member" > "$RUNNER_TEMP/omh-candidate.asar"
+            if cmp -s "$RUNNER_TEMP/omh-candidate.asar" "$(dirname "$OMH_TEST_APP")/resources/app.asar"; then exit 1; fi
+            sudo dpkg -i "candidate/$FILE"
+            cmp "$RUNNER_TEMP/omh-candidate.asar" "$(dirname "$OMH_TEST_APP")/resources/app.asar"
+            xvfb-run -a node scripts/smoke-desktop-upgrade.cjs candidate
+          '
+      - name: Upgrade the installed Windows NSIS package in the same directory
+        if: runner.os == 'Windows'
+        env:
+          OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-upgrade
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'omh-upgrade-installed'
+          if (Test-Path $target) { throw 'Existing installation on runner' }
+          $env:OMH_TEST_APP = Join-Path $target 'OpenMind Harness.exe'
+          $asar = Join-Path $target 'resources/app.asar'
+          function Install-Verified([string]$folder) {
+            $file = (Resolve-Path "$folder/$env:FILE").Path
+            $setup = Start-Process $file -ArgumentList "/S /D=$target" -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or -not (Test-Path $env:OMH_TEST_APP)) { throw 'NSIS install failed' }
+          }
+          Install-Verified baseline
+          $before = (Get-FileHash $asar -Algorithm SHA256).Hash
+          node scripts/smoke-desktop-upgrade.cjs baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Published baseline check failed' }
+          Install-Verified candidate
+          $expected = (Get-FileHash 'candidate/win-unpacked/resources/app.asar' -Algorithm SHA256).Hash
+          $actual = (Get-FileHash $asar -Algorithm SHA256).Hash
+          if ($before -eq $expected -or $actual -ne $expected) { throw 'Upgrade did not replace app.asar with the tested candidate' }
+          node scripts/smoke-desktop-upgrade.cjs candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Upgraded candidate check failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-upgrade-${{ matrix.target }}
+          path: ${{ runner.temp }}/omh-upgrade/*.json
+          if-no-files-found: error
