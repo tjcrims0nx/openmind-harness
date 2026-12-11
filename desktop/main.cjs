@@ -35,13 +35,35 @@ function checkpointEncryptionAvailable(){
  return safeStorage.isEncryptionAvailable() &&
   (process.platform!=='linux'||['gnome_libsecret','kwallet','kwallet5','kwallet6'].includes(safeStorage.getSelectedStorageBackend()));
 }
-function restoreChatCheckpoint(){
+// Give a temporarily unavailable Windows OS key service a bounded startup retry.
+// Retry only before interpreting the envelope; a corrupt/invalid payload is never retried.
+async function readCheckpointPlaintext(ciphertext){
+ const waits=process.platform==='win32'?[0,100,250,500]:[0];
+ let lastStage;
+ for(const wait of waits){
+  if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+  lastStage='secure-storage';
+  try{
+   if(!checkpointEncryptionAvailable())continue;
+   lastStage='decrypt';
+   return safeStorage.decryptString(ciphertext);
+  }catch{}
+ }
+ const error=Error('Could not unlock conversation checkpoint');
+ error.checkpointStage=lastStage;
+ throw error;
+}
+async function restoreChatCheckpoint(){
+ let stage='file';
  try{
   const path=checkpointPath();
   const info=lstatSync(path);
   if(!info.isFile()||info.nlink!==1||info.size>16000000)throw Error('Invalid checkpoint file');
-  if(!checkpointEncryptionAvailable())throw Error('Secure storage unavailable');
-  const stored=JSON.parse(safeStorage.decryptString(readFileSync(path)));
+  const ciphertext=readFileSync(path);
+  stage='decrypt';
+  const plaintext=await readCheckpointPlaintext(ciphertext);
+  stage='envelope';
+  const stored=JSON.parse(plaintext);
   // Older files have no affirmative consent. Leave them untouched and hidden.
   if(stored?.version!==2||stored?.consent!==true)return;
   const snapshot=validatedChatCheckpoint(stored.active);
@@ -60,9 +82,9 @@ function restoreChatCheckpoint(){
   archivedChats=restored;
   chatCheckpoint=snapshot;
  }catch(error){
-  if(error.code!=='ENOENT'){
+  if(stage!=='file'||error.code!=='ENOENT'){
    checkpointBlocked=true;
-   console.error('OMH checkpoint restore failed; existing file preserved');
+   console.error('OMH checkpoint restore failed ('+(error.checkpointStage??stage)+'); existing file preserved');
   }
  }
 }
@@ -425,6 +447,7 @@ function createWindow({recovery=false}={}){
     // Verify the restored fixture before exercising the empty-state layout.
     // This runs only in the explicit screenshot acceptance harness.
     const restored=chatCheckpoint;
+    layoutAssert.equal(checkpointBlocked,false,'Existing encrypted chat checkpoint could not be restored; see startup diagnostic');
     if(restored?.history.length){
      const assert=require('node:assert/strict');
      assert.equal(restored.draft,'Unsaved checkpoint draft');
@@ -945,9 +968,10 @@ if(!app.requestSingleInstanceLock()){
  app.on('before-quit',stopRuntime);
  app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
  app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
- app.whenReady().then(()=>{
+ app.whenReady().then(async()=>{
   app.setAppUserModelId('app.openmind.harness.desktop');
-  restoreChatCheckpoint();
+  await restoreChatCheckpoint();
+  if(quitting)return;
   menu();
   createWindow();
   if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();

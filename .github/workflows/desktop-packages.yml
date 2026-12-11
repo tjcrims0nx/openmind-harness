@@ -138,6 +138,10 @@ jobs:
             New-Item -ItemType Directory -Path $env:OMH_DESKTOP_SCREENSHOT_DIR -Force | Out-Null
             $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
             if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
+            if ($launch -eq 'restart') {
+              $restored = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'checkpoint-restart.json') -Raw | ConvertFrom-Json
+              if (-not $restored.historyRestored -or -not $restored.draftRestored) { throw 'Cold restart did not restore the encrypted chat and draft' }
+            }
             $recovery = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'openui-recovery.json') -Raw | ConvertFrom-Json
             if (-not $recovery.rendererCrash -or -not $recovery.replacedWindow -or -not $recovery.rendererReplaced -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or -not $recovery.chatRestored -or -not $recovery.draftRestored -or -not $recovery.recoveryAccessDenied -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
             foreach ($size in 'desktop', 'mobile') {
@@ -212,6 +216,9 @@ jobs:
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
             mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
             timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
+            if [[ "$launch" == restart ]]; then
+              python3 -c 'import json, sys; e=json.load(open(sys.argv[1])); assert e["historyRestored"] is True and e["draftRestored"] is True' "$OMH_DESKTOP_SCREENSHOT_DIR/checkpoint-restart.json"
+            fi
             python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
           import json, sys
           with open(sys.argv[1]) as f:

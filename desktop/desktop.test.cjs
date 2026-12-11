@@ -60,14 +60,66 @@ test('durable checkpoint retains authorization and rejects insecure storage',()=
  assert.match(main,/safeStorage\.isEncryptionAvailable\(\)/);
  assert.match(main,/\['gnome_libsecret','kwallet','kwallet5','kwallet6'\]\.includes\(safeStorage\.getSelectedStorageBackend\(\)\)/);
  assert.match(main,/const encoded=JSON\.stringify\(snapshot\);[\s\S]*?safeStorage\.encryptString\(encoded\)/);
- assert.match(main,/safeStorage\.decryptString\(readFileSync\(path\)\)/);
+ assert.match(main,/const ciphertext=readFileSync\(path\);[\s\S]*?await readCheckpointPlaintext\(ciphertext\)/);
  assert.match(main,/openSync\(temporary,'wx',0o600\)/);
  assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
  assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
  assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*if\(savingChats\)reportCheckpointPersistence\(persistChatCheckpoint\(envelope\(snapshot\)\)\)/);
  assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
  assert.match(main,/checkpointBlocked=true/);
- assert.match(main,/restoreChatCheckpoint\(\);\s*menu\(\)/);
+ assert.match(main,/await restoreChatCheckpoint\(\);\s*if\(quitting\)return;\s*menu\(\)/);
+});
+
+function checkpointRestoreHarness(platform,decrypt,available=()=>true){
+ const vm=require('node:vm');
+ const source=main.slice(main.indexOf('async function readCheckpointPlaintext'),main.indexOf('function persistChatCheckpoint'));
+ const operations={delays:[],warnings:[],decryptCalls:0};
+ const context={Buffer,Map,process:{platform},checkpointBlocked:false,savingChats:false,chatCheckpoint:null,
+  checkpointPath:()=>'/test-checkpoint',lstatSync:()=>({isFile:()=>true,nlink:1,size:10}),readFileSync:()=>Buffer.from('ciphertext'),
+  checkpointEncryptionAvailable:available,validatedChatCheckpoint:snapshot=>snapshot?.history? snapshot:null,
+  safeStorage:{decryptString:buffer=>{assert.equal(buffer.toString(),'ciphertext');return decrypt(++operations.decryptCalls);}},
+  setTimeout:(done,delay)=>{operations.delays.push(delay);queueMicrotask(done);},
+  console:{error:value=>operations.warnings.push(value)}};
+ vm.createContext(context);
+ vm.runInContext(source,context);
+ return {context,operations};
+}
+const validCheckpoint=JSON.stringify({version:2,consent:true,activeId:'a'.repeat(36),active:{draft:'restored',history:[]},archived:[]});
+test('cold Windows restore tolerates transient secure-storage and decrypt errors before opening the UI',async()=>{
+ let availability=0;
+ const {context,operations}=checkpointRestoreHarness('win32',attempt=>{
+  if(attempt===1)throw Error('synthetic key service error');
+  return validCheckpoint;
+ },()=>++availability>1);
+ await context.restoreChatCheckpoint();
+ assert.deepEqual(operations,{delays:[100,250],warnings:[],decryptCalls:2});
+ assert.equal(context.checkpointBlocked,false);
+ assert.equal(context.savingChats,true);
+ assert.equal(context.chatCheckpoint.draft,'restored');
+});
+test('unreadable Windows checkpoints fail closed after a bounded retry and log only the stage',async()=>{
+ const {context,operations}=checkpointRestoreHarness('win32',()=>{throw Error('secret synthetic detail');});
+ await context.restoreChatCheckpoint();
+ assert.equal(operations.decryptCalls,4);
+ assert.deepEqual(operations.delays,[100,250,500]);
+ assert.deepEqual(operations.warnings,['OMH checkpoint restore failed (decrypt); existing file preserved']);
+ assert.equal(context.checkpointBlocked,true);
+ assert.equal(context.savingChats,false);
+ assert.equal(context.chatCheckpoint,null);
+});
+test('malformed envelopes are not retried, and Linux never decrypts without secure storage',async()=>{
+ const invalid=checkpointRestoreHarness('win32',()=>'{');
+ await invalid.context.restoreChatCheckpoint();
+ assert.equal(invalid.operations.decryptCalls,1);
+ assert.deepEqual(invalid.operations.delays,[]);
+ assert.match(invalid.operations.warnings[0],/\(envelope\)/);
+ assert.equal(invalid.context.checkpointBlocked,true);
+ const insecure=checkpointRestoreHarness('linux',()=>validCheckpoint,()=>false);
+ await insecure.context.restoreChatCheckpoint();
+ assert.equal(insecure.operations.decryptCalls,0);
+ assert.deepEqual(insecure.operations.delays,[]);
+ assert.match(insecure.operations.warnings[0],/\(secure-storage\)/);
+ assert.equal(insecure.context.savingChats,false);
 });
 
 test('checkpoint failure warns once until durable writes recover',async()=>{
