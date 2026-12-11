@@ -92,14 +92,14 @@ function checkpointHarness(t,decryptString){
  const file=join(profile,'chat-checkpoint.v1');
  fs.writeFileSync(file,'fixture ciphertext');
  const messages=[];
- const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,exit(){}};
+ const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){},exit(){}};
  const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
  const context=vm.createContext({
   require:name=>name==='electron'?{app,ipcMain:{on(){}},safeStorage}:require(name),
   process,Buffer,console:{error:message=>messages.push(message)},setTimeout:callback=>queueMicrotask(callback)
  });
  vm.runInContext(main,context);
- return {context,file,messages};
+ return {context,file,messages,app};
 }
 
 test('startup retries temporary decryption failure before loading the saved conversation',async t=>{
@@ -135,6 +135,15 @@ test('failed restore is bounded, sanitized and keeps the original file protected
  require('node:fs').unlinkSync(file);
  assert.equal(context.changeChatPrivacy('retry-restore',null,0),null);
  assert.equal(context.privacyState().restoreBlocked,true);
+});
+
+test('unavailable profile directory leaves the desktop in memory-only mode',async t=>{
+ const {app,context,messages}=checkpointHarness(t,()=>assert.fail('No file to decrypt'));
+ app.getPath=()=>{throw Error('private profile path');};
+ await context.restoreChatCheckpoint();
+ assert.equal(context.privacyState().enabled,false);
+ assert.equal(context.privacyState().restoreBlocked,true);
+ assert.deepEqual(messages,['OMH checkpoint restore failed (profile); existing file preserved']);
 });
 
 test('native desktop resource allowlists contain every static local runtime import',()=>{

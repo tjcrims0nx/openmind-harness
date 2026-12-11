@@ -37,9 +37,10 @@ function checkpointEncryptionAvailable(){
 }
 // Keep failure categories independent of OS error messages, paths and chat content.
 function loadChatCheckpoint(){
- const path=checkpointPath();
- let stage='stat';
+ let stage='profile';
  try{
+  const path=checkpointPath();
+  stage='stat';
   const info=lstatSync(path);
   if(!info.isFile()||info.nlink!==1||info.size>16000000)return 'invalid-file';
   stage='secure-storage';
@@ -79,7 +80,7 @@ async function restoreChatCheckpoint(){
  checkpointBlocked=true;
  // An existing file that disappears during recovery must stay protected.
  for(const waitMs of [150,450]){
-  if(!['stat','read','secure-storage','decrypt'].includes(result))break;
+  if(!['profile','stat','read','secure-storage','decrypt'].includes(result))break;
   await new Promise(resolve=>setTimeout(resolve,waitMs));
   result=loadChatCheckpoint();
   if(result==='restored')return;
