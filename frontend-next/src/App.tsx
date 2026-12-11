@@ -5,7 +5,7 @@ import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
-import {ComposerOrb,type ComposerPhase} from './ComposerOrb';
+import {ChatOrb} from './ComposerOrb';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -73,7 +73,7 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
- const [composerPhase,setComposerPhase]=useState<ComposerPhase>('idle');
+ const [waitingForReply,setWaitingForReply]=useState(false);
  useLayoutEffect(()=>{
   const checkpoint=desktopCheckpoint();
   // Keep the last stable transcript and pre-send draft during an in-flight
@@ -175,7 +175,7 @@ export function App(){
  useLayoutEffect(()=>{
   const log=thread.current;
   if(log && followReply.current)log.scrollTop=log.scrollHeight;
- },[history,busy,view]);
+ },[history,busy,view,waitingForReply]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
  async function submit(event:FormEvent){
@@ -186,7 +186,7 @@ export function App(){
   const requestedProvider=selected.id;
   const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
   setBusy(true);
-  if(publicByok)setComposerPhase('thinking');
+  if(publicByok)setWaitingForReply(true);
   setDraft('');
   setHistory(input);
   setNotice(publicByok?'':'Contacting '+selected.label+'…');
@@ -195,7 +195,7 @@ export function App(){
   try{
    const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
     partialText=text;
-    if(publicByok&&text.trim())setComposerPhase('replying');
+    if(publicByok&&text.trim())setWaitingForReply(false);
     setHistory([...input,{role:'assistant' as const,content:text}]);
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
@@ -210,7 +210,7 @@ export function App(){
    }
    setDraft(current=>current || content);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
-  }finally{setBusy(false);if(publicByok)setComposerPhase('idle');abort.current=null;}
+  }finally{setBusy(false);if(publicByok)setWaitingForReply(false);abort.current=null;}
  }
 
  function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
@@ -368,21 +368,29 @@ export function App(){
        <p>Start a conversation with your chosen AI model.</p>
        <div className="suggestions">{(publicByok?['Plan a project','Review code','Explain an idea']:['Plan a project','Review some code','Explain a concept']).map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{publicByok&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
-       <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
+       <span className={publicByok&&m.role==='assistant'?'message-role assistant-byline':'message-role'}>
+        {publicByok&&m.role==='assistant'&&<ChatOrb variant="purple"/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
+       </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
+     {busy&&publicByok&&waitingForReply&&<div className="messages">
+      <div className="message assistant assistant-waiting" role="status">
+       <span className="message-role assistant-byline"><ChatOrb variant="purple" active/>{(selected?.label??'ASSISTANT').toUpperCase()}</span>
+       <span className="sr-only">Thinking…</span>
+      </div>
+     </div>}
      {busy&&!publicByok&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
-     <form className={'composer'+(publicByok?' liquid-composer':'')} data-phase={publicByok?composerPhase:undefined} onSubmit={submit}>
+     <form className={'composer'+(publicByok?' liquid-composer':'')} aria-busy={publicByok?busy:undefined} onSubmit={submit}>
        <div className={publicByok?'liquid-compose-input':undefined}>
-        {publicByok&&<ComposerOrb phase={composerPhase}/>}
+        {publicByok&&<ChatOrb variant="silver"/>}
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><span role={publicByok?'status':undefined}>{publicByok?(composerPhase==='thinking'?'Thinking…':composerPhase==='replying'?'Replying…':selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
+       <div className="compose-row"><span role={publicByok?'status':undefined}>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>

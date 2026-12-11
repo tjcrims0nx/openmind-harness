@@ -1,4 +1,4 @@
-// The Thinking preset in the supplied Liquid Orb Editor link.
+// The shared Liquid Glass chrome preset, recolored for OMH assistant replies.
 import {stylePresets,type OrbParams} from './presets';
 
 export const chromeThinking: OrbParams = {
@@ -9,8 +9,8 @@ export const chromeThinking: OrbParams = {
  particleDensity:.72, ribbonCount:5, ribbonWidth:.42, ribbonTwist:1.25, ribbonFold:.55,
  ribbonBreath:.3, particleSize:1.2, particleBloom:.7, shade:.58, exposure:1.08,
  sheen:.36, gloss:.28, glassOpacity:.42, shellMidAlpha:.2, shellEdgeAlpha:.22,
- edgeSoftness:.005, edgeGlow:0, colorA:'#FFFFFF', colorB:'#B9C0CA', colorC:'#343A43',
- colorD:'#030405', highlightColor:'#FFFFFF', shellInner:'#FFFFFF', shellMid:'#B9C0CA',
- shellEdge:'#FFFFFF', sheenColor:'#EAF4FF', specColor:'#DCEAFF', canvasColor:'#050608',
- glowColor:'#FFFFFF',
+ edgeSoftness:.005, edgeGlow:0, colorA:'#F4CBFF', colorB:'#BF4CFF', colorC:'#491087',
+ colorD:'#070013', highlightColor:'#F4CBFF', shellInner:'#F4CBFF', shellMid:'#BF4CFF',
+ shellEdge:'#F4CBFF', sheenColor:'#F6DCFF', specColor:'#EDB7FF', canvasColor:'#10031E',
+ glowColor:'#F4CBFF',
 };

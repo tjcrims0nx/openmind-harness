@@ -1,12 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
 
-export type ComposerPhase='idle'|'thinking'|'replying';
-
-export function ComposerOrb({phase}:{phase:ComposerPhase}){
+export function ChatOrb({variant,active=false}:{variant:'silver'|'purple';active?:boolean}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const [gpuReady,setGpuReady]=useState(false);
  useEffect(()=>{
-  if(phase!=='thinking')return;
+  if(!active)return;
   const surface=canvas.current;
   const preference=matchMedia('(prefers-reduced-motion: reduce)');
   let dispose:(()=>void)|undefined;
@@ -32,9 +30,9 @@ export function ComposerOrb({phase}:{phase:ComposerPhase}){
    document.removeEventListener('visibilitychange',sync);
    setGpuReady(false);
   };
- },[phase]);
- return <span className="composer-orb" aria-hidden="true" data-renderer={phase==='thinking'&&gpuReady?'webgpu':'css'}>
+ },[active]);
+ return <span className={'composer-orb orb-'+variant} aria-hidden="true" data-active={active?'true':undefined} data-renderer={active&&gpuReady?'webgpu':'css'}>
   <span className="composer-orb-fallback"/>
-  {phase==='thinking'&&<canvas ref={canvas} width={64} height={64}/>}
+  {active&&<canvas ref={canvas} width={64} height={64}/>}
  </span>;
 }

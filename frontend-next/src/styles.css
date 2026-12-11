@@ -467,7 +467,6 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  linear-gradient(152deg,transparent 32%,#aba9cf15 39%,transparent 52%);
  opacity:.65;
 }
-.liquid-composer[data-phase="thinking"]::before{opacity:1}
 .liquid-compose-input{
  display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;
  column-gap:10px;position:relative;
@@ -494,15 +493,24 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  mix-blend-mode:screen;
 }
 .liquid-composer .compose-row{margin-inline-start:52px}
-.liquid-composer:not([data-phase="idle"]) .compose-row span{color:#e2d7f1}
 @media(prefers-reduced-motion:no-preference){
- .liquid-composer[data-phase="thinking"] .composer-orb-fallback::after{animation:composer-orb-tide 1.9s linear infinite}
- .liquid-composer[data-phase="thinking"]::before{animation:composer-scene-light 2.7s ease-in-out infinite alternate}
+ .orb-purple[data-active="true"] .composer-orb-fallback::after{animation:composer-orb-tide 1.9s linear infinite}
 }
 @keyframes composer-orb-tide{to{transform:rotate(360deg)}}
-@keyframes composer-scene-light{from{opacity:.53}to{opacity:1}}
 @media(max-width:600px){
  .liquid-compose-input{grid-template-columns:36px minmax(0,1fr);column-gap:8px}
  .composer-orb{width:36px;height:36px}
  .liquid-composer .compose-row{margin-inline-start:44px}
 }
+
+.public-preview .assistant-byline{display:flex;align-items:center;gap:8px;min-height:31px}
+.assistant-byline .orb-purple{width:31px;height:31px;flex:0 0 31px;align-self:center}
+.orb-purple .composer-orb-fallback{
+ inset:2px;
+ background:
+  radial-gradient(ellipse at 29% 17%,#f9e3ffd9,transparent 25%),
+  radial-gradient(ellipse at 73% 83%,#bd39fcbd,transparent 45%),
+  conic-gradient(from 25deg at 53% 47%,#240a46,#cb73ff 12%,#6924c9 25%,#fbe5ff 32%,#a837f4 45%,#260842 65%,#e88aff 77%,#781bab 90%,#240a46);
+ box-shadow:inset 0 0 0 1px #dc8cff90,inset 0 -4px 9px #23043cbb,0 0 14px #ac2cfa8a;
+}
+.assistant-waiting .assistant-byline{margin-bottom:0}
