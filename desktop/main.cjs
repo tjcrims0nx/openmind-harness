@@ -14,6 +14,9 @@ const {createAttachmentVault,EXTENSIONS}=require('./attachments.cjs');
 const attachmentVault=createAttachmentVault();
 const {openFileLibrary}=require('./file-library.cjs');
 const {extractInWorker}=require('./document-worker.cjs');
+const {validateShareRequest,prepareDocumentMessage}=require('./document-context.cjs');
+let sharingDocuments=false;
+let shareEpoch=0;
 let savingLibrary=false;
 function documentLibrary(path=join(app.getPath('userData'),'file-library.v1')){
  return openFileLibrary(path,{
@@ -152,13 +155,14 @@ function validatedChatCheckpoint(value){
  let length=value.draft.length;
  for(const message of value.history){
   if(!message||typeof message!=='object'||Array.isArray(message)||
-     Object.keys(message).some(k=>!['role','content','incomplete'].includes(k))||
+     Object.keys(message).some(k=>!['role','content','incomplete','localOnly'].includes(k))||
      !['user','assistant'].includes(message.role)||typeof message.content!=='string'||
      message.content.length>128000||
-     (message.incomplete!==undefined&&typeof message.incomplete!=='boolean'))return null;
+     (message.incomplete!==undefined&&typeof message.incomplete!=='boolean')||
+     (message.localOnly!==undefined&&typeof message.localOnly!=='boolean'))return null;
   length+=message.content.length;
   if(length>1000000)return null;
-  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{})});
+  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{}),...(message.localOnly?{localOnly:true}:{})});
  }
  return {providerId:value.providerId,draft:value.draft,history};
 }
@@ -234,7 +238,7 @@ ipcMain.handle('omh:attachments:pick',(event,...args)=>{
 ipcMain.handle('omh:attachments:remove',(event,id)=>isWorkspaceSender(event)&&attachmentVault.remove(id));
 ipcMain.handle('omh:attachments:clear',event=>{
  if(!isWorkspaceSender(event))return false;
- attachmentVault.clear();
+ attachmentVault.clear();shareEpoch++;
  return true;
 });
 ipcMain.handle('omh:files:list',event=>{
@@ -247,7 +251,11 @@ ipcMain.handle('omh:files:preview',(event,id)=>{
 });
 ipcMain.handle('omh:files:remove',(event,id)=>{
  if(!isWorkspaceSender(event))return {status:'denied'};
- try{return {status:documentLibrary().remove(id)?'ok':'missing'};}catch(error){return libraryFailure(error);}
+ try{
+  const removed=documentLibrary().remove(id);
+  if(removed)shareEpoch++;
+  return {status:removed?'ok':'missing'};
+ }catch(error){return libraryFailure(error);}
 });
 ipcMain.handle('omh:files:save',async(event,id)=>{
  if(!isWorkspaceSender(event)||!attachmentVault.has(id))return {status:'denied'};
@@ -272,6 +280,30 @@ ipcMain.handle('omh:files:save',async(event,id)=>{
  }catch(error){return libraryFailure(error);}
  finally{selected?.bytes.fill(0);savingLibrary=false;}
 });
+ipcMain.handle('omh:files:approve-send',async(event,value)=>{
+ if(!isWorkspaceSender(event))return {status:'denied'};
+ const request=validateShareRequest(value);
+ if(!request)return {status:'denied'};
+ if(sharingDocuments)return {status:'busy'};
+ const started=shareEpoch;
+ sharingDocuments=true;
+ try{
+  const files=request.ids.map(id=>documentLibrary().preview(id));
+  const prepared=prepareDocumentMessage(request,files);
+  if(!prepared)return {status:'missing'};
+  if(prepared.status!=='ready')return {status:prepared.status};
+  const result=await dialog.showMessageBox(windowRef,{
+   type:'question',title:'Share document text?',
+   message:'Share the listed excerpts with provider “'+request.provider+'” for this message?',
+   detail:prepared.confirmation+'\n\nOriginal files stay local. The provider receives these excerpts and may quote them in its response. This document turn stays out of future provider requests. Local saving follows your chat settings.',
+   buttons:['Cancel','Share and send'],defaultId:0,cancelId:0,noLink:true
+  });
+  if(result.response!==1)return {status:'cancelled'};
+  if(!isWorkspaceSender(event)||started!==shareEpoch)return {status:'denied'};
+  return {status:'ok',content:prepared.content};
+ }catch(error){return libraryFailure(error);}
+ finally{sharingDocuments=false;}
+});
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
@@ -280,7 +312,7 @@ ipcMain.on('omh:chat-checkpoint:privacy',event=>{
 });
 ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
  const result=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
- if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command))attachmentVault.clear();
+ if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command)){attachmentVault.clear();shareEpoch++;}
  event.returnValue=result;
 });
 ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
@@ -395,7 +427,7 @@ function createWindow({recovery=false}={}){
  const target=windowRef;
  const crashedContents=target.webContents;
  target.webContents.on('render-process-gone',(_event,details)=>{
-  if(windowRef===target)attachmentVault.clear();
+  if(windowRef===target){attachmentVault.clear();shareEpoch++;}
   recoverRenderer(crashedContents,details,'webContents');
  });
  target.webContents.on('did-fail-load',(_event,code,_description,url,isMainFrame)=>{
@@ -477,7 +509,7 @@ function createWindow({recovery=false}={}){
      present:[...document.querySelectorAll('.composer .attach-trigger')].some(button=>button.textContent.trim()==='Attach files'),
      methods:Object.keys(window.omhDesktopAttachments).sort()
     })`);
-    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['clear','listSaved','pick','previewSaved','remove','removeSaved','save']},'Native composer must expose only the scoped attachment controls');
+    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['approveSend','clear','listSaved','pick','previewSaved','remove','removeSaved','save']},'Native composer must expose only the scoped attachment controls');
     const nativeCsv=await extractInWorker('csv',Buffer.from('name,value\n"sample, item",42\n'));
     layoutAssert.equal(nativeCsv,'"name"\t"value"\n"sample, item"\t"42"','Bundled document worker must extract CSV from the real desktop process');
     const testLibrary=join(folder,'.file-library-verification.v1');
@@ -507,8 +539,8 @@ function createWindow({recovery=false}={}){
       return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
      layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
-     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear(),window.omhDesktopAttachments.listSaved(),window.omhDesktopAttachments.previewSaved("missing"),window.omhDesktopAttachments.removeSaved("missing"),window.omhDesktopAttachments.save("missing")])');
-     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false,{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'}],'Foreign WebContents must not access attachment IPC');
+     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear(),window.omhDesktopAttachments.listSaved(),window.omhDesktopAttachments.previewSaved("missing"),window.omhDesktopAttachments.removeSaved("missing"),window.omhDesktopAttachments.save("missing"),window.omhDesktopAttachments.approveSend({})])');
+     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false,{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'}],'Foreign WebContents must not access attachment IPC');
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
@@ -982,7 +1014,7 @@ function createWindow({recovery=false}={}){
   });
  }
  target.webContents.on('did-start-navigation',details=>{
-  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument)attachmentVault.clear();
+  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument){attachmentVault.clear();shareEpoch++;}
  });
  windowRef.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  windowRef.webContents.on('will-navigate',(event,url)=>{
@@ -1001,7 +1033,7 @@ function createWindow({recovery=false}={}){
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
  )));
- target.on('closed',()=>{if(windowRef===target){attachmentVault.clear();windowRef=null;}});
+ target.on('closed',()=>{if(windowRef===target){attachmentVault.clear();shareEpoch++;windowRef=null;}});
 }
 function menu(){
  const template=[

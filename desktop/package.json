@@ -32,6 +32,7 @@
       "chat-preload.cjs",
       "attachments.cjs",
       "document-extractor.cjs",
+      "document-context.cjs",
       "document-worker.cjs",
       "file-library.cjs",
       "package.json",

@@ -2,13 +2,13 @@ import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,typ
 import {MarkDownRenderer} from '@openuidev/react-ui';
 import {Renderer} from '@openuidev/react-lang';
 import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
-import {chatRequest,type ChatMessage} from './chatContext';
+import {chatRequest,type ConversationMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 import {ChatOrb} from './ComposerOrb';
 import {FileLibrary,libraryMessage,type LocalFile,type AttachmentAPI} from './FileLibrary';
 
-type TranscriptMessage=ChatMessage & {incomplete?:boolean};
+type TranscriptMessage=ConversationMessage;
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
 type PrivacyState={enabled:boolean;restoreBlocked:boolean;revision:number;activeId:string;conversations:{id:string;title:string}[]};
 type PrivacyAction='retry-restore'|'enable'|'disable'|'delete-all'|'new'|'open'|'delete';
@@ -74,13 +74,16 @@ export function App(){
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const attachments=attachmentApi();
  const [files,setFiles]=useState<LocalFile[]>([]);
+ const [chatFiles,setChatFiles]=useState<LocalFile[]>([]);
+ const sharePending=useRef(false);
+ const [approvingShare,setApprovingShare]=useState(false);
  const [fileNotice,setFileNotice]=useState('');
  const [picking,setPicking]=useState(false);
  const [savingFile,setSavingFile]=useState<string|null>(null);
  const fileEpoch=useRef(0);
  function resetAttachments(){
   fileEpoch.current++;
-  setFiles([]);setFileNotice('');
+  setFiles([]);setChatFiles([]);setFileNotice('');
   void attachments?.clear().catch(()=>{});
  }
  async function pickAttachments(){
@@ -215,10 +218,31 @@ export function App(){
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
-  if(!content||!selected||busy)return;
+  if(!content||!selected||busy||sharePending.current)return;
+  let outbound=content;
+  let hasSharedFiles=false;
+  if(chatFiles.length){
+   if(!attachments)return;
+   const epoch=fileEpoch.current;
+   sharePending.current=true;setApprovingShare(true);
+   try{
+    const result=await attachments.approveSend({ids:chatFiles.map(file=>file.id),draft:content,provider:selected.id});
+    if(epoch!==fileEpoch.current)return;
+    if(result.status==='cancelled'){setNotice('Not sent. Your draft and attachments are unchanged.');return;}
+    if(result.status!=='ok'||typeof result.content!=='string'){setNotice(libraryMessage(result.status));return;}
+    outbound=result.content;
+    hasSharedFiles=true;
+    // Approved excerpts are single-use and never become transcript messages.
+    setChatFiles([]);
+   }catch{if(epoch===fileEpoch.current)setNotice(libraryMessage('unavailable'));return;}
+   finally{sharePending.current=false;setApprovingShare(false);}
+  }
   followReply.current=true;
   const requestedProvider=selected.id;
-  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
+  const userMessage:TranscriptMessage={role:'user',content,...(hasSharedFiles?{localOnly:true}:{})};
+  const input:TranscriptMessage[]=[...history,userMessage];
+  const requestMessages:TranscriptMessage[]=[...history,{role:'user',content:outbound}];
+  const assistantMessage=(text:string):TranscriptMessage=>({role:'assistant',content:text,...(hasSharedFiles?{localOnly:true}:{})});
   setBusy(true);
   if(nativeDesign)setWaitingForReply(true);
   setDraft('');
@@ -227,18 +251,18 @@ export function App(){
   const controller=new AbortController();abort.current=controller;
   let partialText='';
   try{
-   const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
+   const result=await api('POST',chatRequest(requestedProvider,requestMessages),controller.signal,text=>{
     partialText=text;
     if(nativeDesign&&text.trim())setWaitingForReply(false);
-    setHistory([...input,{role:'assistant' as const,content:text}]);
+    setHistory([...input,assistantMessage(text)]);
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
-   setHistory([...input,{role:'assistant' as const,content:result.text}]);
+   setHistory([...input,assistantMessage(result.text)]);
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
    if(partialText && !controller.signal.aborted){
-    setHistory([...history,{role:'user' as const,content,incomplete:true},
-     {role:'assistant' as const,content:partialText,incomplete:true}]);
+    setHistory([...history,{...userMessage,incomplete:true},
+     {...assistantMessage(partialText),incomplete:true}]);
    }else{
     setHistory(history);
    }
@@ -265,7 +289,7 @@ export function App(){
 
  function applyPrivacy(action:PrivacyAction,id:string|null=null){
   const api=desktopCheckpoint();
-  if(!api||!privacy||busy)return false;
+  if(!api||!privacy||busy||sharePending.current)return false;
   try{
    const result=api.changePrivacy(action,id,privacy.revision);
    if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
@@ -278,11 +302,13 @@ export function App(){
   }catch{setPrivacyError(true);return false;}
  }
  function changeProvider(id:string){
+  if(sharePending.current)return;
   if(privacy?.enabled&&!applyPrivacy('new'))return;
   if(!privacy?.enabled)resetAttachments();
   setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function newChat(){
+  if(sharePending.current)return;
   if(privacy?.enabled&&!applyPrivacy('new'))return;
   if(!privacy?.enabled)resetAttachments();
   setHistory([]);setDraft('');setNotice('New conversation.');
@@ -353,7 +379,12 @@ export function App(){
       <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
-     {attachments&&<FileLibrary api={attachments}/>}
+     {attachments&&<FileLibrary api={attachments} attachedIds={new Set(chatFiles.map(file=>file.id))} canAttach={!busy&&!approvingShare&&chatFiles.length<3}
+      onAttach={file=>{
+       setChatFiles(files=>files.length>=3||files.some(existing=>existing.id===file.id)?files:[...files,file]);
+       setShowSettings(false);setView('Chat');
+       setNotice('Library document attached. You’ll approve any sharing when you send.');
+      }}/>}
      <section aria-labelledby="native-workspace-title">
       <h3 id="native-workspace-title">Workspace</h3>
       <p>View local workspace information and runtime controls.</p>
@@ -370,11 +401,11 @@ export function App(){
     <div className="chat-top">
      <div>{!nativeDesign&&<span className="eyebrow">UNIVERSAL AI WORKSPACE</span>}<h1>Chat</h1></div>
      <div className="model-controls"><label className={nativeDesign?'sr-only':undefined} htmlFor="chat-provider">Model</label>
-       <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
+       <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy||approvingShare}>
         <option value="">Choose a provider</option>
         {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
        </select>
-       <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
+       <button onClick={newChat} disabled={busy||approvingShare} title="New chat">+ New</button>
      </div>
     </div>
     <section className="conversation" ref={thread} onScroll={event=>{
@@ -390,6 +421,7 @@ export function App(){
        <span className={nativeDesign&&m.role==='assistant'?'message-role assistant-byline':'message-role'}>
         {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
+       {m.localOnly&&m.role==='assistant'&&<span className="message-role">Document turn · not included in future provider context</span>}
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
@@ -407,7 +439,7 @@ export function App(){
        <div className={nativeDesign?'liquid-compose-input':undefined}>
         {nativeDesign&&<ChatOrb variant="black"/>}
         <label htmlFor="message" className="sr-only">Send a message</label>
-        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
+        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} readOnly={approvingShare} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
        {attachments&&(files.length>0||fileNotice)&&<div className="composer-attachments">
         {files.length>0&&<ul aria-label="Attached local files">{files.map(file=>
@@ -417,6 +449,13 @@ export function App(){
          </li>)}</ul>}
         {files.length>0&&<span className="sr-only">Files stay in this window and are not sent with messages.</span>}
         {fileNotice&&<p role="alert">{fileNotice}</p>}
+       </div>}
+       {chatFiles.length>0&&<div className="composer-attachments">
+        <ul aria-label="Library documents for this message">{chatFiles.map(file=><li key={file.id}>
+         <bdi title={file.name}>{file.name}</bdi>
+         <button type="button" disabled={approvingShare} aria-label={`Detach ${file.name} from message`} onClick={()=>setChatFiles(files=>files.filter(item=>item.id!==file.id))}>×</button>
+        </li>)}</ul>
+        <span className="sr-only">Only approved excerpts are shared, for this message only.</span>
        </div>}
        <div className="compose-row">
         {attachments&&<>
@@ -428,7 +467,7 @@ export function App(){
         </>}
         <span className={attachments?'attachment-provider':undefined}>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
+       <button type="submit" disabled={!selected||!draft.trim()||approvingShare}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}

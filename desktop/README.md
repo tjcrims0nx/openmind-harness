@@ -163,3 +163,13 @@ PDF extraction reads the text layer only, without OCR. DOCX extracts main-body
 paragraphs. XLSX extracts worksheet cells and cached values, not formulas,
 macros, charts or external data. The library is bounded to 32 records and caps
 extraction output and archive expansion.
+
+Use **Attach to chat** in the File Library to attach up to three saved documents
+to one message. Before transmission, a native prompt names the chosen provider,
+lists the documents and shows each excerpt’s size. Cancelling leaves the draft
+and attachments in place without making a provider request. Confirming sends
+bounded text excerpts for that message only (up to 900 UTF-8 bytes per file),
+not original files. The raw excerpts are not written into the chat transcript or
+automatically sent again. A provider reply may quote a document, so the whole
+document turn is left out of future provider requests. It can still be saved
+locally under your existing encrypted chat-saving settings.

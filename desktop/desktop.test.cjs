@@ -8,6 +8,7 @@ const main=readFileSync(join(__dirname,'main.cjs'),'utf8');
 const config=require('./package.json');
 require('./attachments.test.cjs');
 require('./documents.test.cjs');
+require('./document-context.test.cjs');
 test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.equal(config.main,'main.cjs');
  assert.match(main,/OMH_DASHBOARD_PORT:'0'/);
@@ -103,6 +104,18 @@ function checkpointHarness(t,decryptString){
  vm.runInContext(main,context);
  return {context,file,messages,app};
 }
+
+test('encrypted chat checkpoint round-trips document turns with their local-only flag',async t=>{
+ const active={providerId:'ollama',draft:'',history:[
+  {role:'user',content:'Read this source',localOnly:true},
+  {role:'assistant',content:'Quoted source text',localOnly:true}
+ ]};
+ const stored=JSON.stringify({version:2,consent:true,activeId:require('node:crypto').randomUUID(),active,archived:[]});
+ const {context}=checkpointHarness(t,()=>stored);
+ assert.equal(context.loadChatCheckpoint(),'restored');
+ assert.deepEqual(JSON.parse(require('node:vm').runInContext('JSON.stringify(chatCheckpoint)',context)),active);
+ assert.equal(context.validatedChatCheckpoint({providerId:'',draft:'',history:[{role:'assistant',content:'a',localOnly:'true'}]}),null);
+});
 
 test('startup retries temporary decryption failure before loading the saved conversation',async t=>{
  const active={providerId:'ollama',draft:'saved draft',history:[]};
