@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <userenv.h>
+#include <sddl.h>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -22,6 +23,32 @@ static void check(bool ok, const char* stage) {
         std::cerr << stage << ": Win32 error " << GetLastError() << "\n";
         throw std::runtime_error(stage);
     }
+}
+static void requireRestrictedPackageAccess(HANDLE primary) {
+    Handle impersonation;
+    check(DuplicateToken(primary, SecurityImpersonation, &impersonation.h),
+          "duplicate suspended container token");
+    struct Descriptor {
+        PSECURITY_DESCRIPTOR value = nullptr;
+        ~Descriptor() { if (value) LocalFree(value); }
+    } descriptor;
+    // Test the kernel's resource access distinction rather than relying on
+    // the kernel-only TokenIsLessPrivilegedAppContainer information class.
+    constexpr DWORD ordinaryPackage = 0x1;
+    constexpr DWORD restrictedPackage = 0x2;
+    check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        L"O:SYG:SYD:(A;;0x1;;;S-1-15-2-1)(A;;0x2;;;S-1-15-2-2)",
+        SDDL_REVISION_1, &descriptor.value, nullptr), "package probe descriptor");
+    GENERIC_MAPPING mapping{ordinaryPackage, restrictedPackage, 0, ordinaryPackage | restrictedPackage};
+    PRIVILEGE_SET privileges{};
+    DWORD privilegeBytes = sizeof(privileges);
+    DWORD granted = 0;
+    BOOL allowed = FALSE;
+    check(AccessCheck(descriptor.value, impersonation.h, MAXIMUM_ALLOWED,
+          &mapping, &privileges, &privilegeBytes, &granted, &allowed),
+          "package access probe");
+    if (!allowed || (granted & (ordinaryPackage | restrictedPackage)) != restrictedPackage)
+        throw std::runtime_error("suspended child does not have restricted package access");
 }
 struct Profile {
     std::wstring name;
@@ -154,15 +181,12 @@ int wmain(int argc, wchar_t** argv) {
         Handle process, thread, token;
         process.h = pi.hProcess;
         thread.h = pi.hThread;
-        check(OpenProcessToken(process.h, TOKEN_QUERY, &token.h), "OpenProcessToken");
+        check(OpenProcessToken(process.h, TOKEN_QUERY | TOKEN_DUPLICATE, &token.h), "OpenProcessToken");
         DWORD isContainer = 0, returned = 0;
         check(GetTokenInformation(token.h, TokenIsAppContainer, &isContainer,
               sizeof(isContainer), &returned), "TokenIsAppContainer");
         if (!isContainer) throw std::runtime_error("child is not AppContainer");
-        DWORD isLpac = 0;
-        check(GetTokenInformation(token.h, TokenIsLessPrivilegedAppContainer, &isLpac,
-              sizeof(isLpac), &returned), "TokenIsLessPrivilegedAppContainer");
-        if (!isLpac) throw std::runtime_error("child is not LPAC");
+        requireRestrictedPackageAccess(token.h);
         DWORD capabilitiesLength = 0;
         GetTokenInformation(token.h, TokenCapabilities, nullptr, 0, &capabilitiesLength);
         check(capabilitiesLength >= sizeof(DWORD), "token capability sizing");
