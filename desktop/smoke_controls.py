@@ -75,6 +75,22 @@ def exercise_controls(page, evidence, admin_token):
         if label == "Workspace":
             expect(records).to_contain_text("reviewer")
             page.screenshot(path=evidence / "workspace.png")
+            analysis = page.get_by_role("region", name="Data analysis")
+            csv = b"Team,Items\nNorth,5\nSouth,15"
+            analysis.get_by_label("Open CSV file").set_input_files({
+                "name": "items.csv", "mimeType": "text/csv", "buffer": csv,
+            })
+            expect(analysis.get_by_label("CSV data")).to_have_value(csv.decode())
+            analyze = analysis.get_by_role("button", name="Analyze CSV")
+            analyze.click()
+            expect(analysis.get_by_role("status")).to_have_text("2 rows · 2 columns")
+            expect(analysis.get_by_role("row", name="Items number 2 0 5 10 15")).to_be_visible()
+            expect(analysis.locator("figure svg").first).to_be_visible()
+            analysis.screenshot(path=evidence / "data-analysis.png")
+            analysis.get_by_label("CSV data").fill("Team,Items\nNorth")
+            analyze.click()
+            expect(analysis.get_by_role("alert")).to_contain_text("Check your CSV")
+            expect(analysis.get_by_role("table")).to_have_count(0)
         elif label == "Tasks":
             expect(records).to_contain_text("workspace.read")
             page.screenshot(path=evidence / "tasks.png")
