@@ -32,11 +32,12 @@ export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxO
   if(!isAbsolute(workspace||''))throw new TypeError('Workspace must be absolute');
   if(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>300000||!Number.isInteger(maxOutputBytes)||maxOutputBytes<1||maxOutputBytes>1048576)throw new RangeError('Invalid sandbox limits');
   const windows=process.platform==='win32';
-  if(windows&&(command!=='cmd'||!Array.isArray(args)||args.length!==2||args[0]!=='/c'||
-    typeof args[1]!=='string'||!args[1].length||args[1].length>8192||args[1].includes('\0')))throw TypeError('Command or args not allowed');
+  if(windows&&(!['cmd','sort','findstr'].includes(command)||!Array.isArray(args)||args.length>64||
+    args.some(a=>typeof a!=='string'||a.length>8192||a.includes('\0'))||
+    command==='cmd'&&(args.length!==2||args[0]!=='/c'||!args[1])))throw TypeError('Command or args not allowed');
   await mkdir(workspace,{recursive:true});
   const path=await realpath(workspace);
-  const argv=windows?[createHash('sha256').update(path.toLowerCase()).digest('hex'),args[1],String(process.pid),String(timeoutMs)]:
+  const argv=windows?[createHash('sha256').update(path).digest('hex'),String(process.pid),String(timeoutMs),command,...args]:
     isolatedArgs({workspace:path,command,args});
   signal?.throwIfAborted();
   const quota=windows?null:await reserveLinuxQuota();

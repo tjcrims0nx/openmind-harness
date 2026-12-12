@@ -22,6 +22,11 @@ int wmain(int argc,wchar_t** argv){
     puts("capability-free container inside job");
     return 0;
  }
+ if(action==L"per-job-memory"){
+    if(!VirtualAlloc(nullptr,80ull*1024*1024,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE))return 11;
+    if(VirtualAlloc(nullptr,80ull*1024*1024,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE))return 12;
+    puts("second commitment denied");return 0;
+ }
  if(action==L"hold"){
     Sleep(4000);
     return 0;

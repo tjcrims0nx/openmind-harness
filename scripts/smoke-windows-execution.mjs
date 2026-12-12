@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import {copyFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
-import {join} from 'node:path';
+import {mkdtemp,rm,writeFile,realpath} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
-import {runSandbox,sandboxAvailable} from '../modules/sandbox.mjs';
+import {pathToFileURL} from 'node:url';
+const {runSandbox,sandboxAvailable}=await import(process.argv[2]?pathToFileURL(process.argv[2]):new URL('../modules/sandbox.mjs',import.meta.url));
 
 assert.equal(process.platform,'win32');
 assert.ok(sandboxAvailable(),'installed Windows executor required');
@@ -18,6 +21,9 @@ try {
   assert.equal(first.exitCode,0,first.stderr);
   assert.match(first.stdout,/contained/);
   assert.match((await run('type local.txt')).stdout,/contained/);
+  const sorted=await runSandbox({workspace,command:'sort',args:['local.txt']});
+  assert.equal(sorted.exitCode,0,sorted.stderr);
+  assert.match(sorted.stdout,/contained/);
   assert.equal((await run('if defined OMH_PRIVATE_EXECUTION_FIXTURE exit /b 13')).exitCode,0);
   const denied=await run('type "'+outside+'"');
   assert.notEqual(denied.exitCode,0);
@@ -29,39 +35,21 @@ try {
   assert.equal(overflow.outputTruncated,true);
   await assert.rejects(run('echo nope',{network:true}),/Networked/);
   if(process.env.OMH_WINDOWS_TEST_PROBE){
-    const location=await run('cd');
-    assert.equal(location.exitCode,0,location.stderr);
-    const profile=location.stdout.trim();
-    assert.ok(profile.toLowerCase().startsWith(join(process.env.LOCALAPPDATA,'Packages','OpenMind.Harness.').toLowerCase()));
-    // The acceptance executable is ordinary input in this disposable
-    // workspace, independent of the CI account's source-directory ACLs.
-    await copyFile(process.env.OMH_WINDOWS_TEST_PROBE,join(profile,'probe.exe'));
-    // A file copied by the elevated CI account can inherit a directory ACL
-    // that allows data reads but not execution. Grant RX on this single test
-    // executable to the restricted package token and ordinary user groups.
-    const fixture=join(profile,'probe.exe');
-    execFileSync('icacls.exe',[fixture,'/grant','*S-1-1-0:RX','*S-1-15-2-2:RX','*S-1-15-2-1:RX']);
-    const binary='.\\probe.exe';
-    const systemTool=await run('whoami.exe /user');
-    console.log('Inbox child exit:',systemTool.exitCode,'diagnostic:',systemTool.stderr.trim());
-
-    const identity=await run(binary+' identity');
-    if(identity.exitCode!==0){
-      console.log('Fixture ACL',execFileSync('icacls.exe',[fixture],{encoding:'utf8'}));
-      const absolute=await run('"'+process.env.OMH_WINDOWS_TEST_PROBE+'" identity');
-      console.log('Independently installed fixture exit:',absolute.exitCode,'diagnostic:',absolute.stderr.trim());
-    }
-    assert.equal(identity.exitCode,0,identity.stderr);
-    assert.match(identity.stdout,/capability-free container inside job/);
+    const exe=process.env.OMH_WINDOWS_TEST_PROBE;
+    const id=createHash('sha256').update(await realpath(workspace)).digest('hex');
+    const probe=(mode)=>promisify(execFile)(join(dirname(exe),'acceptance-driver.exe'),[id,String(process.pid),exe,mode],{timeout:20000});
+    assert.match((await probe('identity')).stdout,/capability-free container inside job/);
     const listener=createServer(socket=>socket.end());
     await new Promise(ok=>listener.listen(0,'127.0.0.1',ok));
     try{
-      const blocked=await run(binary+' network-'+listener.address().port);
-      assert.equal(blocked.exitCode,0,blocked.stderr);
+      await probe('network-'+listener.address().port);
     }finally{await new Promise(ok=>listener.close(ok));}
-    const memory=await run('start "" /b '+binary+' memory & '+binary+' memory & '+binary+' hold');
-    assert.match(memory.stdout,/commit granted/);
-    assert.match(memory.stdout,/commit denied/);
+    assert.match((await probe('per-job-memory')).stdout,/second commitment denied/);
+    const outcomes=await Promise.allSettled(Array.from({length:8},()=>probe('memory')));
+    const granted=outcomes.filter(x=>x.status==='fulfilled'&&x.value.stdout.includes('commit granted')).length;
+    const denied=outcomes.filter(x=>x.status==='rejected'&&x.reason.code===10&&x.reason.stdout.includes('commit denied')).length;
+    assert.ok(granted>0&&denied>0&&granted+denied===8,'aggregate memory cap must deny commitments across independent jobs');
+
   }
   console.log('Verified isolated execution, private workspace persistence, host file denial, environment, exit, deadline, and output limit.');
 } finally {await rm(workspace,{recursive:true,force:true});}
