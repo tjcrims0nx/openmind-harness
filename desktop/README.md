@@ -144,3 +144,32 @@ without turning off a previously enabled setting. Neither action changes
 provider credentials. Older prerelease checkpoints without an explicit consent
 record are not restored; choosing to enable saving replaces such a checkpoint
 with the current conversation. Deletion is not a secure erase of backups.
+
+### Local Python analysis (development candidate)
+
+In **Settings → Local Python analysis**, type or paste a short Python script
+and select **Review and run Python**. The native dialog approves one run
+only. The result is local text and is not added to the chat or sent to a
+provider. This first workbench does not import saved documents into Python.
+
+Linux requires system Python, Bubblewrap with its required isolation options,
+and OS-backed secure storage. If the isolation probe or secure audit fails,
+there is no direct-interpreter fallback. Linux allows one sandbox process
+with no subprocesses or threads, read-only system runtime, isolated network,
+a 16 MiB temporary volume, and CPU, memory, time and output limits. The app
+allows only one active run and at most four run starts in a rolling minute
+per running desktop profile. Restarting the app resets that admission window.
+
+The audit stores event type, platform, time and an opaque run ID, not code,
+results, paths, credentials, or provider data. Its authentication key is
+protected by OS-backed secure storage. An authenticated chain detects edits
+and partial truncation; replacing the entire journal with an older authentic
+snapshot requires an independent rollback anchor to detect.
+
+Windows uses checksum-pinned CPython under a WASI host, not the system Python
+or the experimental AppContainer backend. Only packaged Windows builds with
+a sealed runtime inventory and a passing startup probe offer execution.
+The sandbox sees only read-only standard-library files, bounded streams and
+no host filesystem, network, registry or process capabilities. A Windows
+Job contains the host process itself. Native installed-app verification is
+required before any release.

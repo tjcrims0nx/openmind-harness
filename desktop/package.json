@@ -25,6 +25,10 @@
     "files": [
       "main.cjs",
       "chat-preload.cjs",
+      "python-audit.cjs",
+      "python-execution.cjs",
+      "python-wasi-runtime.cjs",
+      "python-wasi-manifest.json",
       "package.json",
       "icon.png"
     ],
@@ -76,6 +80,7 @@
           "provider-auth.mjs",
           "runtime-discovery.mjs",
           "runtime-health.mjs",
+          "python-sandbox.mjs",
           "sandbox.mjs",
           "scheduler.mjs",
           "skill-proposals.mjs",
@@ -102,7 +107,7 @@
     ],
     "asar": true,
     "win": {
-      "extraResources": [{"from":"../modules/bin/omh-executor.exe","to":"omh-runtime/modules/bin/omh-executor.exe"}],
+      "extraResources": [{"from":"../modules/bin/omh-executor.exe","to":"omh-runtime/modules/bin/omh-executor.exe"}, { "from": "python-wasi-runtime", "to": "python-wasi-runtime" }],
       "target": [
         "nsis",
         "portable"
