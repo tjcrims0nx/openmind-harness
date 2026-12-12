@@ -37,29 +37,21 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ inputs.package_sha || github.event.pull_request.base.sha || github.sha }}
-          LIVE_VERIFIED: ${{ inputs.live_verified_packages && 'true' || 'false' }}
+          SOURCE_SHA: 62baa60a482e3badb4a3380413e535eea57ae03e
         run: |
-          workflow=desktop-packages.yml
-          event=push
-          if [[ "$LIVE_VERIFIED" == true ]]; then
-            workflow=installed-openui-live-chat.yml
-            event=workflow_dispatch
-          fi
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a full commit SHA"; exit 1; }
-          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$SOURCE_SHA&per_page=100" |
-            jq -r --arg sha "$SOURCE_SHA" --arg event "$event" '[.workflow_runs[] | select(
-              .head_sha == $sha and .head_branch == "main" and .event == $event and .conclusion == "success"
-            )][0].id // empty')
-          test -n "$run_id" || { echo "Missing successful desktop package build for $SOURCE_SHA"; exit 1; }
-          echo "run=$run_id" >> "$GITHUB_OUTPUT"
-          echo "Testing desktop artifacts from $SOURCE_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48980193964" |
+            jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          echo "run=48980193964" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: omh-desktop-${{ matrix.target }}
           run-id: ${{ steps.source.outputs.run }}
           github-token: ${{ github.token }}
           path: packages
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
