@@ -297,3 +297,10 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
  .stage::before{animation:omh-current-cyan 11s ease-in-out -4s infinite alternate}
  .stage::after{animation:omh-current-violet 15s ease-in-out -9s infinite alternate}
 }
+
+.analysis{min-width:0;max-width:100%;padding:1rem}
+.analysis h2{margin:0 0 .75rem}
+.analysis form{display:grid;gap:.5rem;justify-items:start}
+.analysis textarea{width:100%;box-sizing:border-box;resize:vertical;background:var(--panel,#191523);color:inherit;border:1px solid #62546f;border-radius:.5rem;padding:.6rem;font:inherit}
+.analysis p{font-size:.875rem}
+.analysis-chart{margin:1rem 0;min-width:0;max-width:100%}.analysis-chart figcaption{margin-bottom:.5rem;font-weight:600}.analysis input[type=file]{max-width:100%}

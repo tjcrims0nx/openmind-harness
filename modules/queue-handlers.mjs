@@ -1,5 +1,6 @@
 /** Approved built-in task handlers. No arbitrary host process execution. */
 import {runSandbox} from './sandbox.mjs';
+import {TraceJournal} from './trace-journal.mjs';
 import {ToolPolicy} from './tool-policy.mjs';
 import {summarizeAgentEvents} from './agent-integration.mjs';
 import {readFile,writeFile,mkdir,realpath} from 'node:fs/promises';
@@ -54,17 +55,27 @@ export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
  return {
   'workspace.read':async ({path})=>{policy.require('workspace.read');const p=await verified(rootPath(root,path),true);const data=await readFile(p,'utf8');if(data.length>100000)throw Error('File too large');return data;},
   'workspace.write':async ({path,content,approved})=>{policy.require('workspace.write',{approved});if(approved!==true)throw Error('Write approval required');if(typeof content!=='string'||content.length>100000)throw TypeError('Invalid content');await mkdir(root,{recursive:true});const p=await verified(rootPath(root,path));await writeFile(p,content,{flag:'wx',mode:0o600});return {path};},
-  'sandbox.exec':Object.assign(async ({command,args=[],timeoutMs=30000,workspaceId='default',approved},{signal}={})=>{
-   policy.require('sandbox.exec',{approved});
+  'sandbox.exec':Object.assign(async ({command,args=[],timeoutMs=30000,workspaceId='default',network=false},{signal,executionApproved,task}={})=>{
+   policy.require('sandbox.exec',{approved:executionApproved});
    if(typeof workspaceId!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(workspaceId))throw TypeError('Invalid sandbox workspace id');
    const workspace=await prepareSandboxWorkspace(root,workspaceId);
-   const result=await runSandbox({workspace,command,args,timeoutMs,signal});
-   if(result.timedOut)throw new Error('Sandbox command timed out');
-   if(result.outputTruncated)throw new Error('Sandbox command exceeded its output limit');
-   if(result.signal)throw new Error(`Sandbox command was terminated by ${result.signal}`);
-   if(result.exitCode!==0)throw new Error(`Sandbox exited with code ${result.exitCode}`);
-   return result;
-  },{cancellable:true}),
+   const audit=new TraceJournal(join(configuredState||join(root,'.omh'),'execution.jsonl'),{enabled:true,checkpointed:true});
+   const fields={id:task.id,attempt:task.attempt};
+   await audit.record('sandbox.started',fields);
+   let status='failed';
+   try{
+    const result=await runSandbox({workspace,command,args,timeoutMs,signal,network});
+    if(result.timedOut)throw new Error('Sandbox command timed out');
+    if(result.outputTruncated)throw new Error('Sandbox command exceeded its output limit');
+    if(result.signal)throw new Error(`Sandbox command was terminated by ${result.signal}`);
+    if(result.exitCode!==0)throw new Error(`Sandbox exited with code ${result.exitCode}`);
+    status='completed';
+    return result;
+   }catch(error){
+    if(signal?.aborted&&error===signal.reason)status='cancelled';
+    throw error;
+   }finally{await audit.record('sandbox.finished',{...fields,status});}
+  },{cancellable:true,executionScope:root}),
   'agent.run':Object.assign(async (input,{signal,task,recordEffect}={})=>{
    policy.require('agent.run',{approved:input.approved});
    if(input.engine==='native'){

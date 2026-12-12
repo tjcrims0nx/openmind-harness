@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node make-icon.cjs && electron .",
     "dist": "node package-desktop.cjs",
+    "predist:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../native/windows/build.ps1",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never"
   },
@@ -60,11 +61,13 @@
         "filter": [
           "agent-roles.mjs",
           "daemon-lock.mjs",
+          "data-analysis.mjs",
           "bridge-audit/LICENSE",
           "bridge-audit/UPSTREAM.md",
           "bridge-audit/audit-journal.mjs",
           "bridge-audit/schema.mjs",
           "main-module.mjs",
+          "linux-quota.mjs",
           "memory.mjs",
           "native-read-approvals.mjs",
           "omjb-authorized.mjs",
@@ -97,6 +100,7 @@
     ],
     "asar": true,
     "win": {
+      "extraResources": [{"from":"../modules/bin/omh-executor.exe","to":"omh-runtime/modules/bin/omh-executor.exe"}],
       "target": [
         "nsis",
         "portable"

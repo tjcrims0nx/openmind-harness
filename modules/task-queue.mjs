@@ -1,7 +1,8 @@
 /** Durable, single-executor-per-task queue with atomic file locks. */
 import {readFile,writeFile,rename,mkdir,open,rm,stat} from 'node:fs/promises';
-import {dirname,basename} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {TraceJournal} from './trace-journal.mjs';
+import {dirname,basename,join,resolve} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError,isProcessAlive} from './state-recovery.mjs';
 const STATES=new Set(['queued','running','completed','failed','cancelled']);
@@ -13,11 +14,15 @@ const STALE_MS=15*60*1000;
 const ABANDONED_MS=60*60*1000;
 const CANCELLATION_POLL_MS=250;
 const DEFAULT_MAX_ATTEMPTS=3;
+// Bind the operator's decision to the task, its exact input, and one attempt.
+function executionBinding(task,scope){
+ return createHash('sha256').update(JSON.stringify([scope,task.id,task.kind,task.attempts,task.input])).digest('hex');
+}
 export class TaskQueue {
  constructor(file,handlers={},{leaseRefreshMs=60000}={}){
   if(typeof file!=='string'||!file)throw TypeError('File required');
   if(!Number.isInteger(leaseRefreshMs)||leaseRefreshMs<1)throw TypeError('Invalid lease refresh interval');
-  this.file=file;this.handlers=handlers;this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];this.recovered=false;this.quarantined=null;
+  this.file=file;this.handlers=handlers;this.executionScope=handlers['sandbox.exec']?.executionScope??resolve(dirname(file));this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];this.recovered=false;this.quarantined=null;
  }
  // Read assuming the caller holds the queue lock. Only a parse/shape
  // failure is corruption (quarantine, start empty); any other read error
@@ -32,6 +37,7 @@ export class TaskQueue {
    if(!Array.isArray(data.tasks))throw Error('Invalid queue');
    const tasks=data.tasks.map(t=>{
     if(!t||!STATES.has(t.status)||typeof t.id!=='string'||typeof t.kind!=='string')throw Error('Invalid task');
+    if(t.kind==='sandbox.exec'&&t.input&&typeof t.input==='object')delete t.input.approved;
     return t;
    });
    // A queue file written before approval stripping (version 1, or no
@@ -146,6 +152,7 @@ export class TaskQueue {
    const tasks=[];
    for(const {kind,input} of steps){
     const task={id:randomUUID(),kind,input:structuredClone(input),status:'queued',createdAt:new Date().toISOString(),attempts:0};
+    if(kind==='sandbox.exec'&&task.input&&typeof task.input==='object')delete task.input.approved;
     if(idempotencyKey!==undefined)task.idempotencyKey=idempotencyKey;
     if(sequential&&tasks.length)task.dependsOn=tasks.at(-1).id;
     tasks.push(task);
@@ -189,6 +196,24 @@ export class TaskQueue {
   });
  }
 
+ async reviewExecution(id){
+  return this.#locked(async()=>{
+   const t=this.tasks.find(t=>t.id===id&&t.kind==='sandbox.exec'&&t.status==='queued');
+   if(!t)throw Error('Queued execution required');
+   return {id:t.id,workspace:this.executionScope,input:structuredClone(t.input),attempt:t.attempts+1,binding:executionBinding(t,this.executionScope)};
+  });
+ }
+ async approveExecution(id,binding){
+  return this.#locked(async()=>{
+   const t=this.tasks.find(t=>t.id===id&&t.kind==='sandbox.exec'&&t.status==='queued');
+   if(!t||binding!==executionBinding(t,this.executionScope))throw Error('Execution approval does not match the queued attempt');
+   const audit=new TraceJournal(join(dirname(this.file),'execution.jsonl'),{enabled:true,checkpointed:true});
+   await audit.record('sandbox.approved',{id:t.id,attempt:t.attempts+1,binding});
+   t.executionGrant=binding;
+   await this.#persist();
+   return {id,approved:true};
+  });
+ }
  async refresh(){return this.load();}
  async runNext(){return this.#run();}
  async runById(id){
@@ -219,6 +244,7 @@ export class TaskQueue {
    if(changed)await this.#persist();
    const completed=new Set(this.tasks.filter(t=>t.status==='completed').map(t=>t.id));
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
+    (x.kind!=='sandbox.exec'||x.executionGrant===executionBinding(x,this.executionScope))&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
    // Consume the approval when claiming the task, in the same locked
@@ -230,7 +256,8 @@ export class TaskQueue {
    // re-run under the spent approval. Approval is per-execution,
    // granted by a human at execution time -- it is never a durable
    // property of the task.
-   const approved=t.input&&typeof t.input==='object'?t.input.approved:undefined;
+   const approved=t.kind==='sandbox.exec'?true:t.input&&typeof t.input==='object'?t.input.approved:undefined;
+   delete t.executionGrant;
    if(t.input&&typeof t.input==='object')delete t.input.approved;
    if(approved===true)t.approvalSpent=true;
    t.status='running';t.startedAt=new Date().toISOString();t.lastSeenAt=t.startedAt;t.workerPid=process.pid;t.attempts=(t.attempts||0)+1;
@@ -251,6 +278,10 @@ export class TaskQueue {
    const fn=this.handlers[task.kind];
    if(typeof fn!=='function')throw Error('Handler unavailable');
    const context={signal:cancellation.signal};
+   if(task.kind==='sandbox.exec'){
+    context.executionApproved=task.approvalSpent===true;
+    context.task={id:task.id,attempt:task.attempts};
+   }
    if(task.kind==='agent.run'&&task.input?.engine==='native'&&task.input?.agent==='implementer'){
     context.task=Object.freeze({id:task.id,attempt:task.attempts});
     context.recordEffect=async id=>{

@@ -46,17 +46,56 @@ Path('/workspace/result.txt').write_text('isolated')
   await assert.rejects(runSandbox({workspace, command: 'bash'}), /not allowed/);
   console.log('Bubblewrap verified workspace writes, private host paths, process/network namespaces, exit status, timeout, and output limits.');
 
+  // Pin four jobs at a file barrier. A fifth request must fail before its
+  // command executes. Inspect the live kernel controllers for all four.
+  const waiting=Array.from({length:4},(_,i)=>runSandbox({workspace,command:'sh',args:['-c',
+    'echo ready > ready'+i+'; while [ ! -e release ]; do sleep .1; done'],timeoutMs:20000}));
+  try{
+    for(let i=0;i<4;i++){
+      let ready=false;
+      for(let t=0;t<100&&!ready;t++){ready=await access(join(workspace,'ready'+i)).then(()=>true,()=>false);if(!ready)await delay(50);}
+      assert.ok(ready);
+    }
+    const pool=process.env.OMH_CGROUP_ROOT;
+    const control=async(dir,key)=>(await readFile(join(dir,key),'utf8')).trim();
+    assert.equal(await control(pool,'memory.max'),'536870912');
+    assert.equal(await control(pool,'cpu.max'),'100000 100000');
+    assert.equal(await control(pool,'pids.max'),'64');
+    for(let i=0;i<4;i++){
+      const leaf=join(pool,'job-'+i);
+      assert.ok(+(await control(leaf,'pids.current'))>=2);
+      assert.equal(await control(leaf,'memory.max'),'134217728');
+    }
+    await assert.rejects(runSandbox({workspace,command:'sh',args:['-c','touch fifth']}),/concurrency/);
+    await assert.rejects(access(join(workspace,'fifth')));
+  }finally{
+    await writeFile(join(workspace,'release'),'go');
+    for(const r of await Promise.all(waiting))assert.equal(r.exitCode,0,r.stderr);
+  }
+  const oomCount=async()=>Number((await readFile(join(process.env.OMH_CGROUP_ROOT,'memory.events'),'utf8')).match(/^oom_kill (\d+)$/m)[1]);
+  const before=await oomCount();
+  const memory=await runSandbox({workspace,command:'python3',args:['-c',`
+import subprocess, sys
+a = bytearray(80 * 1024 * 1024)
+subprocess.run([sys.executable, '-c', 'a = bytearray(80 * 1024 * 1024)'], check=True)
+`]});
+  assert.ok(memory.exitCode!==0||memory.signal);
+  assert.ok(await oomCount()>before,'kernel must attribute a memory-limit kill to the execution pool');
+  console.log('Real cgroup counters, aggregate admission and multi-process memory enforcement passed.');
+
   const file = join(workspace, '.omh', 'tasks.json');
   const worker = new TaskQueue(file, makeHandlers(workspace));
   const client = new TaskQueue(file);
   const failed = await worker.enqueue('sandbox.exec', {
     command: 'sh', args: ['-c', 'exit 7'], approved: true,
   });
+  await worker.approveExecution(failed.id,(await worker.reviewExecution(failed.id)).binding);
   assert.match((await worker.runById(failed.id)).error, /exited with code 7/);
   const task = await worker.enqueue('sandbox.exec', {
     command: 'sh', args: ['-c', 'while true; do echo running >> heartbeat; sleep 0.05; done'],
     approved: true, timeoutMs: 8000, workspaceId: 'cancel',
   });
+  await worker.approveExecution(task.id,(await worker.reviewExecution(task.id)).binding);
   const running = worker.runById(task.id);
   const sandbox = join(workspace, '.omh', 'sandboxes', 'cancel');
   try {

@@ -55,7 +55,7 @@ async function verify(target) {
  }
  // Require an exact inventory, not merely the absence of a few legacy names.
  for(const resource of build.extraResources.filter(x=>x.to!=='omh-runtime/frontend-next/dist')){
-  const expected=resource.filter;
+  const expected=target==='win'&&resource.to==='omh-runtime/modules'?[...resource.filter,'bin/omh-executor.exe']:resource.filter;
   if(!Array.isArray(expected)||expected.some(name=>/[*?!]/.test(name)))throw Error('Desktop runtime requires an explicit file allowlist: '+resource.to);
   const actual=await listRuntimeFiles(join(directory,...resources[target],resource.to));
   if(JSON.stringify(actual)!==JSON.stringify([...expected].sort()))throw Error('Unexpected or missing files in '+resource.to+': '+actual.join(', '));
@@ -71,6 +71,7 @@ async function verify(target) {
    for(const file of resource.filter)allowed.add(prefix+'/'+file);
   }
  }
+ if(target==='win')allowed.add('modules/bin/omh-executor.exe');
  const inventory=await listRuntimeFiles(runtime);
  const unexpected=inventory.filter(file=>!allowed.has(file));
  const missing=[...allowed].filter(file=>!inventory.includes(file));

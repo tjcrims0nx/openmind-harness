@@ -77,6 +77,9 @@ jobs:
           $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
           $app = Join-Path $target 'OpenMind Harness.exe'
+          $installedSandbox = Join-Path $target 'resources/omh-runtime/modules/sandbox.mjs'
+          node ../scripts/smoke-windows-execution.mjs $installedSandbox
+          if ($LASTEXITCODE -ne 0) { throw 'Installed AppContainer execution smoke failed' }
           $fixture = Join-Path $env:RUNNER_TEMP 'omh-mcp-fixture'
           New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
           $env:XDG_CONFIG_HOME = Join-Path $fixture 'config'
