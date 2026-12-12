@@ -43,19 +43,40 @@ async function findXWindow(pid, title) {
 }
 // Observe only the verified native dialog on the isolated CI display. OCR
 // output and captured pixels stay in memory and never reach logs/artifacts.
+async function nativeVision(stage, command, args, options, input) {
+  const run = execute(command, args, { timeout: 5000, ...options });
+  if (input !== undefined) {
+    run.child.stdin.on('error', () => {});
+    run.child.stdin.end(input);
+  }
+  try {
+    return (await run).stdout;
+  } catch (error) {
+    // Report only the failing component and disposition, never pixels, OCR
+    // text, raw stderr, or an OS file path.
+    const result = error.killed ? 'timeout' : 'failed';
+    console.log('OMH_X11_VISION=' + JSON.stringify({ stage, result }));
+    throw error;
+  }
+}
 async function findNativeLabel(window, label, checkFocus) {
   const expected = label.split(' ');
-  const deadline = Date.now() + 10000;
+  const deadline = Date.now() + 12000;
+  const xid = '0x' + Number(window).toString(16);
   do {
     await checkFocus();
-    const { stdout: pixels } = await execute('import', ['-window', window, '-resize', '200%', '-colorspace', 'Gray', 'png:-'],
-      { encoding: 'buffer', timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
-    const scan = execute('tesseract', ['stdin', 'stdout', '-l', 'eng', '--psm', '11', 'tsv'],
-      { timeout: 3000, maxBuffer: 128 * 1024 });
-    scan.child.stdin.on('error', () => {});
-    scan.child.stdin.end(pixels);
+    // xwd captures the exact X11 window without ImageMagick's interactive
+    // import path. Convert the dump offline; PGM avoids PNG compression.
+    const image = await nativeVision('capture', 'xwd', ['-silent', '-id', xid],
+      { encoding: 'buffer', maxBuffer: 12 * 1024 * 1024 });
+    const pixels = await nativeVision('scale', 'convert',
+      ['-limit', 'thread', '1', 'xwd:-', '-resize', '200%', '-colorspace', 'Gray', '-depth', '8', 'pgm:-'],
+      { encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 }, image);
+    const tsv = await nativeVision('ocr', 'tesseract',
+      ['stdin', 'stdout', '-l', 'eng', '--psm', '11', 'tsv'],
+      { maxBuffer: 128 * 1024, env: { ...process.env, OMP_THREAD_LIMIT: '1' } }, pixels);
     const lines = new Map();
-    for (const row of (await scan).stdout.split('\n')) {
+    for (const row of tsv.split('\n')) {
       const [level, page, block, paragraph, line, , x, y, width, height, confidence, word] = row.split('\t');
       const box = [x, y, width, height].map(Number);
       if (level !== '5' || !word || Number(confidence) < 30 ||
