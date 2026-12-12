@@ -15,12 +15,12 @@
  * written before chaining (no seq/hash/prev) are reported as legacy and
  * never silently trusted; a chained entry anchors to the legacy tail it
  * follows, so altering that tail breaks the anchor. */
-import {mkdir,appendFile,readFile} from 'node:fs/promises';
-import {createHash} from 'node:crypto';
+import {mkdir,appendFile,readFile,writeFile,rename,rm} from 'node:fs/promises';
+import {createHash,randomUUID} from 'node:crypto';
 import {dirname,basename} from 'node:path';
 import {redact} from './trace.mjs';
 import {withStateLock} from './state-lock.mjs';
-const TYPES=new Set(['task.queued','task.started','task.finished','workflow.started','workflow.finished','sandbox.denied','memory.updated','skill.published','agent.event']);
+const TYPES=new Set(['task.queued','task.started','task.finished','workflow.started','workflow.finished','sandbox.denied','sandbox.started','sandbox.finished','analysis.completed','memory.updated','skill.published','agent.event']);
 // Cap preserved corrupt lines in memory so one huge corrupt file cannot
 // grow the journal unboundedly; the count is still exact and the lines
 // themselves remain on disk in the journal file.
@@ -78,7 +78,7 @@ function inspect(lines){
 }
 
 export class TraceJournal {
- constructor(file,{enabled=false}={}){this.file=file;this.enabled=enabled;this.degraded=false;this.skipped=0;this.skippedLines=[];this.totalLines=0;this.verification=emptyVerification();}
+ constructor(file,{enabled=false,checkpointed=false}={}){this.file=file;this.enabled=enabled;this.checkpointed=checkpointed;this.degraded=false;this.skipped=0;this.skippedLines=[];this.totalLines=0;this.verification=emptyVerification();}
  async record(type,fields={}){
   if(!TYPES.has(type))throw new TypeError('Unknown event');
   if(!this.enabled)return false;
@@ -96,6 +96,7 @@ export class TraceJournal {
    // The daemon logs this refusal and keeps running; the CLI fails closed
    // and the task stays queued until the operator inspects the journal.
    const {lines,endsWithNewline}=await readJournal(this.file);
+   if(this.checkpointed)await this.#checkHead(lines);
    let seq=1,prev=GENESIS;
    if(lines.length){
     const raw=lines[lines.length-1];let tail;
@@ -114,7 +115,14 @@ export class TraceJournal {
    // separate lines. (A corrupt or unparseable tail still refuses
    // above, before any write.)
    const prefix=endsWithNewline?'':'\n';
-   await appendFile(this.file,prefix+JSON.stringify(entry)+'\n',{mode:0o600});
+   await appendFile(this.file,prefix+JSON.stringify(entry)+'\n',{mode:0o600,flush:this.checkpointed});
+   if(this.checkpointed){
+    const tmp=this.file+'.'+randomUUID()+'.tmp';
+    try{
+     await writeFile(tmp,JSON.stringify({seq,hash:entry.hash})+'\n',{mode:0o600,flag:'wx',flush:true});
+     await rename(tmp,this.file+'.head');
+    }finally{await rm(tmp,{force:true});}
+   }
    return true;
   });
  }
@@ -148,6 +156,30 @@ export class TraceJournal {
  // Verify the whole journal without returning entries. A missing journal
  // reports as missing, not as a verified empty chain; any other read
  // error propagates.
+ async #checkHead(lines,expected){
+  let saved;
+  try{saved=JSON.parse(await readFile(this.file+'.head','utf8'));}
+  catch(error){if(error.code!=='ENOENT'||lines.length)throw Error('Execution audit checkpoint unavailable');}
+  const report=inspect(lines);
+  if(!report.ok||report.legacy)throw Error('Execution audit integrity failure');
+  const tail=lines.length?JSON.parse(lines.at(-1)):null;
+  if(saved||tail){
+   if(!tail||saved?.seq!==tail.seq||saved?.hash!==tail.hash)throw Error('Execution audit checkpoint mismatch');
+  }
+  // An independently retained receipt detects a rollback of both local files.
+  if(expected){
+   if(!Number.isSafeInteger(expected.seq)||expected.seq<1||!lines[expected.seq-1]||
+      JSON.parse(lines[expected.seq-1]).hash!==expected.hash)throw Error('Execution audit receipt mismatch');
+  }
+  return saved??null;
+ }
+ async checkpoint(expected){
+  return withStateLock(this.file,async()=>{
+   const {lines,missing}=await readJournal(this.file);
+   if(missing)throw Error('Execution audit journal missing');
+   return this.#checkHead(lines,expected);
+  });
+ }
  async verify(){
   const {lines,missing}=await readJournal(this.file);
   this.verification=missing?missingVerification():inspect(lines);

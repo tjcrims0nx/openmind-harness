@@ -61,11 +61,13 @@
         "filter": [
           "agent-roles.mjs",
           "daemon-lock.mjs",
+          "data-analysis.mjs",
           "bridge-audit/LICENSE",
           "bridge-audit/UPSTREAM.md",
           "bridge-audit/audit-journal.mjs",
           "bridge-audit/schema.mjs",
           "main-module.mjs",
+          "linux-quota.mjs",
           "memory.mjs",
           "native-read-approvals.mjs",
           "omjb-authorized.mjs",

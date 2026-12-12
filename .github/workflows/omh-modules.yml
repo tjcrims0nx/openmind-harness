@@ -153,6 +153,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y bubblewrap
       - name: Smoke-test Linux sandbox isolation
-        run: node scripts/smoke-sandbox.mjs
+        run: >-
+          sudo systemd-run --wait --pipe --collect --property=Delegate=yes
+          --property=User="$(id -un)" --working-directory="$PWD"
+          --setenv=OMH_SANDBOX_HOST_FIXTURE=host-only
+          "$PWD/scripts/run-delegated-sandbox.sh" "$(command -v node)" scripts/smoke-sandbox.mjs
         env:
           OMH_SANDBOX_HOST_FIXTURE: host-only

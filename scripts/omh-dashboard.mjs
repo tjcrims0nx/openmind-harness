@@ -15,6 +15,7 @@ import {NativeReadApprovals,NativeCreateApprovals} from '../modules/native-read-
 import {TraceJournal} from '../modules/trace-journal.mjs';
 import {redact, errorDiagnostic} from '../modules/trace.mjs';
 import {WorkspaceManager} from '../modules/workspaces.mjs';
+import {analyzeCsv} from '../modules/data-analysis.mjs';
 import {sandboxAvailable} from '../modules/sandbox.mjs';
 import {readHeartbeat} from '../modules/runtime-health.mjs';
 import {listQuarantinedFiles} from '../modules/state-recovery.mjs';
@@ -153,6 +154,8 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const nativeApprovals=new NativeReadApprovals(state);
   const nativeCreateApprovals=new NativeCreateApprovals(state);
   const csrf = randomBytes(32).toString('hex');
+  const analysisAudit=new TraceJournal(join(state,'execution.jsonl'),{enabled:true,checkpointed:true});
+  let analysisRequests=0;
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
   const assets = openui || new Map();
@@ -191,6 +194,23 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
       return handleChat({method:request.method,headers:request.headers,body},adapter,{
        streamResponse:response,systemPrompt,env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
       });
+    }
+    if(request.method==='POST'&&request.url==='/api/analysis'){
+      if(request.headers.origin!==`http://${HOST}:${server.address().port}`||!safeEqual(request.headers['x-omh-csrf'],csrf))return send(403,'Local authorization required');
+      if(request.headers['content-type']?.split(';')[0].trim()!=='application/json')return send(415,'JSON required');
+      if(analysisRequests>=4)return send(429,'Analysis capacity reached');
+      analysisRequests++;
+      try{
+        let result;
+        try{
+          const body=await readJson(request,131100);
+          if(Object.keys(body).length!==1)throw Error();
+          result=analyzeCsv(body.csv);
+        }catch{return send(400,'Invalid CSV. Use a rectangular dataset under 64 KiB with a header and up to 2,000 rows and 24 columns.');}
+        try{await analysisAudit.record('analysis.completed',{rows:result.rows,columns:result.columns.length});}
+        catch{return send(503,'Analysis audit unavailable');}
+        return send(200,JSON.stringify(result),'application/json; charset=utf-8');
+      }finally{analysisRequests--;}
     }
     if(request.method==='GET'&&request.url==='/api/connectors')return send(200,JSON.stringify({providers:connectorStatuses()}),'application/json; charset=utf-8');
     if(request.method==='POST'&&request.url==='/api/connectors/verify'){

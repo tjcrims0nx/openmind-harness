@@ -6,11 +6,20 @@
  */
 import {cp,mkdir,rm,writeFile,access} from 'node:fs/promises';
 import {resolve,join,dirname} from 'node:path';
+import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const target=process.argv[2] || process.platform;
 if(!/^(linux|win32|android)$/.test(target))throw Error('Unsupported package target: '+target);
 const dest=resolve(root,'dist','omh-runtime-'+({win32:'windows',android:'termux',linux:'linux'}[target]));
+if(target==='win32'){
+ const binary=join(root,'modules','bin','omh-executor.exe');
+ if(process.platform==='win32'){
+  const built=spawnSync('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-File',join(root,'native','windows','build.ps1')],{stdio:['ignore',2,2]});
+  if(built.status!==0)throw Error('Windows executor build failed');
+ }
+ await access(binary);
+}
 await rm(dest,{recursive:true,force:true});
 await mkdir(join(dest,'bin'),{recursive:true});
 await mkdir(join(dest,'scripts'),{recursive:true});
@@ -25,10 +34,12 @@ const excluded=new Set(['agent-runner.mjs','opencode-session.mjs','opencode.json
 for(const path of ['modules','lib','plugins/omjb-mcp','LICENSE'])
  await cp(join(root,path),join(dest,path),{recursive:true,filter:source=>{
   const name=source.split(/[\\/]/).at(-1);
+  if(source.startsWith(join(root,'modules','bin')))return target==='win32'&&['bin','omh-executor.exe'].includes(name);
   return !excluded.has(name)&&!name.endsWith('.test.mjs');
  }});
 for(const name of ['omh-runtime.mjs','omh-daemon.mjs','omh-dashboard.mjs','omh-mcp.mjs','omh-live.mjs','migrate-evidence-audit.mjs','provision-native-evidence.mjs'])
  await cp(join(root,'scripts',name),join(dest,'scripts',name),{recursive:true});
+if(target==='linux')await cp(join(root,'scripts','run-delegated-sandbox.sh'),join(dest,'scripts','run-delegated-sandbox.sh'));
 const frontend=join(root,'frontend-next','dist');
 if(process.argv.includes('--with-openui') || await access(join(frontend,'index.html')).then(()=>true,()=>false)){
  await access(join(frontend,'index.html'));

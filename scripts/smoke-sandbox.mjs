@@ -52,11 +52,13 @@ Path('/workspace/result.txt').write_text('isolated')
   const failed = await worker.enqueue('sandbox.exec', {
     command: 'sh', args: ['-c', 'exit 7'], approved: true,
   });
+  await worker.approveExecution(failed.id,(await worker.reviewExecution(failed.id)).binding);
   assert.match((await worker.runById(failed.id)).error, /exited with code 7/);
   const task = await worker.enqueue('sandbox.exec', {
     command: 'sh', args: ['-c', 'while true; do echo running >> heartbeat; sleep 0.05; done'],
     approved: true, timeoutMs: 8000, workspaceId: 'cancel',
   });
+  await worker.approveExecution(task.id,(await worker.reviewExecution(task.id)).binding);
   const running = worker.runById(task.id);
   const sandbox = join(workspace, '.omh', 'sandboxes', 'cancel');
   try {

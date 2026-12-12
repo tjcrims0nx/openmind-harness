@@ -115,7 +115,7 @@ static int execute(const std::wstring& id, const std::wstring& script, DWORD par
     std::wstring exe = std::wstring(system) + L"\\cmd.exe";
     std::wstring command = L"\"" + exe + L"\" /D /V:OFF /S /C \"" + script + L"\"";
     std::wstring env;
-    for (const auto& entry : {L"ComSpec=" + exe, L"PATH=" + std::wstring(system), L"SystemRoot=" + std::wstring(windows),
+    for (const auto& entry : {L"ComSpec=" + exe, L"PATH=" + std::wstring(system), L"SystemDrive=" + std::wstring(windows,2), L"windir=" + std::wstring(windows), L"SystemRoot=" + std::wstring(windows),
                               L"TEMP=" + workspace, L"TMP=" + workspace}) {
         env.append(entry);
         env.push_back(0);

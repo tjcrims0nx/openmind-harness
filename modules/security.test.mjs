@@ -29,7 +29,7 @@ test('sandbox workspace aliases are refused before mounting the guest directory'
  await symlink(workspace, join(workspace, '.omh', 'sandboxes', 'alias'));
  const run = makeHandlers(workspace)['sandbox.exec'];
  await assert.rejects(
-  run({command: 'sh', workspaceId: 'alias', approved: true}),
+  run({command: 'sh', workspaceId: 'alias', approved: true},{executionApproved:true}),
   /Sandbox workspace symlink denied/,
  );
 });

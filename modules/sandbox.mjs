@@ -1,4 +1,5 @@
 /** OS isolation backends. No fallback to unrestricted execution. */
+import {reserveLinuxQuota} from './linux-quota.mjs';
 import {spawn,spawnSync} from 'node:child_process';
 import {realpath,mkdir} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
@@ -18,6 +19,12 @@ export function sandboxAvailable(){
   if(process.platform==='win32')return process.arch==='x64'&&existsSync(windowsRunner);
   return process.platform==='linux'&&spawnSync('bwrap',['--version'],{stdio:'ignore'}).status===0;
 }
+function windowsHostEnvironment(){
+  // Windows resolves AppContainer profiles and system resources in the
+  // trusted launcher. The launcher constructs the guest environment separately.
+  const keys=['SystemRoot','windir','SystemDrive','ProgramData','ALLUSERSPROFILE','APPDATA','LOCALAPPDATA','USERPROFILE','PUBLIC','ProgramFiles','ProgramFiles(x86)','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)','TEMP','TMP','ComSpec','PATH','PATHEXT','OS','USERNAME','USERDOMAIN','HOMEDRIVE','HOMEPATH'];
+  return Object.fromEntries(keys.filter(key=>process.env[key]!==undefined).map(key=>[key,process.env[key]]));
+}
 export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxOutputBytes=65536,signal,network=false}={}) {
   signal?.throwIfAborted();
   if(network!==false)throw Error('Networked sandbox execution is not supported');
@@ -32,10 +39,16 @@ export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxO
   const argv=windows?[createHash('sha256').update(path.toLowerCase()).digest('hex'),args[1],String(process.pid),String(timeoutMs)]:
     isolatedArgs({workspace:path,command,args});
   signal?.throwIfAborted();
-  return new Promise((ok,fail)=>{
-    const child=spawn(windows?windowsRunner:'bwrap',argv,{
+  const quota=windows?null:await reserveLinuxQuota();
+  // Only this fixed bootstrap runs before containment. Arguments are passed
+  // as distinct argv entries and never interpolated into the shell program.
+  const launch=windows?argv:['-c','printf "%s" "$$" > "$1/cgroup.procs" || exit 125; shift; exec /usr/bin/bwrap "$@"','omh-quota',quota.dir,...argv];
+  try{
+   signal?.throwIfAborted();
+   return await new Promise((ok,fail)=>{
+    const child=spawn(windows?windowsRunner:'/bin/sh',launch,{
       stdio:['pipe','pipe','pipe'],windowsHide:true,
-      env:windows?{SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,LOCALAPPDATA:process.env.LOCALAPPDATA}: {PATH:'/usr/bin:/bin'},
+      env:windows?windowsHostEnvironment(): {PATH:'/usr/bin:/bin'},
     });
     child.stdin.on('error',()=>{});
     child.stdin.end();
@@ -62,4 +75,5 @@ export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxO
         stderr:Buffer.concat(stderr).toString(),timedOut,outputTruncated:overflow});
     });
   });
+  }finally{if(quota)await quota.release();}
 }
