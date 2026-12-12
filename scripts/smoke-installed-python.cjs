@@ -47,7 +47,7 @@ async function main(){
   assert.ok(!raw.includes(fixture)&&!raw.includes('cancelled code')&&!raw.includes('print('));
   assert.equal(await readFile(fixture,'utf8'),'host-only');
   stage('installed-output-budget');
-  await code.fill('print("x" * 300000)');
+  await code.fill('import sys\nfor _ in range(170):\n sys.stdout.write("x"*1024)\n sys.stdout.flush()\n sys.stderr.write("y"*1024)\n sys.stderr.flush()');
   await run.click();
   await nativeAction(app,'Run Python locally?','Run Python');
   await panel.getByText('Execution reached a resource limit.',{exact:true}).waitFor();

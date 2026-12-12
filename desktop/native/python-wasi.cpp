@@ -136,6 +136,12 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
     auto* config = wasm_config_new();
     if (!config) return reject(2, "engine configuration failed");
     wasmtime_config_consume_fuel_set(config, true);
+#ifdef WASMTIME_FEATURE_PARALLEL_COMPILATION
+    // Keep trusted JIT startup from consuming the outer Job's full CPU
+    // allowance in a burst before the guest runs.
+    wasmtime_config_parallel_compilation_set(config, false);
+#endif
+
     Owned<wasm_engine_t, wasm_engine_delete> engine(wasm_engine_new_with_config(config), wasm_engine_delete);
     if (!engine) return reject(2, "engine unavailable");
     wasmtime_module_t* raw_module = nullptr;

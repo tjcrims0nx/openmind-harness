@@ -50,7 +50,10 @@ print(statistics.mean([10, 20, 12]))
 
 assert call("while True: pass\n").returncode != 0, "CPU/fuel limit did not terminate"
 assert call("x=bytearray(256 * 1024 * 1024)\nprint('memory escaped')\n").returncode != 0
-over = call("print('x' * 300000)\n")
-assert over.returncode == 4 and len(over.stdout) + len(over.stderr) <= 262144
+over = call("import sys\nfor _ in range(170):\n sys.stdout.write('x' * 1024)\n sys.stdout.flush()\n sys.stderr.write('y' * 1024)\n sys.stderr.flush()\n")
+assert over.returncode == 4 and len(over.stdout) + len(over.stderr) <= 262144, (
+    "expected the shared output cap, not a different limit",
+    over.returncode, len(over.stdout), len(over.stderr)
+)
 assert call("x" * 65537).returncode == 2, "source limit did not reject input"
 print("Native WASI proof passed: Python, host isolation, read-only stdlib, fuel, memory, and output")
