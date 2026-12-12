@@ -7,9 +7,9 @@ $dir=Join-Path $env:ProgramData ('omh-acceptance-'+[guid]::NewGuid().ToString('N
 New-Item -ItemType Directory $dir | Out-Null
 Push-Location $dir
 try {
-  & cmd.exe /d /c 'call "%OMH_VCVARS%" && cl /nologo /EHsc /W4 /WX /MT /O2 "%OMH_SOURCE%" /Fe:probe.exe'
+  & cmd.exe /d /c 'call "%OMH_VCVARS%" && cl /nologo /EHsc /W4 /WX /MT /O2 "%OMH_SOURCE%" /Fe:probe.exe /link /APPCONTAINER'
   if ($LASTEXITCODE -ne 0) { throw 'Acceptance fixture build failed' }
-  & icacls . /grant '*S-1-15-2-2:(OI)(CI)(RX)'
+  & icacls . /grant '*S-1-5-11:(OI)(CI)(RX)' '*S-1-15-2-1:(OI)(CI)(RX)' '*S-1-15-2-2:(OI)(CI)(RX)' /T
   if ($LASTEXITCODE -ne 0) { throw 'Could not grant read access to acceptance fixture' }
   "OMH_WINDOWS_TEST_PROBE=$(Join-Path $dir 'probe.exe')" >> $env:GITHUB_ENV
 } finally { Pop-Location }

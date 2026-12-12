@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {copyFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
@@ -28,7 +28,14 @@ try {
   assert.equal(overflow.outputTruncated,true);
   await assert.rejects(run('echo nope',{network:true}),/Networked/);
   if(process.env.OMH_WINDOWS_TEST_PROBE){
-    const binary='"'+process.env.OMH_WINDOWS_TEST_PROBE+'"';
+    const location=await run('cd');
+    assert.equal(location.exitCode,0,location.stderr);
+    const profile=location.stdout.trim();
+    assert.ok(profile.toLowerCase().startsWith(join(process.env.LOCALAPPDATA,'Packages','OpenMind.Harness.').toLowerCase()));
+    // The acceptance executable is ordinary input in this disposable
+    // workspace, independent of the CI account's source-directory ACLs.
+    await copyFile(process.env.OMH_WINDOWS_TEST_PROBE,join(profile,'probe.exe'));
+    const binary='probe.exe';
     const identity=await run(binary+' identity');
     assert.equal(identity.exitCode,0,identity.stderr);
     assert.match(identity.stdout,/capability-free container inside job/);
