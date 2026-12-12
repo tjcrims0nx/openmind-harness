@@ -24,31 +24,54 @@ static void check(bool ok, const char* stage) {
         throw std::runtime_error(stage);
     }
 }
-static void requireRestrictedPackageAccess(HANDLE primary) {
+static void requireRestrictedPackageAccess(HANDLE primary, PSID packageSid) {
     Handle impersonation;
     check(DuplicateToken(primary, SecurityImpersonation, &impersonation.h),
           "duplicate suspended container token");
-    struct Descriptor {
-        PSECURITY_DESCRIPTOR value = nullptr;
-        ~Descriptor() { if (value) LocalFree(value); }
-    } descriptor;
-    // Test the kernel's resource access distinction rather than relying on
-    // the kernel-only TokenIsLessPrivilegedAppContainer information class.
-    constexpr DWORD ordinaryPackage = 0x1;
-    constexpr DWORD restrictedPackage = 0x2;
-    check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-        L"O:SYG:SYD:(A;;0x1;;;S-1-15-2-1)(A;;0x2;;;S-1-15-2-2)",
-        SDDL_REVISION_1, &descriptor.value, nullptr), "package probe descriptor");
-    GENERIC_MAPPING mapping{ordinaryPackage, restrictedPackage, 0, ordinaryPackage | restrictedPackage};
-    PRIVILEGE_SET privileges{};
-    DWORD privilegeBytes = sizeof(privileges);
-    DWORD granted = 0;
-    BOOL allowed = FALSE;
-    check(AccessCheck(descriptor.value, impersonation.h, MAXIMUM_ALLOWED,
-          &mapping, &privileges, &privilegeBytes, &granted, &allowed),
-          "package access probe");
-    if (!allowed || (granted & (ordinaryPackage | restrictedPackage)) != restrictedPackage)
-        throw std::runtime_error("suspended child does not have restricted package access");
+    DWORD userBytes = 0;
+    GetTokenInformation(primary, TokenUser, nullptr, 0, &userBytes);
+    check(userBytes >= sizeof(TOKEN_USER), "user SID sizing");
+    std::vector<unsigned char> userBuffer(userBytes);
+    check(GetTokenInformation(primary, TokenUser, userBuffer.data(), userBytes, &userBytes),
+          "user SID query");
+    struct LocalString {
+        LPWSTR value = nullptr;
+        ~LocalString() { if (value) LocalFree(value); }
+    } user, package;
+    check(ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(userBuffer.data())->User.Sid, &user.value),
+          "format token user SID");
+    check(ConvertSidToStringSidW(packageSid, &package.value), "format sandbox package SID");
+
+    // AppContainer checks intersect the normal user and package permissions.
+    // Grant the same explicit read bit to the process user in each descriptor;
+    // vary only the package grant, and require both positive controls.
+    auto reads = [&](const wchar_t* sid) {
+        const std::wstring sddl = std::wstring(L"O:SYG:SYD:(A;;0x1;;;") +
+            user.value + L")(A;;0x1;;;" + sid + L")";
+        struct Descriptor {
+            PSECURITY_DESCRIPTOR value = nullptr;
+            ~Descriptor() { if (value) LocalFree(value); }
+        } descriptor;
+        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(),
+              SDDL_REVISION_1, &descriptor.value, nullptr), "package probe descriptor");
+        GENERIC_MAPPING mapping{FILE_READ_DATA, FILE_WRITE_DATA, FILE_EXECUTE, FILE_ALL_ACCESS};
+        PRIVILEGE_SET privileges{};
+        DWORD privilegeBytes = sizeof(privileges);
+        DWORD granted = 0;
+        BOOL allowed = FALSE;
+        check(AccessCheck(descriptor.value, impersonation.h, FILE_READ_DATA,
+              &mapping, &privileges, &privilegeBytes, &granted, &allowed),
+              "package access probe");
+        return allowed != FALSE && (granted & FILE_READ_DATA) != 0;
+    };
+    const bool packageAllowed = reads(package.value);
+    const bool restrictedAllowed = reads(L"S-1-15-2-2");
+    const bool ordinaryAllowed = reads(L"S-1-15-2-1");
+    if (!packageAllowed || !restrictedAllowed || ordinaryAllowed) {
+        std::cerr << "Restricted package probe: own=" << packageAllowed
+                  << " restricted=" << restrictedAllowed << " ordinary=" << ordinaryAllowed << "\n";
+        throw std::runtime_error("suspended child did not pass restricted package controls");
+    }
 }
 struct Profile {
     std::wstring name;
@@ -186,7 +209,6 @@ int wmain(int argc, wchar_t** argv) {
         check(GetTokenInformation(token.h, TokenIsAppContainer, &isContainer,
               sizeof(isContainer), &returned), "TokenIsAppContainer");
         if (!isContainer) throw std::runtime_error("child is not AppContainer");
-        requireRestrictedPackageAccess(token.h);
         DWORD capabilitiesLength = 0;
         GetTokenInformation(token.h, TokenCapabilities, nullptr, 0, &capabilitiesLength);
         check(capabilitiesLength >= sizeof(DWORD), "token capability sizing");
@@ -203,6 +225,7 @@ int wmain(int argc, wchar_t** argv) {
               length, &returned), "container SID query");
         auto* info = reinterpret_cast<TOKEN_APPCONTAINER_INFORMATION*>(sidBuffer.data());
         check(EqualSid(info->TokenAppContainer, profile.sid), "container SID mismatch");
+        requireRestrictedPackageAccess(token.h, profile.sid);
         BOOL inJob = FALSE;
         check(IsProcessInJob(process.h, job.h, &inJob) && inJob, "job membership");
         check(ResumeThread(thread.h) != DWORD(-1), "ResumeThread");
