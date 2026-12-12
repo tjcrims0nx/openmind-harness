@@ -197,8 +197,10 @@ int wmain(int argc, wchar_t** argv) {
             env.append(key).append(L"=").append(value).push_back(L'\0');
         }
         env.push_back(L'\0');
+        // This broker uses only explicit redirected pipes. Start without an
+        // inherited or attached console, which is unnecessary in LPAC.
         check(CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, TRUE,
-              EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW |
+              EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS |
               CREATE_UNICODE_ENVIRONMENT, env.data(), root.c_str(), &startup.StartupInfo, &pi),
               "CreateProcessW");
         Handle process, thread, token;

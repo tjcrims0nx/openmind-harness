@@ -46,11 +46,33 @@ async function main(){
   assert.ok(log.records.every(r=>r.platform==='linux'&&Object.keys(r).sort().join(',')==='at,event,platform,previous,runId,sequence,tag'));
   assert.ok(!raw.includes(fixture)&&!raw.includes('cancelled code')&&!raw.includes('print('));
   assert.equal(await readFile(fixture,'utf8'),'host-only');
+  stage('installed-output-budget');
+  await code.fill('print("x" * 300000)');
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Run Python');
+  await panel.getByText('Execution reached a resource limit.',{exact:true}).waitFor();
+  assert.equal(await panel.getByRole('region',{name:'Python output'}).count(),0);
+  stage('installed-stop-aborts-run');
+  await code.fill('import time\ntime.sleep(30)');
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Run Python');
+  // Wait for the trusted broker to audit the run start, not merely modal close.
+  const until=Date.now()+5000;
+  while (JSON.parse(await readFile(journal,'utf8')).records.length<9 && Date.now()<until) {
+   await new Promise(resolve=>setTimeout(resolve,60));
+  }
+  const started=JSON.parse(await readFile(journal,'utf8')).records;
+  assert.equal(started.at(-1).event,'started');
+  assert.equal(started.length,9);
+  await panel.getByRole('button',{name:'Stop',exact:true}).click();
+  await panel.getByText('Python execution canceled.',{exact:true}).waitFor();
+  const end=JSON.parse(await readFile(journal,'utf8')).records;
+  assert.deepEqual(end.slice(4).map(r=>r.event),['approved','started','resource-limit','approved','started','cancelled']);
   stage('installed-python-verified');
   await mkdir(process.env.OMH_TEST_OUTPUT,{recursive:true});
   await writeFile(join(process.env.OMH_TEST_OUTPUT,'native-python.json'),JSON.stringify({
    commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,
-   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true
+   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true,outputLimit:true,stop:true
   })+'\n');
  }finally{
   try{await app?.close();}finally{await rm(root,{recursive:true,force:true});}
