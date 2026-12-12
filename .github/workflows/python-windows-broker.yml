@@ -29,6 +29,12 @@ jobs:
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
           if errorlevel 1 exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 desktop\native\python-appcontainer.cpp /Fe:python-appcontainer.exe
+      - name: Compile separate CI-only loader diagnostic
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 /DOMH_CI_LOADER_TRACE desktop\native\python-appcontainer.cpp /Fe:python-appcontainer-trace.exe
       - name: Exercise the broker's real pipes and Windows containment
         shell: pwsh
         run: |
@@ -74,6 +80,17 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Runtime ACL setup failed' }
             $startup = Invoke-Broker "print(42)`n"
             if ($startup.ExitCode -ne 0 -or $startup.Out.Trim() -cne '42') {
+              # Diagnostic output is restricted to image basenames and OS statuses.
+              # The debug process cannot satisfy the non-debug acceptance gate.
+              $ordinaryBroker = $exe
+              try {
+                $exe = (Resolve-Path '.\python-appcontainer-trace.exe').Path
+                $trace = Invoke-Broker "print(42)`n"
+                $trace.Err -split '\r?\n' | Where-Object {
+                  $_ -match '^(loader (image: [A-Za-z0-9._-]{1,128}|exception: 0x[0-9a-f]{1,8})|Isolated Python child exit status 0x[0-9a-f]{1,8})$'
+                } | ForEach-Object { Write-Host $_ }
+              } catch { Write-Host 'Bounded loader diagnostic did not complete' }
+              finally { $exe = $ordinaryBroker }
               throw "Isolated runtime startup failed: exit=$($startup.ExitCode) stdoutChars=$($startup.Out.Length) stderr=$($startup.Err)"
             }
             Write-Host 'Isolated runtime started and returned the expected result'

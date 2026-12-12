@@ -114,6 +114,59 @@ static void pipeHandle(DWORD stream, Handle& copy) {
           "duplicate broker pipe");
 }
 
+#ifdef OMH_CI_LOADER_TRACE
+// Compiled only as a second CI executable, for a fixed print(42) fixture.
+static void traceChildLoader(HANDLE job) {
+    const ULONGLONG deadline = GetTickCount64() + 10000;
+    unsigned images = 0;
+    while (GetTickCount64() < deadline) {
+        DEBUG_EVENT event{};
+        if (!WaitForDebugEvent(&event, 150)) {
+            if (GetLastError() == ERROR_SEM_TIMEOUT) continue;
+            throw std::runtime_error("wait for loader event failed");
+        }
+        DWORD disposition = DBG_CONTINUE;
+        if (event.dwDebugEventCode == CREATE_PROCESS_DEBUG_EVENT) {
+            if (event.u.CreateProcessInfo.hFile) CloseHandle(event.u.CreateProcessInfo.hFile);
+        } else if (event.dwDebugEventCode == LOAD_DLL_DEBUG_EVENT) {
+            HANDLE file = event.u.LoadDll.hFile;
+            if (file) {
+                if (images++ < 100) {
+                    wchar_t path[32768]{};
+                    DWORD n = GetFinalPathNameByHandleW(file, path, ARRAYSIZE(path), FILE_NAME_OPENED);
+                    if (n && n < ARRAYSIZE(path)) {
+                        std::wstring name(path, n);
+                        name = name.substr(name.find_last_of(L"\\/") + 1);
+                        std::string safe;
+                        for (const wchar_t ch : name) {
+                            if (!((ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+                                  (ch >= L'0' && ch <= L'9') || ch == L'.' || ch == L'_' || ch == L'-')) {
+                                safe.clear();
+                                break;
+                            }
+                            safe.push_back(static_cast<char>(ch));
+                        }
+                        if (!safe.empty() && safe.size() <= 128) std::cerr << "loader image: " << safe << "\n";
+                    }
+                }
+                CloseHandle(file);
+            }
+        } else if (event.dwDebugEventCode == EXCEPTION_DEBUG_EVENT) {
+            const DWORD code = event.u.Exception.ExceptionRecord.ExceptionCode;
+            if (code != EXCEPTION_BREAKPOINT) {
+                std::cerr << "loader exception: 0x" << std::hex << code << "\n";
+                disposition = DBG_EXCEPTION_NOT_HANDLED;
+            }
+        }
+        const bool exited = event.dwDebugEventCode == EXIT_PROCESS_DEBUG_EVENT;
+        check(ContinueDebugEvent(event.dwProcessId, event.dwThreadId, disposition), "continue loader event");
+        if (exited) return;
+    }
+    check(TerminateJobObject(job, 124), "stop diagnostic job");
+    throw std::runtime_error("loader trace time limit");
+}
+#endif
+
 int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
     try {
@@ -199,9 +252,13 @@ int wmain(int argc, wchar_t** argv) {
         env.push_back(L'\0');
         // This broker uses only explicit redirected pipes. Start without an
         // inherited or attached console, which is unnecessary in LPAC.
+        DWORD launchFlags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED |
+                            DETACHED_PROCESS | CREATE_UNICODE_ENVIRONMENT;
+#ifdef OMH_CI_LOADER_TRACE
+        launchFlags |= DEBUG_ONLY_THIS_PROCESS;
+#endif
         check(CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, TRUE,
-              EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS |
-              CREATE_UNICODE_ENVIRONMENT, env.data(), root.c_str(), &startup.StartupInfo, &pi),
+              launchFlags, env.data(), root.c_str(), &startup.StartupInfo, &pi),
               "CreateProcessW");
         Handle process, thread, token;
         process.h = pi.hProcess;
@@ -231,6 +288,9 @@ int wmain(int argc, wchar_t** argv) {
         BOOL inJob = FALSE;
         check(IsProcessInJob(process.h, job.h, &inJob) && inJob, "job membership");
         check(ResumeThread(thread.h) != DWORD(-1), "ResumeThread");
+#ifdef OMH_CI_LOADER_TRACE
+        traceChildLoader(job.h);
+#endif
         const DWORD wait = WaitForSingleObject(process.h, 10000);
         if (wait != WAIT_OBJECT_0 && wait != WAIT_TIMEOUT)
             throw std::runtime_error("Python process wait failed");
