@@ -106,6 +106,12 @@ When upgrading, quit Harness first and keep your existing profile and workspace.
 
 Beta 3.2’s live attachment checks used Gemini on Windows and Linux. Other providers were not all tested live.
 
+## Try the web preview
+
+[Open the live Render preview](https://openmind-harness-web-preview.onrender.com) to try chat attachments, ZIP entry selection, and reply downloads. No sign-up is required. Attachments are limited to 1 MiB per request, and reloading clears the chat.
+
+[![Live OpenMind Harness web preview showing a text attachment, a Gemini reply, and the Download reply button](docs/images/omh-render-preview.webp)](https://openmind-harness-web-preview.onrender.com)
+
 ## MCP and the desktop runtime
 
 The Electron desktop app runs a single OpenUI workspace on a loopback-only runtime. OpenCode is not required, and the retired `/classic` route is not served.
