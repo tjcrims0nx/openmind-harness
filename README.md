@@ -3,7 +3,7 @@
 <p align="center"><a href="#-downloads">Download for Windows or Linux</a> · <a href="#-quick-start">Get started</a> · <a href="#-docs--links">Read the docs</a></p>
 
 <p align="center">
-  <img src="docs/images/omh-openui-desktop.png" alt="OpenMind Harness desktop OpenUI chat with provider selection, Settings, Schedules, and Skills" width="100%">
+  <img src="docs/images/omh-openui-desktop.png" alt="Installed OpenMind Harness desktop streaming a reply, with a purple assistant orb and black chrome composer" width="100%">
 </p>
 
 ## ⚡ Overview
@@ -16,16 +16,16 @@ Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace ho
 
 ## 📥 Downloads
 
-**Desktop Beta 3** is a Windows and Linux prerelease. Test it before relying on it for important work.
+**Desktop Beta 3 (UI update)** includes the animated chat workspace, native Settings, and CSV analysis on Windows and Linux.
 
 | Platform | Installer | Portable | SHA-256 |
 | --- | --- | --- | --- |
-| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/SHA256SUMS-win.txt) |
-| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3/SHA256SUMS-linux.txt) |
+| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-win.txt) |
+| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-linux.txt) |
 
 ✅ GitHub build provenance verified · Installers unsigned.
 
-[Beta 3 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
+[Beta 3 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
 ### Verify your download
 
@@ -34,7 +34,7 @@ Compare the SHA-256 of your file with the matching line in the **Beta 3** manife
 With GitHub CLI, run the following with the installer filename in place of `YOUR_FILE`. Repeat with your platform's manifest filename:
 
 ```sh
-gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest 62baa60a482e3badb4a3380413e535eea57ae03e
+gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest e698bdf7c60ceec6684ee86bcf16f288d15d8487
 ```
 
 An attestation links the file to the GitHub build. It does not provide a Windows or Linux publisher signature.
@@ -67,7 +67,7 @@ Set up the optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/RE
 
 The desktop app uses a single OpenUI workspace inside Electron. The local dashboard binds to loopback, chat saving requires opt-in, and the retired `/classic` route is not served.
 
-[Beta 3 release verification, native MCP and installed live chat](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48980193964)
+[Beta 3 release verification, native MCP and installed live chat](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48983331879)
 
 ## Mobile previews
 

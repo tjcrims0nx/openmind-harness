@@ -71,18 +71,19 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_chat
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: 40ad3f98c3ffc87bb2645c756b26240bf415d2240b3a9f978505180c14c8807f}
-          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 88d0f588aea39ff8e7ffd9f49839bd9001c2b14b4333b743ebc7926653c8dbb0}
-          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 92c30a3271885cbe3755e760a01820251ba0066344a21a1dd0c49e7ace83eaa3}
-          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: c97865c9b399edcbeccd6ac5bc608381c6953fd4ae958e559d1ab0b33a281c3c}
+          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: f31a5f59dee5a9373035df66cf724fc82de4152b9b620b9cb7bdfc328fa37b95}
+          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 2a9347f69977178ec8f49eacc0e6835a43cc778ca7f62de4601dfbc5d0808968}
+          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 1a5d015d7995a6b25b2d8f41d2cbafba38c611788a981183eb5e1e6e3b8dc356}
+          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: 6797ec43e14829c104e74480b9679d803ef77683ef12408db92a89c2aa52740e}
     name: Published Desktop Beta 3 ${{ matrix.format }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
       PACKAGE: ${{ matrix.file }}
-      RELEASE: desktop-v0.1.0-beta.3
+      RELEASE: desktop-v0.1.0-beta.3.1
     steps:
       - uses: actions/checkout@v5
         with:
@@ -139,7 +140,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           OMH_LIVE_CHAT_PROVIDER: gemini
           OMH_TEST_CHAT_MODE: live
-          OMH_TEST_COMMIT: 62baa60a482e3badb4a3380413e535eea57ae03e
+          OMH_TEST_COMMIT: e698bdf7c60ceec6684ee86bcf16f288d15d8487
           OMH_TEST_PACKAGE_SHA256: ${{ matrix.sha256 }}
           OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-published-live
         run: |
