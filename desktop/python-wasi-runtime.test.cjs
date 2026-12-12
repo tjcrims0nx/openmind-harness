@@ -12,9 +12,14 @@ test('sealed WASI inventory detects modification, missing files and extra native
  const runtime=join(root,'runtime'), encodings=join(runtime,'lib','python3.13','encodings');
  mkdirSync(encodings,{recursive:true});
  writeFileSync(join(encodings,'__init__.py'),'stdlib');
+ const platformLib=join(runtime,'lib','python3.13','lib-dynload');
+ const landmark=join(platformLib,'omh-wasi-platform-landmark.txt');
+ mkdirSync(platformLib);
  for(const name of ['python-wasi-job.exe','python-wasi.exe','wasmtime.dll','python.wasm','PYTHON-LICENSE.txt','WASMTIME-LICENSE.txt']){
   writeFileSync(join(runtime,name),'inventory fixture: '+name);
  }
+ assert.throws(()=>enumerate(runtime),/incomplete WASI bundle/);
+ writeFileSync(landmark,'path landmark');
  const manifest=join(root,'manifest.json');
  writeFileSync(manifest,JSON.stringify(enumerate(runtime))+'\n');
  assert.doesNotThrow(()=>verifyWasiBundle(runtime,manifest));

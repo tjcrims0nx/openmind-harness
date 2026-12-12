@@ -35,7 +35,7 @@ function enumerate(root){
   }
  }
  visit(root,'');
- for(const entry of [...ENTRY,'lib/python3.13/encodings/__init__.py']){
+ for(const entry of [...ENTRY,'lib/python3.13/encodings/__init__.py','lib/python3.13/lib-dynload/omh-wasi-platform-landmark.txt']){
   if(!files.some(([path])=>path===entry))throw Error('incomplete WASI bundle');
  }
  return {version:1,files};

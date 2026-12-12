@@ -19,6 +19,12 @@ try {
   $api = Join-Path $root 'wasmtime/wasmtime-v48.0.11-x86_64-windows-c-api'
   $python = Join-Path $root 'python'
   Copy-Item -LiteralPath (Join-Path $python 'lib') -Destination (Join-Path $target 'lib') -Recurse
+  # CPython uses this directory as a prefix landmark. Keep it through packaging,
+  # even when the statically linked WASI build has no loadable extensions.
+  $platformLib = Join-Path $target 'lib/python3.13/lib-dynload'
+  New-Item -ItemType Directory -Path $platformLib -Force | Out-Null
+  'CPython standard library path landmark. No loadable extensions are provided here.' |
+    Set-Content -LiteralPath (Join-Path $platformLib 'omh-wasi-platform-landmark.txt') -Encoding ASCII
   Copy-Item -LiteralPath (Join-Path $python 'python.wasm') -Destination $target
   Copy-Item -LiteralPath (Join-Path $api 'lib/wasmtime.dll') -Destination $target
   Copy-Item -LiteralPath (Join-Path $python 'LICENSE') -Destination (Join-Path $target 'PYTHON-LICENSE.txt')
