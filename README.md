@@ -6,6 +6,9 @@
   <img src="docs/images/omh-openui-desktop.png" alt="Installed OpenMind Harness desktop streaming a reply, with a purple assistant orb and black chrome composer" width="100%">
 </p>
 
+> [!WARNING]
+> **Desktop beta:** Expect bugs, occasional crashes, and changes between builds. Features can behave differently on Windows and Linux or with different AI providers. The installers are unsigned. Back up your workspace and app profile before upgrading, and don’t rely on the beta as your only copy of important work. If you hit a bug, [report it on GitHub](https://github.com/tjcrims0nx/openmind-harness/issues) with your OS, beta version, and steps to reproduce. Don’t include API keys or private files.
+
 ## ⚡ Overview
 
 Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace holds your tasks, workflows, schedules, memory, skills, and logs. The desktop app runs its own local runtime; OpenCode is not required.
