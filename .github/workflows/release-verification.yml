@@ -136,9 +136,16 @@ jobs:
       - name: Record the verified commit
         run: echo "Verified release candidate \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
 
+  installed-formats:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_live_installers
+    needs: desktop
+    uses: ./.github/workflows/installed-stream.yml
+    with:
+      use_caller_packages: true
+
   installed-live:
     if: github.event_name == 'workflow_dispatch' && inputs.verify_live_installers
-    needs: verify
+    needs: [verify, installed-formats]
     uses: ./.github/workflows/installed-openui-chat-check.yml
     with:
       mode: live
