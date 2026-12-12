@@ -339,6 +339,12 @@ async function main() {
       .some(option => option.value === 'ollama' && !option.disabled), null, { timeout: 30000 });
     await page.locator('#chat-provider').selectOption('ollama');
     const library = await settings(page);
+    mark('searches-decrypted-library-locally');
+    await library.getByRole('searchbox', { name: 'Search saved files' }).fill(marker);
+    await library.getByRole('button', { name: 'Search', exact: true }).click();
+    await library.getByText('1 matching files', { exact: true }).waitFor();
+    assert.equal(upstream.count, 0);
+    evidence.localDocumentSearch = true;
     await library.getByText(filename, { exact: true }).waitFor();
     await library.getByRole('button', { name: 'Preview', exact: true }).click();
     const extracted = library.getByRole('region', { name: 'Extracted text' }).locator('pre');
@@ -372,6 +378,17 @@ async function main() {
     assert.equal(upstream.count, 1);
     assert.deepEqual(upstream.observations, [{ marker: true, question: true, followup: false }]);
     evidence.approvedIncludesDocument = true;
+
+    mark('approved-source-opens-local-document');
+    const citations = page.getByRole('button', { name: 'Document 1', exact: true });
+    assert.equal(await citations.count(), 1);
+    await citations.click();
+    const sourcePreview = page.getByRole('region', { name: 'Extracted text' }).locator('pre');
+    await sourcePreview.waitFor();
+    assert.ok((await sourcePreview.textContent()).includes(marker));
+    assert.equal(upstream.count, 1);
+    evidence.approvedCitationOpensLocalPreview = true;
+    await page.getByRole('button', { name: 'Close', exact: true }).click();
 
     mark('followup-does-not-automatically-resend-document');
     await message.fill(followup);

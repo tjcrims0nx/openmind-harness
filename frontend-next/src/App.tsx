@@ -75,6 +75,7 @@ export function App(){
  const attachments=attachmentApi();
  const [files,setFiles]=useState<LocalFile[]>([]);
  const [chatFiles,setChatFiles]=useState<LocalFile[]>([]);
+ const [sourceId,setSourceId]=useState<string>();
  const sharePending=useRef(false);
  const [approvingShare,setApprovingShare]=useState(false);
  const [fileNotice,setFileNotice]=useState('');
@@ -220,7 +221,7 @@ export function App(){
   const content=draft.trim();
   if(!content||!selected||busy||sharePending.current)return;
   let outbound=content;
-  let hasSharedFiles=false;
+  let sourceIds:string[]|undefined;
   if(chatFiles.length){
    if(!attachments)return;
    const epoch=fileEpoch.current;
@@ -231,7 +232,7 @@ export function App(){
     if(result.status==='cancelled'){setNotice('Not sent. Your draft and attachments are unchanged.');return;}
     if(result.status!=='ok'||typeof result.content!=='string'){setNotice(libraryMessage(result.status));return;}
     outbound=result.content;
-    hasSharedFiles=true;
+    sourceIds=chatFiles.map(file=>file.id);
     // Approved excerpts are single-use and never become transcript messages.
     setChatFiles([]);
    }catch{if(epoch===fileEpoch.current)setNotice(libraryMessage('unavailable'));return;}
@@ -239,10 +240,10 @@ export function App(){
   }
   followReply.current=true;
   const requestedProvider=selected.id;
-  const userMessage:TranscriptMessage={role:'user',content,...(hasSharedFiles?{localOnly:true}:{})};
+  const userMessage:TranscriptMessage={role:'user',content,...(sourceIds?{localOnly:true}:{})};
   const input:TranscriptMessage[]=[...history,userMessage];
   const requestMessages:TranscriptMessage[]=[...history,{role:'user',content:outbound}];
-  const assistantMessage=(text:string):TranscriptMessage=>({role:'assistant',content:text,...(hasSharedFiles?{localOnly:true}:{})});
+  const assistantMessage=(text:string):TranscriptMessage=>({role:'assistant',content:text,...(sourceIds?{localOnly:true,sourceIds}:{})});
   setBusy(true);
   if(nativeDesign)setWaitingForReply(true);
   setDraft('');
@@ -317,6 +318,7 @@ export function App(){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
  }
  function openSettings(){
+  setSourceId(undefined);
   setPrivacy(desktopCheckpoint()?.privacy()??null);
   setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
  }
@@ -379,7 +381,7 @@ export function App(){
       <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
-     {attachments&&<FileLibrary api={attachments} attachedIds={new Set(chatFiles.map(file=>file.id))} canAttach={!busy&&!approvingShare&&chatFiles.length<3}
+     {attachments&&<FileLibrary api={attachments} sourceId={sourceId} attachedIds={new Set(chatFiles.map(file=>file.id))} canAttach={!busy&&!approvingShare&&chatFiles.length<3}
       onAttach={file=>{
        setChatFiles(files=>files.length>=3||files.some(existing=>existing.id===file.id)?files:[...files,file]);
        setShowSettings(false);setView('Chat');
@@ -423,6 +425,9 @@ export function App(){
        </span>
        {m.localOnly&&m.role==='assistant'&&<span className="message-role">Document turn · not included in future provider context</span>}
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
+       {attachments&&m.sourceIds?.length&&<div className="message-sources" aria-label="Approved document sources">
+        <span>Sources shared:</span>{m.sourceIds.map((id,index)=><button type="button" key={id} onClick={()=>{openSettings();setSourceId(id);}}>Document {index+1}</button>)}
+       </div>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
      {busy&&nativeDesign&&waitingForReply&&<div className="messages">

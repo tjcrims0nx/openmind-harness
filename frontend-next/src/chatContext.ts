@@ -1,5 +1,5 @@
 export type ChatMessage = {role:'user'|'assistant'; content:string};
-export type ConversationMessage=ChatMessage & {incomplete?:boolean;localOnly?:boolean};
+export type ConversationMessage=ChatMessage & {incomplete?:boolean;localOnly?:boolean;sourceIds?:string[]};
 
 // The dashboard API bounds both message characters and the encoded JSON body.
 export function chatRequest(provider:string, transcript:ConversationMessage[]) {

@@ -155,14 +155,18 @@ function validatedChatCheckpoint(value){
  let length=value.draft.length;
  for(const message of value.history){
   if(!message||typeof message!=='object'||Array.isArray(message)||
-     Object.keys(message).some(k=>!['role','content','incomplete','localOnly'].includes(k))||
+     Object.keys(message).some(k=>!['role','content','incomplete','localOnly','sourceIds'].includes(k))||
      !['user','assistant'].includes(message.role)||typeof message.content!=='string'||
      message.content.length>128000||
      (message.incomplete!==undefined&&typeof message.incomplete!=='boolean')||
      (message.localOnly!==undefined&&typeof message.localOnly!=='boolean'))return null;
+  const sources=message.sourceIds;
+  if(sources!==undefined&&(message.role!=='assistant'||message.localOnly!==true||
+     !Array.isArray(sources)||sources.length<1||sources.length>3||new Set(sources).size!==sources.length||
+     sources.some(id=>typeof id!=='string'||!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id))))return null;
   length+=message.content.length;
   if(length>1000000)return null;
-  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{}),...(message.localOnly?{localOnly:true}:{})});
+  history.push({role:message.role,content:message.content,...(message.incomplete?{incomplete:true}:{}),...(message.localOnly?{localOnly:true}:{}),...(sources?{sourceIds:[...sources]}:{})});
  }
  return {providerId:value.providerId,draft:value.draft,history};
 }
@@ -244,6 +248,13 @@ ipcMain.handle('omh:attachments:clear',event=>{
 ipcMain.handle('omh:files:list',event=>{
  if(!isWorkspaceSender(event))return {status:'denied'};
  try{return {status:'ok',files:documentLibrary().list()};}catch(error){return libraryFailure(error);}
+});
+ipcMain.handle('omh:files:search',(event,query,...extra)=>{
+ if(!isWorkspaceSender(event)||extra.length)return {status:'denied'};
+ try{
+  const files=documentLibrary().search(query);
+  return files?{status:'ok',files}:{status:'invalid-search'};
+ }catch(error){return libraryFailure(error);}
 });
 ipcMain.handle('omh:files:preview',(event,id)=>{
  if(!isWorkspaceSender(event))return {status:'denied'};

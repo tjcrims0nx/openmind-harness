@@ -96,6 +96,11 @@ test('library storage persists encrypted records, fails closed, and removes save
  assert.equal(original.includes(Buffer.from(item.name)),false);
  const reopened=openFileLibrary(pathname,codec);
  assert.equal(reopened.preview(id).text,item.text);
+ assert.deepEqual(reopened.search('  PRIVATE   CONTENTS  '),[{id,name:item.name,size:item.size,type:item.type}]);
+ assert.deepEqual(reopened.search('ＰＲＩＶＡＴＥ.TXT'),[{id,name:item.name,size:item.size,type:item.type}]);
+ assert.deepEqual(reopened.search('nothing matches'),[]);
+ for(const bad of [null,{},'   ','x'.repeat(121)])assert.equal(reopened.search(bad),null);
+ assert.deepEqual(await readFile(pathname),original);
  assert.equal(reopened.save({...item,id:randomUUID()}).id,id);
  assert.equal(reopened.list().length,1);
  available=false;
@@ -107,5 +112,6 @@ test('library storage persists encrypted records, fails closed, and removes save
  assert.equal((await readFile(pathname)).toString(),'corrupt');
  await writeFile(pathname,original);
  assert.equal(reopened.remove(id),true);
+ assert.deepEqual(reopened.search('private'),[]);
  assert.deepEqual(openFileLibrary(pathname,codec).list(),[]);
 });

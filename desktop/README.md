@@ -173,3 +173,11 @@ not original files. The raw excerpts are not written into the chat transcript or
 automatically sent again. A provider reply may quote a document, so the whole
 document turn is left out of future provider requests. It can still be saved
 locally under your existing encrypted chat-saving settings.
+
+Use **Search saved files** to look for a phrase in a filename or in extracted
+text. Searches happen on this desktop and are not sent to a provider or saved
+to disk. **Sources shared** beneath a document reply links to the local
+documents approved for that message; it does not imply that the provider
+used a source for a specific claim. Opening a source sends nothing. When
+encrypted chat saving is on, the chat retains the source IDs, not additional
+copies of the extracts. Links stop opening when the saved document is removed.

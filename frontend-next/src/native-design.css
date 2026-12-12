@@ -258,5 +258,8 @@
 .native-design .native-file-library { margin-top: 1.75rem; padding-top: 1rem; border-top: 1px solid var(--preview-line); }
 .native-design .native-file-library ul { display: grid; gap: .5rem; padding: 0; list-style: none; }
 .native-design .native-file-library li { display: flex; align-items: center; gap: .5rem; }
+.native-design .native-file-library form, .native-design .message-sources { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.native-design .native-file-library form input { min-width: 0; flex: 1 1 12rem; }
+.native-design .message-sources { margin-block: .4rem; }
 .native-design .native-file-library li bdi { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .native-design .native-file-library pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 15rem; overflow: auto; padding: .75rem; border: 1px solid var(--preview-line); border-radius: .5rem; }

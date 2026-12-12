@@ -49,6 +49,18 @@ function openFileLibrary(path,codec){
  }
  return {
   list:()=>read().map(publicRecord),
+  search(query){
+   if(typeof query!=='string'||query.length>120||!query.trim())return null;
+   const normalize=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+   const term=normalize(query);
+   if(!term||term.length>240)return null;
+   const titles=[], contents=[];
+   for(const item of read()){
+    if(normalize(item.name).includes(term))titles.push(publicRecord(item));
+    else if(normalize(item.text).includes(term))contents.push(publicRecord(item));
+   }
+   return titles.concat(contents);
+  },
   preview(id){
    if(typeof id!=='string'||!ID.test(id))return null;
    const found=read().find(item=>item.id===id);

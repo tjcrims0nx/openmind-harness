@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('omhDesktopAttachments',Object.freeze({
  clear:()=>ipcRenderer.invoke('omh:attachments:clear'),
  save:id=>ipcRenderer.invoke('omh:files:save',id),
  listSaved:()=>ipcRenderer.invoke('omh:files:list'),
+ searchSaved:query=>ipcRenderer.invoke('omh:files:search',query),
  previewSaved:id=>ipcRenderer.invoke('omh:files:preview',id),
  removeSaved:id=>ipcRenderer.invoke('omh:files:remove',id),
  approveSend:request=>ipcRenderer.invoke('omh:files:approve-send',request)
