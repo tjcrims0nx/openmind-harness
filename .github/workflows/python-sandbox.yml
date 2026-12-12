@@ -18,7 +18,16 @@ jobs:
       - name: Install sandbox runtime
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y bubblewrap python3 util-linux
+          sudo apt-get install --no-install-recommends -y bubblewrap python3 util-linux apparmor-profiles
           bwrap --version
+          # Load the distribution's narrowly scoped Bubblewrap profile on this disposable runner.
+          # Do not disable AppArmor or change the system-wide userns restriction.
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          else
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          fi
+      - name: Diagnose fixed-source sandbox startup
+        run: node --input-type=module -e "import {verifyPythonSandboxStartup} from './modules/python-sandbox.mjs'; verifyPythonSandboxStartup();"
       - name: Verify real Python sandbox
         run: node scripts/check-python-sandbox-linux.mjs
