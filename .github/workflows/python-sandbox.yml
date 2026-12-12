@@ -31,3 +31,48 @@ jobs:
         run: node --input-type=module -e "import {verifyPythonSandboxStartup} from './modules/python-sandbox.mjs'; verifyPythonSandboxStartup();"
       - name: Verify real Python sandbox
         run: node scripts/check-python-sandbox-linux.mjs
+
+  windows-python-isolation:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile native AppContainer probe
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /D_WIN32_WINNT=0x0A00 desktop\native\python-appcontainer-probe.cpp /Fe:python-appcontainer-probe.exe
+      - name: Verify actual Windows isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP ('omh-python-' + [guid]::NewGuid())
+          $runtime = Join-Path $root 'runtime'
+          $secret = Join-Path $root 'host-only.txt'
+          New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          try {
+            Copy-Item -Path (Join-Path $env:pythonLocation '*') -Destination $runtime -Recurse -Force
+            Copy-Item scripts/check-python-appcontainer.py (Join-Path $runtime 'omh-isolation-check.py')
+            Set-Content -NoNewline $secret 'host-only'
+            # Read and execute access only for the disposable runtime.
+            & icacls $runtime /grant '*S-1-15-2-1:(OI)(CI)(RX)' /T /Q
+            if ($LASTEXITCODE -ne 0) { throw 'Runtime ACL setup failed' }
+            $listener.Start()
+            $env:OMH_PYTHON_HOST_SECRET = 'host-only'
+            & .\python-appcontainer-probe.exe $runtime $secret $listener.LocalEndpoint.Port
+            if ($LASTEXITCODE -ne 0) { throw "Native Python isolation failed: $LASTEXITCODE" }
+            if ((Get-Content -Raw $secret) -ne 'host-only') { throw 'Host fixture changed' }
+            if (Test-Path (Join-Path $runtime 'unauthorized-write.txt')) { throw 'Runtime write escaped' }
+            Write-Host 'Real Windows AppContainer isolation checks passed'
+          } finally {
+            $listener.Stop()
+            Remove-Item Env:OMH_PYTHON_HOST_SECRET -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force $root
+          }
