@@ -363,7 +363,7 @@ export function App(){
         {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
-       <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
        {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments}/>}
        {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}

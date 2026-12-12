@@ -96,7 +96,14 @@ def run(page,width):
 
     page.locator("#message").fill("Say hello")
     page.get_by_role("button",name="Send ↑").click()
-    expect(page.locator(".message.assistant")).to_contain_text("Hello from OMH!")
+    reply = page.locator(".message.assistant > .message-body")
+    expect(reply).to_have_text("Hello from OMH!")
+    download = page.get_by_role("button", name="Download reply", exact=True)
+    expect(download).to_be_visible()
+    with page.expect_download() as saved:
+        download.click()
+    assert saved.value.suggested_filename == "reply.md"
+    assert Path(saved.value.path()).read_text(encoding="utf-8") == "**Hello** from OMH!"
     assert "mock-session-token" not in page.locator("body").inner_text()
     page.get_by_role("button",name="+ New").click()
     expect(page.get_by_role("heading",name="What can I help you build?")).to_be_visible()
