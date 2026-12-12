@@ -358,6 +358,27 @@ function createWindow({recovery=false}={}){
     // Use actual Electron content dimensions, not a browser-only viewport.
     // Resizing must leave the complete composer, heading and unsent draft usable.
     const layoutAssert=require('node:assert/strict');
+    const composerOrb=await windowRef.webContents.executeJavaScript(
+     "!!document.querySelector('.native-design .composer .orb-black')");
+    layoutAssert.ok(composerOrb,'Native design must include a black chrome composer orb');
+    windowRef.setSize(1440,900);
+    await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+     document.querySelector('button[aria-label=Settings]').click();
+     const deadline=Date.now()+5000;
+     const timer=setInterval(()=>{
+      if(document.querySelector('main.native-settings #native-mcp-title')){clearInterval(timer);resolve(true);}
+      else if(Date.now()>=deadline){clearInterval(timer);reject(new Error('Native Settings page did not render'));}
+     },50);
+    })`);
+    await writeFile(join(folder,'omh-settings-desktop.png'),(await windowRef.webContents.capturePage()).toPNG());
+    await windowRef.webContents.executeJavaScript("document.querySelector('.native-settings button[aria-label=Close]').click()");
+    await windowRef.webContents.executeJavaScript(`new Promise((resolve,reject)=>{
+     const deadline=Date.now()+5000;
+     const timer=setInterval(()=>{
+      if(document.querySelector('.composer textarea')){clearInterval(timer);resolve(true);}
+      else if(Date.now()>=deadline){clearInterval(timer);reject(new Error('Native chat did not return from Settings'));}
+     },50);
+    })`);
     // Exercise Chromium's real permission query and request paths in the workspace.
     const permissionEvidence=await windowRef.webContents.executeJavaScript(`(async()=>{
      const before=await navigator.permissions.query({name:'geolocation'});

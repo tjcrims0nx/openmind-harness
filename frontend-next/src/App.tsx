@@ -5,6 +5,7 @@ import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
+import {ChatOrb} from './ComposerOrb';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -56,6 +57,7 @@ function Modal({title, onDismiss, children}: {title: string; onDismiss: () => vo
 
 export function App(){
  const local=sameOriginChat();
+ const nativeDesign=Boolean(desktopCheckpoint());
  const [restored]=useState(restoreDesktopChat);
  const [checkpointError,setCheckpointError]=useState(false);
  const [privacy,setPrivacy]=useState(()=>desktopCheckpoint()?.privacy()??null);
@@ -67,6 +69,8 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ const [waitingForReply,setWaitingForReply]=useState(false);
+ const latestAssistant=nativeDesign&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
  useLayoutEffect(()=>{
   const checkpoint=desktopCheckpoint();
   // Keep the last stable transcript and pre-send draft during an in-flight
@@ -79,6 +83,9 @@ export function App(){
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
+ const nativeSettings=nativeDesign&&showSettings;
+ const nativeSettingsHeading=useRef<HTMLHeadingElement>(null);
+ useEffect(()=>{if(nativeSettings)nativeSettingsHeading.current?.focus();},[nativeSettings]);
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
  const menuToggle = useRef<HTMLButtonElement>(null);
@@ -155,7 +162,7 @@ export function App(){
  useLayoutEffect(()=>{
   const log=thread.current;
   if(log && followReply.current)log.scrollTop=log.scrollHeight;
- },[history,busy,view]);
+ },[history,busy,view,waitingForReply,showSettings]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
  async function submit(event:FormEvent){
@@ -166,14 +173,16 @@ export function App(){
   const requestedProvider=selected.id;
   const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
   setBusy(true);
+  if(nativeDesign)setWaitingForReply(true);
   setDraft('');
   setHistory(input);
-  setNotice('Contacting '+selected.label+'…');
+  setNotice(nativeDesign?'':'Contacting '+selected.label+'…');
   const controller=new AbortController();abort.current=controller;
   let partialText='';
   try{
    const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
     partialText=text;
+    if(nativeDesign&&text.trim())setWaitingForReply(false);
     setHistory([...input,{role:'assistant' as const,content:text}]);
    });
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
@@ -188,7 +197,7 @@ export function App(){
    }
    setDraft(current=>current || content);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
-  }finally{setBusy(false);abort.current=null;}
+  }finally{setBusy(false);if(nativeDesign)setWaitingForReply(false);abort.current=null;}
  }
 
  function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
@@ -235,14 +244,44 @@ export function App(){
   setPrivacy(desktopCheckpoint()?.privacy()??null);
   setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
  }
- function selectView(next:(typeof MENU)[number]){setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function selectView(next:(typeof MENU)[number]){if(nativeDesign)setShowSettings(false);setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
- return <div className="omh-shell">
+ const settingsControls=<>
+      <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
+      {privacy&&<section aria-label="Chat privacy">
+       <h3>Chat privacy</h3>
+       <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
+       {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
+        :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
+        :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
+       <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
+       {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
+        {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
+         {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id)){setShowSettings(false);if(nativeDesign)setView('Chat');}}} aria-label={'Open '+chat.title}>Open</button>}
+         <button disabled={busy} onClick={()=>askPrivacy('delete','Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
+        </li>)}
+       </ul>}
+       {privacyRequest&&<div role="group" aria-label="Confirm chat privacy change">
+        <p>{privacyRequest.text}</p>
+        <button data-chat-privacy="confirm" disabled={busy} onClick={()=>applyPrivacy(privacyRequest.action,privacyRequest.id)}>Confirm</button>
+        <button onClick={()=>setPrivacyRequest(null)}>Cancel</button>
+       </div>}
+       {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
+      </section>}
+      <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
+      {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
+      </ul>}
+      </section>
+      {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
+      <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
+ </>;
+ return <div className={'omh-shell'+(nativeDesign?' native-design':'')}>
   <aside id="workspace-navigation" ref={navigation} className={'sidebar'+(menu?' expanded':'')}>
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
-    {MENU.map((item,index)=><button key={item} className={view===item?'selected':''} onClick={()=>selectView(item)}>
+    {MENU.map((item,index)=><button key={item} className={!nativeSettings&&view===item?'selected':''} onClick={()=>selectView(item)}>
       <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
@@ -251,16 +290,35 @@ export function App(){
   {menu&&<button className="nav-backdrop" aria-label="Close navigation" onClick={()=>setMenu(false)}/>}
   <div className="stage">
    <header className="app-header"><div className="header-left">
-    <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>☰</button>
+    <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"><path d="M4 7h16M4 12h16M4 17h16"/></svg>:'☰'}</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
-    <strong>OpenMind Harness</strong><span className="divider">/</span><span>{view}</span>
+    <strong>OpenMind Harness</strong><span className="divider">/</span><span>{nativeSettings?'Settings':view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
-   <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings">⚙</button>
+   <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings" aria-current={nativeSettings?'page':undefined}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
    <button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button">Connect</button></div></header>
-   {view==='Chat'?<main className="chat-layout">
+   {nativeSettings?<main className="web-settings native-settings" aria-labelledby="native-settings-title">
+    <div className="web-settings-inner">
+     <div className="web-settings-heading">
+      <div><span className="eyebrow">WORKSPACE</span><h1 id="native-settings-title" ref={nativeSettingsHeading} tabIndex={-1}>Settings</h1></div>
+      <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
+     </div>
+     {settingsControls}
+     <section aria-labelledby="native-workspace-title">
+      <h3 id="native-workspace-title">Workspace</h3>
+      <p>View local workspace information and runtime controls.</p>
+      <button type="button" onClick={()=>selectView('Workspace')}>Open Workspace</button>
+     </section>
+     <section aria-labelledby="native-mcp-title">
+      <h3 id="native-mcp-title">MCP</h3>
+      <p>Manage the local read-only evidence bridge in Plugins. Existing approvals still apply.</p>
+      <button type="button" onClick={()=>selectView('Plugins')}>Open MCP in Plugins</button>
+     </section>
+     <button type="button" className="primary" onClick={()=>setShowSettings(false)}>Done</button>
+    </div>
+   </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
-     <div><span className="eyebrow">UNIVERSAL AI WORKSPACE</span><h1>Chat</h1></div>
-     <div className="model-controls"><label htmlFor="chat-provider">Model</label>
+     <div>{!nativeDesign&&<span className="eyebrow">UNIVERSAL AI WORKSPACE</span>}<h1>Chat</h1></div>
+     <div className="model-controls"><label className={nativeDesign?'sr-only':undefined} htmlFor="chat-provider">Model</label>
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
         {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
@@ -276,19 +334,31 @@ export function App(){
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
        <p>Start a conversation with your chosen AI model.</p>
-       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}</button>)}</div>
+       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{nativeDesign&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
-       <span className="message-role">{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}</span>
+       <span className={nativeDesign&&m.role==='assistant'?'message-role assistant-byline':'message-role'}>
+        {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
+       </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
       </article>)}</div>}
-     {busy&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
+     {busy&&nativeDesign&&waitingForReply&&<div className="messages">
+      <div className="message assistant assistant-waiting" role="status">
+       <span className="message-role assistant-byline"><ChatOrb variant="purple" active/>{(selected?.label??'ASSISTANT').toUpperCase()}</span>
+       <span className="sr-only">Thinking…</span>
+      </div>
+     </div>}
+     {busy&&!nativeDesign&&<div className="typing" role="status"><span className="pulse"/> Working on your reply…</div>}
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
-     <form className="composer" onSubmit={submit}><label htmlFor="message" className="sr-only">Send a message</label>
-       <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
-       <div className="compose-row"><span>{selected?selected.model:'Select a provider to begin'} · Shift+Enter for a new line</span>
+     <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
+       <div className={nativeDesign?'liquid-compose-input':undefined}>
+        {nativeDesign&&<ChatOrb variant="black"/>}
+        <label htmlFor="message" className="sr-only">Send a message</label>
+        <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
+       </div>
+       <div className="compose-row"><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
      </form>
@@ -309,37 +379,11 @@ export function App(){
        <button className="primary" onClick={connectWorkspace}>{local?'Refresh providers':'Connect'}</button></div>
     </section>
    </Modal>}
-  {showSettings&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
+  {showSettings&&!nativeDesign&&<Modal title="settings-title" onDismiss={()=>setShowSettings(false)}>
     <section className="connect-dialog settings-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
-      <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
-      {privacy&&<section aria-label="Chat privacy">
-       <h3>Chat privacy</h3>
-       <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
-       {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
-        :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
-        :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
-       <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
-       {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
-        {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
-         {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id))setShowSettings(false);}} aria-label={'Open '+chat.title}>Open</button>}
-         <button disabled={busy} onClick={()=>askPrivacy('delete','Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
-        </li>)}
-       </ul>}
-       {privacyRequest&&<div role="group" aria-label="Confirm chat privacy change">
-        <p>{privacyRequest.text}</p>
-        <button data-chat-privacy="confirm" disabled={busy} onClick={()=>applyPrivacy(privacyRequest.action,privacyRequest.id)}>Confirm</button>
-        <button onClick={()=>setPrivacyRequest(null)}>Cancel</button>
-       </div>}
-       {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
-      </section>}
-      <h3>Providers</h3>
-      {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
-      </ul>}
-      {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
-      <div className="dialog-actions"><button onClick={()=>{setShowSettings(false);setShowConnect(true);setTokenDraft('');}}>Enter access token</button></div></>}
+      {settingsControls}
       <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
     </section>
    </Modal>}
