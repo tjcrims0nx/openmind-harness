@@ -11,6 +11,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { verifyProductionArchive } = require('../desktop/production-archive.cjs');
 const { stageWindowsRecoveryApp } = require('./checkpoint-overlap-fixture.cjs');
+const { exerciseLiveAttachmentFormats } = require('./installed-attachment-formats.cjs');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
@@ -427,6 +428,7 @@ async function main(attempt) {
     const afterDelete = await privatePage.evaluate(async ()=>(await fetch('/api/chat',{cache:'no-store'})).text());
     assert.ok(!afterDelete.includes(key));
     assert.ok(JSON.parse(afterDelete).providers.some(p=>p.id===provider&&p.available),'Provider configuration changed');
+    let liveAttachmentFormats;
     if(!controlled){
       mark('live-attachment-contents');
       const marker=randomUUID().slice(0,8);
@@ -440,13 +442,14 @@ async function main(attempt) {
       await privatePage.waitForFunction(word=>document.querySelector('.message.assistant > .message-body')?.textContent.includes(word),marker,{timeout:90000});
       await privatePage.waitForFunction(()=>document.querySelector('.notice')?.textContent.startsWith('Response from '),null,{timeout:90000});
       console.log('PASS: live provider read the unique word in a selected file.');
+      liveAttachmentFormats = await exerciseLiveAttachmentFormats(privatePage, provider, mark);
     }
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, mode, attempt,
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
-        : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true }),
+        : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true, liveAttachmentFormats }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
       ...(verifyArchive ? {productionArchiveHasNoRecoveryBarrier: true} : {}),
