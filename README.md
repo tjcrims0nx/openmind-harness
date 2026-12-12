@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/images/omh-beta32-chat.webp"><img src="docs/images/omh-beta32-chat.webp" width="100%" alt="OpenMind Harness desktop chat with a dark purple workspace, provider selector, and attachment button in the composer"></a>
+  <img src="docs/images/omh-readme-hero.webp" width="100%" alt="OpenMind Harness wordmark with neon blue and purple lighting, a planet, and an MCP chip">
 </p>
 
 <p align="center"><sub>Desktop Beta 3.2 · Windows x64 and Linux x86_64</sub></p>
@@ -57,7 +57,11 @@ Build provenance ties these files to CI. The installers do not have a publisher 
 | **Manage your workspace** | Open tasks, workflows, schedules, memory, skills, and logs from the same workspace. Add the optional MCP bridge for five read-only evidence tools. |
 
 <details>
-<summary><strong>See desktop Settings</strong></summary>
+<summary><strong>See the desktop app: Chat and Settings</strong></summary>
+
+<p align="center">
+  <a href="docs/images/omh-beta32-chat.webp"><img src="docs/images/omh-beta32-chat.webp" width="100%" alt="OpenMind Harness desktop chat with a dark purple workspace, provider selector, and attachment button in the composer"></a>
+</p>
 
 <p align="center">
   <a href="docs/images/omh-beta32-settings.webp"><img src="docs/images/omh-beta32-settings.webp" width="100%" alt="OpenMind Harness Settings showing chat privacy controls, provider status, and the Local Python analysis section"></a>
