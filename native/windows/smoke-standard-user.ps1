@@ -7,6 +7,19 @@ $secret=ConvertTo-SecureString ('xA1!'+[guid]::NewGuid().ToString('N')) -AsPlain
 $dir=Join-Path $env:ProgramData $name
 $user=New-LocalUser -Name $name -Password $secret -AccountNeverExpires
 try {
+  # Secondary logon does not perform the first interactive sign-in.
+  # Provision the actual Windows profile for the disposable SID first.
+  Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Text;
+public static class OmhTestProfile {
+  [DllImport("userenv.dll", CharSet=CharSet.Unicode)]
+  public static extern int CreateProfile(string sid, string name, StringBuilder path, uint size);
+}
+'@
+  $profilePath=[Text.StringBuilder]::new(260)
+  $hr=[OmhTestProfile]::CreateProfile($user.SID.Value,$name,$profilePath,260)
+  if ($hr -ne 0 -and $hr -ne -2147024713){throw "CreateProfile failed ($hr)"}
   $users=(Get-LocalGroup -SID 'S-1-5-32-545').Name
   if(!(Get-LocalGroupMember $users | Where-Object SID -EQ $user.SID)){Add-LocalGroupMember -Group $users -Member $user}
   New-Item -ItemType Directory -Path "$dir/modules/bin","$dir/scripts","$dir/results" | Out-Null
@@ -26,9 +39,11 @@ $log="$PSScriptRoot/results/test.log"
 try {
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 11}
-$env:USERPROFILE=[Environment]::GetFolderPath('UserProfile')
-$env:LOCALAPPDATA=[Environment]::GetFolderPath('LocalApplicationData')
-$env:APPDATA=[Environment]::GetFolderPath('ApplicationData')
+$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$entry=Get-ItemProperty ("HKLM:/SOFTWARE/Microsoft/Windows NT/CurrentVersion/ProfileList/"+$sid)
+$env:USERPROFILE=[Environment]::ExpandEnvironmentVariables($entry.ProfileImagePath)
+$env:LOCALAPPDATA=Join-Path $env:USERPROFILE 'AppData/Local'
+$env:APPDATA=Join-Path $env:USERPROFILE 'AppData/Roaming'
 $env:TEMP=Join-Path $env:LOCALAPPDATA Temp
 $env:TMP=$env:TEMP
 New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
