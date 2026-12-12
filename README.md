@@ -1,25 +1,24 @@
 <h1 align="center">OpenMind Harness</h1>
-<p align="center"><strong>One desktop workspace for AI chat, local workflows, and MCP tools.</strong></p>
-<p align="center"><a href="#-downloads">Download for Windows or Linux</a> · <a href="#-quick-start">Get started</a> · <a href="#-docs--links">Read the docs</a></p>
+
+<p align="center"><strong>AI chat, files, and local tools in one desktop workspace.</strong></p>
 
 <p align="center">
-  <img src="docs/images/omh-openui-desktop.png" alt="Installed OpenMind Harness desktop streaming a reply, with a purple assistant orb and black chrome composer" width="100%">
+  <a href="#downloads"><strong>Download Beta 3.2</strong></a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#docs-and-links">Docs</a> ·
+  <a href="https://github.com/tjcrims0nx/openmind-harness/issues">Report a bug</a>
 </p>
 
+<p align="center">
+  <a href="docs/images/omh-beta32-chat.webp"><img src="docs/images/omh-beta32-chat.webp" width="100%" alt="OpenMind Harness desktop chat with a dark purple workspace, provider selector, and attachment button in the composer"></a>
+</p>
+
+<p align="center"><sub>Desktop Beta 3.2 · Windows x64 and Linux x86_64</sub></p>
+
 > [!WARNING]
-> **Desktop beta:** Expect bugs, occasional crashes, and changes between builds. Features can behave differently on Windows and Linux or with different AI providers. The installers are unsigned. Back up your workspace and app profile before upgrading, and don’t rely on the beta as your only copy of important work. If you hit a bug, [report it on GitHub](https://github.com/tjcrims0nx/openmind-harness/issues) with your OS, beta version, and steps to reproduce. Don’t include API keys or private files.
+> **Desktop beta.** Bugs, occasional crashes, and changes between builds are possible. Platform and model support can vary. Installers are unsigned. Back up your workspace and app profile before upgrading, and don’t keep your only copy of important work in the beta. When [reporting a bug](https://github.com/tjcrims0nx/openmind-harness/issues), include your OS, beta version, and steps to reproduce. Leave out API keys and private files.
 
-## ⚡ Overview
-
-Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace holds your tasks, workflows, schedules, memory, skills, and logs. The desktop app runs its own local runtime; OpenCode is not required.
-
-- **Chat on your terms.** Choose a hosted provider or connect to Ollama. Stop a response mid-stream without sending it again automatically.
-- **Keep chat history only if you choose.** Saving starts off. Opt in to store chats and drafts locally with OS-backed encryption. In Settings, you can turn saving off or delete saved chats and drafts without deleting provider credentials.
-- **Use scoped tools.** The optional evidence MCP exposes five read-only tools for inspecting a local evidence database. It does not grant shell access, write evidence, or run Lab tests.
-
-## 📥 Downloads
-
-**Desktop Beta 3.2** adds chat file attachments and consent-gated local Python analysis on Windows and Linux. On Linux, local Python analysis requires Python, Bubblewrap, and OS-backed secure storage.
+## Downloads
 
 | Platform | Installer | Portable | SHA-256 |
 | --- | --- | --- | --- |
@@ -30,69 +29,96 @@ Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace ho
 
 [Beta 3.2 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.2) · [Beta 3.1 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
-### Verify your download
+<details>
+<summary><strong>Verify your download</strong></summary>
 
-Compare the SHA-256 of your file with the matching line in the **Beta 3.2** manifest above. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux, followed by the filename. Stop if the hashes differ.
+Compare your file’s SHA-256 with its entry in the matching manifest above. Use `Get-FileHash -Algorithm SHA256 YOUR_FILE` in PowerShell or `sha256sum YOUR_FILE` on Linux. Don’t run the installer if the hashes differ.
 
-With GitHub CLI, run the following with the installer filename in place of `YOUR_FILE`. Repeat with your platform's manifest filename:
+With GitHub CLI, verify the installer and its platform’s manifest against the same source commit:
 
 ```sh
-gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest 70fff9950fabb6b22643771bb5a40d8f478a6e55
+gh attestation verify YOUR_FILE \
+  --repo tjcrims0nx/openmind-harness \
+  --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml \
+  --source-digest 70fff9950fabb6b22643771bb5a40d8f478a6e55
 ```
 
-An attestation links the file to the GitHub build. It does not provide a Windows or Linux publisher signature.
+Build provenance ties these files to CI. The installers do not have a publisher signature. See the [Beta 3.2 verification run](https://github.com/tjcrims0nx/openmind-harness/actions/runs/49007491725).
 
-## 🚀 Quick start
+</details>
 
-1. **Verify and install.** Run the Windows installer, or on Debian/Ubuntu run `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`. The portable Windows EXE runs without installation; on Linux, make the AppImage executable before launching it.
-2. **Configure a provider before launching.** Set its API key in the desktop process environment. For local chat, start Ollama and set `OMH_OLLAMA_MODEL` to a model you've installed. The desktop package does not bundle a model or Ollama.
-3. **Open Chat and pick your provider.** No ChatGPT sign-in is required. Optionally enable encrypted chat saving in Settings.
+## What you can do
 
-When upgrading, quit OMH first and keep your existing profile and workspace.
+| Feature | Where to start |
+| :--- | :--- |
+| **Chat with your preferred model** | Pick a hosted provider or use Ollama locally. Stream replies, stop them mid-response, and download replies or code blocks. |
+| **Work with files** | Use **+** in the composer to pick a file, photo, or individual ZIP entry. You can also drop files onto the composer or paste an image. |
+| **Run Python locally** | Open **Settings → Local Python analysis**. Review a script, approve one run, and see the output locally. |
+| **Manage your workspace** | Open tasks, workflows, schedules, memory, skills, and logs from the same workspace. Add the optional MCP bridge for five read-only evidence tools. |
 
-### Chat files
+<details>
+<summary><strong>See desktop Settings</strong></summary>
 
-Open **+** beside the composer and choose **Camera**, **Photos**, or **Files**. You can also drop files onto the composer or paste an image. Review the attachments, remove any you do not want to share, and press **Send**. The chosen provider receives the contents. Keep asking about the attachments in the same session.
+<p align="center">
+  <a href="docs/images/omh-beta32-settings.webp"><img src="docs/images/omh-beta32-settings.webp" width="100%" alt="OpenMind Harness Settings showing chat privacy controls, provider status, and the Local Python analysis section"></a>
+</p>
 
-Attach up to eight files totaling 8 MiB per message. Photos support JPEG, PNG, WebP, and GIF with a vision-capable model. Native Gemini, OpenAI, and Anthropic accept PDFs. OMH extracts text from DOCX, PPTX, XLSX, UTF-8 text, CSV and source files locally, up to 256 KiB of text per file. For ZIPs, inspect the file list and choose entries or attach the listing. ZIP inspection supports up to 512 entries and 32 MiB compressed and expanded. Password-protected entries need to be unlocked first. Attachments stay in session memory. Saved transcripts keep filenames and conversation text, and files can be reattached after restart.
+</details>
 
-Use **Download reply** for a Markdown copy, or download an individual code block from the reply.
+## Quick start
 
-## 🌐 Providers
+1. **Verify and install.** Run the Windows installer, or install the DEB on Debian/Ubuntu with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`. The Windows portable EXE needs no installation. Make the Linux AppImage executable before opening it.
+2. **Set up a provider.** Set the provider key in the desktop process environment, or start Ollama and set `OMH_OLLAMA_MODEL` to an installed model. The app does not bundle a model or Ollama. [Provider setup](desktop/README.md#chat-model-setup)
+3. **Open Chat and choose your model.** No ChatGPT sign-in is required. Chat and draft saving is off by default. You can enable encrypted saving in Settings.
+
+When upgrading, quit Harness first and keep your existing profile and workspace. The Beta 3.2 checks covered fresh installs; an in-place upgrade from Beta 3.1 was not verified.
+
+## Files and local Python
+
+**Chat files.** Pick **Camera**, **Photos**, or **Files**, then review the attachments before sending. The provider you choose receives the contents you send. You can ask follow-up questions about attachments within the same session.
+
+<details>
+<summary><strong>Formats, size limits, and what’s saved</strong></summary>
+
+- **Images:** JPEG, PNG, WebP, and GIF with a vision-capable model.
+- **PDF:** Supported through the native Gemini, OpenAI, and Anthropic integrations.
+- **Local text extraction:** DOCX, PPTX, XLSX, UTF-8 text, CSV, and source files, up to 256 KiB of extracted text per file.
+- **ZIP:** Inspect the file list, select individual entries, or attach the listing. ZIPs are limited to 512 entries and 32 MiB compressed and expanded. Unlock password-protected entries first.
+- **Per message:** Up to eight attachments totaling 8 MiB. Files stay in session memory. Saved transcripts can retain filenames and conversation text; reattach files after restarting.
+
+</details>
+
+**Local Python.** Each run requires native approval and runs with resource limits. Scripts and results stay on the desktop; the audit records run events, not your code or output. The workbench does not import chat attachments. On Linux, it requires Python, Bubblewrap, and OS-backed secure storage.
+
+## Providers and privacy
 
 | Hosted providers | Local provider |
-| --- | --- |
+| :--- | :--- |
 | OpenAI, Anthropic, Gemini, DeepSeek, Groq, Together, GLM / Z.AI, Moonshot / Kimi, Qwen | Ollama |
 
-**OpenRouter (optional):** Choose OpenRouter only if you want to use it, for example to access a free model. It isn't required and does not route requests sent to other providers. If you only want free usage, choose a free model explicitly.
+- **OpenRouter is optional.** It isn’t the default gateway and does not route requests sent directly to other providers. If you use it and want free inference, explicitly choose a free model.
+- **You decide what gets saved.** Encrypted chat saving is opt-in. Turn it off or delete saved chats and drafts separately from your provider credentials.
+- **You decide what gets sent.** The app keeps provider keys out of the renderer. A hosted provider still receives the messages and files you send and applies its own retention policy.
 
-Provider keys stay out of the renderer. The selected provider still receives messages you send and applies its own retention policy. See [provider configuration](desktop/README.md#chat-model-setup). The release's live-provider acceptance test used **Gemini** on both platforms; that is not a claim that every provider was tested live.
+Beta 3.2’s live attachment checks used Gemini on Windows and Linux. Other providers were not all tested live.
 
-## 🔌 MCP & plugins
+## MCP and the desktop runtime
 
-**Credit to Blackfrost-AI** for the audit journal and schema validator used by the evidence bridge. [See the full attribution](#mcp-bridge-attribution).
+The Electron desktop app runs a single OpenUI workspace on a loopback-only runtime. OpenCode is not required, and the retired `/classic` route is not served.
 
-Set up the optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/README.md) in **Plugins**, using an existing local evidence database. The bridge is disabled until authorized. It returns bounded, redacted evidence summaries and records audited calls. OMH does not hand the model unrestricted filesystem or command access. See [runtime and MCP documentation](docs/omh-runtime.md).
+The optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/README.md) works with an existing local evidence database. It stays disabled until authorized and exposes five read-only tools that return bounded, redacted summaries and record audited calls. It does not grant shell access, write evidence, or run Lab tests. [Runtime and MCP docs](docs/omh-runtime.md)
 
-## 🖥️ Desktop application
+<details>
+<summary><strong>Mobile previews</strong></summary>
 
-The desktop app uses a single OpenUI workspace inside Electron. The local dashboard binds to loopback, chat saving requires opt-in, and the retired `/classic` route is not served.
-
-[Beta 3 release verification, native MCP and installed live chat](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48983331879)
-
-## Mobile previews
-
-These are separate builds, not part of Desktop Beta 3.
+These previews are separate from the Windows and Linux desktop release.
 
 - **iOS / iPadOS:** [Unsigned IPA](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets). Requires your own signing to sideload.
 - **Android 8+:** [OMH-Droid alpha APK and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This is a debug-signed preview.
 
-<p align="center">
-  <img src="docs/images/omh-openui-mobile.webp" alt="OpenUI chat at a narrow viewport" width="220">
-</p>
-<p align="center"><sub>OpenUI in a narrow browser layout, not the native mobile app.</sub></p>
+</details>
 
-## 📚 Docs & links
+## Docs and links
 
 - [Build from source](INSTALL.md#native-source-installation) · [Desktop setup](desktop/README.md#run-from-source) · [Feature overview](docs/features.md)
 - [Runtime and MCP](docs/omh-runtime.md) · [Legacy migration and audit](docs/desktop-legacy-audit.md) · [Report a bug](https://github.com/tjcrims0nx/openmind-harness/issues)
