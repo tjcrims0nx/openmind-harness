@@ -1,0 +1,244 @@
+/* Native desktop renderer styling; portable and hosted browser flows keep their own layout. */
+
+.web-settings{min-height:0;min-width:0;flex:1;overflow:auto;padding:clamp(16px,4vw,36px)}
+.web-settings-inner{width:min(100%,690px);margin:0 auto;display:grid;gap:14px}
+.web-settings-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.web-settings h1,.web-settings h2,.web-settings p{margin:0}
+.web-settings h1{font-size:clamp(24px,6vw,38px)}
+.web-settings h2{font-size:18px}
+.web-settings p,.web-settings label{color:#c7a8dc;font-size:14px;line-height:1.55}
+.web-settings section{min-width:0;display:grid;gap:12px;border:1px solid #654078;border-radius:14px;background:#100b16;padding:clamp(14px,4vw,22px)}
+.web-settings button{justify-self:start;border:1px solid #654078;background:#30203d;color:#f5f2ff;border-radius:9px;padding:9px 13px;min-height:42px}
+.web-settings button.primary{background:#8a22b4;border-color:#b65cee}
+.web-settings button:disabled{opacity:.65}
+.web-provider-form{display:grid;gap:8px;min-width:0}
+.web-provider-form input,.web-provider-form select{min-width:0;width:100%;font-size:16px;background:#100b16;color:#f5f2ff;border:1px solid #654078;border-radius:9px;padding:10px}
+.web-setting-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+
+/* Cohesive visual system for the native desktop workspace only. */
+.native-design{
+ --preview-base:#100d17;--preview-panel:#191421;--preview-raised:#241d30;
+ --preview-line:#362c43;--preview-ink:#f3eff8;--preview-muted:#bcb2c8;--preview-accent:#d5a4ff;
+ font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ color:var(--preview-ink);background:var(--preview-base);color-scheme:dark;
+}
+.native-design .stage{background:var(--preview-base)}
+.native-design .stage::before{
+ background:radial-gradient(ellipse 89% 32% at 13% 66%,transparent 78%,#7e42c429 79%,transparent 86%),
+ radial-gradient(ellipse at 15% 75%,#30204799,transparent 58%);
+}
+.native-design .stage::after{
+ background:radial-gradient(ellipse 83% 36% at 93% 25%,transparent 76%,#aa61df35 77%,transparent 88%),
+ radial-gradient(ellipse at 92% 26%,#44245b99,transparent 54%);
+}
+.native-design .sidebar{background:#120e1a;border-color:var(--preview-line);padding:22px 14px 18px}
+.native-design .brand{margin:0 8px 32px;gap:10px}
+.native-design .brand strong{font-size:19px;letter-spacing:-.025em}
+.native-design .brand span{font-size:10px;letter-spacing:.055em;color:var(--preview-muted)}
+.native-design .eyebrow,.native-design .sidebar-label{font-size:12px;font-weight:650;line-height:1.4;letter-spacing:.09em;color:var(--preview-muted)}
+.native-design .sidebar nav button{color:var(--preview-muted);font-size:14px;min-height:44px;border:0;border-radius:9px;box-shadow:none}
+.native-design .sidebar nav button.selected{background:var(--preview-raised);color:var(--preview-ink);border:0;box-shadow:none}
+.native-design .nav-symbol{color:var(--preview-accent)}
+.native-design .sidebar-foot{border:0;border-top:1px solid var(--preview-line);border-radius:0;background:none;margin: auto 8px 0;padding:15px 0 0;color:var(--preview-ink)}
+.native-design .sidebar-foot .small-dot{display:none}
+.native-design .sidebar-foot small,.native-design .status{color:var(--preview-muted)}
+.native-design .app-header{border-color:var(--preview-line);background:#120e1af2}
+.native-design .header-left{color:var(--preview-muted);font-size:14px}
+.native-design .header-left strong{color:var(--preview-ink);font-size:14px;font-weight:650;letter-spacing:-.015em}
+.native-design .settings-gear,.native-design .menu-toggle{width:44px;height:44px;place-items:center;border:0;border-radius:9px;background:none;color:var(--preview-muted);padding:10px;flex:none}
+.native-design .settings-gear{display:grid}
+.native-design .settings-gear:hover,.native-design .settings-gear[aria-current="page"],.native-design .menu-toggle:hover{background:var(--preview-raised);color:var(--preview-ink)}
+.native-design .settings-gear svg,.native-design .menu-toggle svg{width:22px;height:22px;display:block}
+.native-design .chat-layout{width:min(100%,850px)}
+.native-design .chat-top{align-items:center}
+.native-design .chat-top h1{font-size:clamp(23px,4vw,30px);font-weight:675;letter-spacing:-.033em;margin:0}
+.native-design .model-controls select,.native-design .model-controls button{background:var(--preview-panel);border:1px solid var(--preview-line);border-radius:8px;color:var(--preview-ink);font-size:13px;min-height:40px}
+.native-design .model-controls button{background:none;white-space:nowrap}
+.native-design .model-controls label,.native-design .compose-row span,.native-design .privacy-note,.native-design .notice{color:var(--preview-muted);font-size:12px}
+.native-design .notice:empty{display:none}
+.native-design .conversation{padding-inline:4px}
+.native-design .empty-state{gap:9px}
+.native-design .hero-logo{width:72px;height:72px}
+.native-design .empty-state h2{font-weight:670;font-size:clamp(24px,4.8vw,38px);letter-spacing:-.045em;line-height:1.15}
+.native-design .empty-state p{font-size:14px;line-height:1.5;color:var(--preview-muted)}
+.native-design .suggestions{gap:4px 12px;margin-top:9px}
+.native-design .suggestions button{border:0;background:none;min-height:40px;border-radius:6px;color:var(--preview-accent);font-size:13px;padding:5px}
+.native-design .suggestions button:hover{background:var(--preview-raised);color:var(--preview-ink)}
+.native-design .suggestion-arrow{display:inline-block;width:11px;height:11px;margin-left:5px;vertical-align:-1px}
+.native-design .composer{background:var(--preview-panel);border:1px solid var(--preview-line);border-radius:13px;box-shadow:0 12px 38px #07050a36}
+.native-design .composer:focus-within{border-color:#975ec2;box-shadow:0 0 0 1px #975ec238}
+.native-design .composer textarea::placeholder{color:var(--preview-muted)}
+.native-design .compose-row button,.native-design .web-settings button.primary{border:0;background:var(--preview-accent);color:#20122c;border-radius:8px;font-size:13px;font-weight:700;min-height:40px}
+.native-design .compose-row button:not(:disabled):hover,.native-design .web-settings button.primary:not(:disabled):hover{background:#e5c2ff;color:#20122c}
+.native-design .message p,.native-design .message .openui-markdown-renderer{font-size:15px;line-height:1.65}
+.native-design .message.user{background:var(--preview-panel);border-color:var(--preview-line);border-radius:12px}
+.native-design .message-role{color:var(--preview-muted);font-size:11px;letter-spacing:.065em}
+.native-design .web-settings-inner{width:min(100%,690px);gap:0}
+.native-design .web-settings-heading{padding-bottom:22px}
+.native-design .web-settings h1{font-size:clamp(27px,6vw,39px);letter-spacing:-.04em;font-weight:680}
+.native-design .web-settings section{display:grid;gap:12px;padding:20px 0 23px;background:none;border:0;border-top:1px solid var(--preview-line);border-radius:0}
+.native-design .web-settings h2{font-size:17px;letter-spacing:-.015em;font-weight:650}
+.native-design .web-settings p,.native-design .web-settings label{color:var(--preview-muted)}
+.native-design .web-settings button{background:none;border-color:var(--preview-line);color:var(--preview-ink);border-radius:8px}
+.native-design .web-settings-heading button{border:0;color:var(--preview-accent)}
+.native-design .web-settings input,.native-design .web-settings select{border-color:var(--preview-line);background:var(--preview-panel);border-radius:8px}
+.native-design .web-settings form{max-width:460px}
+@media(max-width:600px){
+ .native-design .menu-toggle{display:grid}
+ .native-design .header-left{gap:6px}
+ .native-design .chat-layout{padding-inline:15px}
+ .native-design .model-controls{gap:5px}
+ .native-design .model-controls select{min-width:0;max-width:43vw}
+ .native-design .model-controls button{padding-inline:8px}
+ .native-design .hero-logo{width:60px;height:60px}
+ .native-design .suggestions{gap:2px 8px}
+ .native-design .suggestions button{font-size:12px}
+}
+@media(max-height:600px){
+ .native-design .hero-logo{width:45px;height:45px}
+ .native-design .empty-state h2{font-size:22px}
+ .native-design .empty-state{gap:5px}
+}
+@media(max-height:450px){.native-design .empty-state h2{font-size:18px}}
+
+.native-design .web-provider-status{font-size:13px;color:var(--preview-accent);display:flex;align-items:center;gap:8px}
+.native-design .web-provider-status::before{content:"";height:6px;width:6px;border-radius:50%;background:currentColor}
+
+/* Align the native workspace to one rhythm and prioritize short screens. */
+.native-design .chat-layout{--preview-gutter:clamp(16px,4vw,32px);padding-inline:var(--preview-gutter)}
+.native-design .chat-top{gap:8px 14px;min-height:44px}
+.native-design .model-controls select,.native-design .model-controls button{height:40px}
+.native-design .empty-state h2{max-width:22ch;text-wrap:balance}
+.native-design .suggestions{column-gap:13px;row-gap:0}
+.native-design .suggestions button{min-height:44px;padding:5px 2px;white-space:nowrap}
+.native-design .suggestion-arrow{width:10px;height:10px;margin-left:3px}
+.native-design .web-settings{padding-inline:clamp(16px,4vw,36px)}
+.native-design .web-settings-heading{padding-bottom:16px}
+.native-design .web-settings section{gap:9px;padding-block:17px}
+.native-design .web-settings input,.native-design .web-settings select{min-height:44px}
+.native-design .web-provider-feedback:empty{display:none}
+.native-design .web-provider-form{margin-top:3px}
+.native-design .settings-gear:focus-visible,.native-design .menu-toggle:focus-visible,
+.native-design .web-settings button:focus-visible{outline-color:var(--preview-accent)}
+@media(max-width:600px){
+ .native-design .chat-layout{padding-top:10px}
+ .native-design .suggestions{column-gap:8px;margin-top:5px}
+ .native-design .suggestions button{padding-inline:1px}
+ .native-design .web-settings{padding-top:16px}
+}
+@media(max-height:450px){
+ .native-design .chat-top{min-height:38px}
+ .native-design .model-controls select,.native-design .model-controls button{height:36px;min-height:36px}
+ .native-design .web-settings-heading{padding-bottom:10px}
+}
+
+
+/* Preview-only refinement: shared spacing, focus and response rhythm. */
+.native-design{
+ --preview-space-1:4px;--preview-space-2:8px;--preview-space-3:12px;--preview-space-4:16px;
+ --preview-radius-control:10px;--preview-radius-surface:16px;
+}
+.native-design button:focus-visible,.native-design select:focus-visible,.native-design input:focus-visible{
+ outline:2px solid var(--preview-accent);outline-offset:3px;
+}
+.native-design .composer{border-radius:var(--preview-radius-surface);padding:var(--preview-space-3) var(--preview-space-4)}
+.native-design .composer textarea{line-height:1.55;resize:none}
+.native-design .compose-row{gap:var(--preview-space-2)}
+.native-design .compose-row button,.native-design .model-controls select,.native-design .model-controls button{border-radius:var(--preview-radius-control)}
+.native-design .message.assistant{padding-inline:0;width:100%;max-width:100%}
+.native-design .message.assistant h1,.native-design .message.assistant h2,.native-design .message.assistant h3{letter-spacing:-.025em;line-height:1.3}
+.native-design .message.assistant a{text-underline-offset:3px}
+.native-design .sidebar nav button,.native-design .model-controls button,.native-design .settings-gear{transition:background-color .16s ease,color .16s ease}
+@media(max-width:600px){
+ .native-design .composer{padding:var(--preview-space-2) var(--preview-space-3)}
+ .native-design .compose-row button{min-height:44px}
+}
+@media(prefers-reduced-motion:reduce){
+ .native-design .sidebar nav button,.native-design .model-controls button,.native-design .settings-gear{transition:none}
+}
+
+/* Liquid chrome scene lives inside the native chat composer only. */
+.native-design .composer[data-native-design="true"]{
+ position:relative;isolation:isolate;overflow:hidden;
+ background:linear-gradient(125deg,#1b1824,#17131f 55%,#1c1628);
+}
+.composer[data-native-design="true"]::before{
+ content:"";position:absolute;z-index:-1;pointer-events:none;inset:0;
+ background:radial-gradient(ellipse at 8% 42%,#c6d6f529,transparent 50%),
+ linear-gradient(152deg,transparent 32%,#aba9cf15 39%,transparent 52%);
+ opacity:.65;
+}
+.liquid-compose-input{
+ display:grid;grid-template-columns:42px minmax(0,1fr);align-items:start;
+ column-gap:10px;position:relative;
+}
+.liquid-compose-input textarea{min-width:0;margin:0;align-self:stretch;padding-top:7px}
+.composer-orb{
+ width:42px;height:42px;align-self:start;position:relative;display:block;pointer-events:none;
+}
+.composer-orb canvas,.composer-orb-fallback{position:absolute;inset:0;width:100%;height:100%}
+.composer-orb canvas{opacity:0}
+.composer-orb[data-renderer="webgpu"] canvas{opacity:1}
+.composer-orb[data-renderer="webgpu"] .composer-orb-fallback{visibility:hidden}
+.composer-orb-fallback{
+ inset:3px;width:auto;height:auto;overflow:hidden;border-radius:50%;clip-path:circle(50%);isolation:isolate;
+ background:
+  radial-gradient(ellipse at 33% 17%,#fcfcffd9,transparent 24%),
+  radial-gradient(ellipse at 73% 83%,#bfd2ed8f,transparent 45%),
+  conic-gradient(from 28deg at 52% 46%,#242837,#aebbd4 13%,#434b61 24%,#f4f7fb 32%,#707a90 46%,#1d2130 65%,#c1c8db 77%,#68718a 91%,#242837);
+ box-shadow:inset 0 0 0 1px #e0e8fc65,inset 0 -4px 11px #0a0a13b5,0 0 15px #c0caff2e;
+}
+.composer-orb-fallback::after{
+ content:"";position:absolute;inset:-28%;border-radius:50%;
+ background:conic-gradient(from 75deg,transparent,#f6f9ff70 15%,transparent 33%,#05061288 49%,transparent 69%,#d3e1ff93 85%,transparent);
+ mix-blend-mode:screen;
+}
+.composer[data-native-design="true"] .compose-row{margin-inline-start:52px}
+@media(prefers-reduced-motion:no-preference){
+ .orb-purple[data-active="true"] .composer-orb-fallback::after{animation:composer-orb-tide 1.9s linear infinite}
+}
+@keyframes composer-orb-tide{to{transform:rotate(360deg)}}
+@media(max-width:600px){
+ .liquid-compose-input{grid-template-columns:36px minmax(0,1fr);column-gap:8px}
+ .composer-orb{width:36px;height:36px}
+ .composer[data-native-design="true"] .compose-row{margin-inline-start:44px}
+}
+
+.native-design .assistant-byline{display:flex;align-items:center;gap:8px;min-height:31px}
+.assistant-byline .orb-purple{width:31px;height:31px;flex:0 0 31px;align-self:center}
+.orb-purple .composer-orb-fallback{
+ inset:2px;
+ background:
+  radial-gradient(ellipse at 29% 17%,#f9e3ffd9,transparent 25%),
+  radial-gradient(ellipse at 73% 83%,#bd39fcbd,transparent 45%),
+  conic-gradient(from 25deg at 53% 47%,#240a46,#cb73ff 12%,#6924c9 25%,#fbe5ff 32%,#a837f4 45%,#260842 65%,#e88aff 77%,#781bab 90%,#240a46);
+ box-shadow:inset 0 0 0 1px #dc8cff90,inset 0 -4px 9px #23043cbb,0 0 14px #ac2cfa8a;
+}
+.assistant-waiting .assistant-byline{margin-bottom:0}
+
+/* Let the newest reply keep a quiet chrome shimmer without holding a GPU device. */
+@media(prefers-reduced-motion:no-preference){
+ .orb-purple[data-drifting="true"] .composer-orb-fallback{animation:composer-orb-tide 5.2s linear infinite}
+}
+
+/* Black chrome: a dark sphere with a reflected strip, not a glowing status light. */
+.orb-black .composer-orb-fallback{
+ background:
+  radial-gradient(ellipse at 70% 88%,#abb5c350,transparent 47%),
+  conic-gradient(from 26deg at 53% 47%,#08090e,#2a303a 12%,#07080b 26%,#6a7484 34%,#181c25 49%,#030405 63%,#5a6274 78%,#151820 90%,#08090e);
+ box-shadow:inset 0 0 0 1px #b4bccb73,inset 0 -5px 10px #000c,0 1px 7px #0008;
+}
+.orb-black .composer-orb-fallback::after{
+ background:conic-gradient(from 36deg,transparent 5%,#eaf3ff94 12%,#b1bfdb3d 18%,transparent 29%,#50627d58 52%,transparent 65%,#c5d2e66b 80%,transparent 91%);
+}
+@media(prefers-reduced-motion:no-preference){
+ .orb-black .composer-orb-fallback::after{animation:composer-orb-tide 3.8s linear infinite}
+}
+
+.native-settings h3{font-size:17px;margin:0;font-weight:650}
+.native-settings .settings-providers{gap:0}
+.native-settings .settings-providers li{background:none;border:0;border-radius:0;border-bottom:1px solid var(--preview-line);padding:10px 0}
+.native-settings .settings-providers li:last-child{border-bottom:0}
+.native-settings .settings-providers li strong{font-size:13px;white-space:nowrap}
+.native-settings .settings-providers li em{font-size:12px}
+.native-settings .web-settings-inner>p{margin-bottom:14px}
