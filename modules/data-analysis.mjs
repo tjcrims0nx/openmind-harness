@@ -23,6 +23,30 @@ function csv(text){
  if(row.length||field||closed)line();
  return rows;
 }
+// Every finite binary64 value is an integer multiple of 2^-1074.
+// Keep that integer sum exactly so cancelling terms cannot lose small rows.
+function meanOfFiniteValues(values){
+ const bits=new DataView(new ArrayBuffer(8));
+ const implicitBit=1n<<52n;
+ let sum=0n;
+ for(const value of values){
+  bits.setFloat64(0,value);
+  const raw=bits.getBigUint64(0);
+  const exponent=(raw>>52n)&0x7ffn;
+  const fraction=raw&(implicitBit-1n);
+  const units=exponent===0n?fraction:(implicitBit+fraction)<<(exponent-1n);
+  sum+=value<0?-units:units;
+ }
+ // Divide in units of the result's ULP, rounding only once (ties to even).
+ const magnitude=sum<0n?-sum:sum;
+ const count=BigInt(values.length);
+ const shift=Math.max(0,(magnitude/count).toString(2).length-53);
+ const divisor=count<<BigInt(shift);
+ let rounded=magnitude/divisor;
+ const twiceRemainder=2n*(magnitude%divisor);
+ if(twiceRemainder>divisor||(twiceRemainder===divisor&&rounded%2n===1n))rounded++;
+ return (sum<0n?-1:1)*Number(rounded)*2**(shift-1074);
+}
 export function analyzeCsv(text){
  const [header,...rows]=csv(text);
  if(!header||!rows.length)throw Error('Include a header and at least one data row.');
@@ -42,15 +66,7 @@ export function analyzeCsv(text){
   }
   const summary={name,present,missing:rows.length-present};
   if(!present||numericCount!==present)return {...summary,type:present?'text':'empty'};
-  // Normalize before summing so finite values near Number.MAX_VALUE do not overflow.
-  const scale=Math.max(Math.abs(min),Math.abs(max));
-  let sum=0,correction=0;
-  if(scale)for(const value of values){
-   const adjusted=value/scale-correction,next=sum+adjusted;
-   correction=(next-sum)-adjusted;sum=next;
-  }
-  const mean=Math.max(-1,Math.min(1,sum/present))*scale;
-  return {...summary,type:'number',min,max,mean};
+  return {...summary,type:'number',min,max,mean:meanOfFiniteValues(values)};
  });
  return {rows:rows.length,columns};
 }

@@ -68,6 +68,20 @@ test('CSV handles quoted rows, missing data, extreme finite values, and formula-
  assert.equal(r.columns[3].type,'text');
  for(const invalid of ['a,a\n1,2','a,b\n1','a\n"open','x\n'+'2\n'.repeat(2001),'x'.repeat(65537)])assert.throws(()=>analyzeCsv(invalid));
 });
+test('CSV means survive cancellation, overflow and subnormal rounding',()=>{
+ const mean=values=>analyzeCsv(['value',...values].join('\n')).columns[0].mean;
+ for(const large of [1e16,1e308]){
+  for(const values of [[large,1,-large],[large,-large,1],[-large,1,large]]){
+   assert.equal(mean(values),1/3);
+   assert.equal(mean(values.map(value=>-value)),-1/3);
+  }
+ }
+ const max=Number.MAX_VALUE,min=Number.MIN_VALUE;
+ assert.equal(mean([max,max,-max,-max,5*min]),min);
+ assert.equal(mean([max,max]),max);
+ assert.equal(mean([0,min]),0);
+ assert.equal(mean([min,2*min]),2*min);
+});
 test('local analysis requires session and origin, records only dimensions, and refuses a damaged audit',async t=>{
  const dir=await fixture(t);
  const server=await createDashboardServer(dir);
