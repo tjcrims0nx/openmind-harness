@@ -70,7 +70,10 @@ def run(page,width):
             expect(page.locator("#message")).to_have_value("Rotation draft")
             expect(page.locator("#chat-provider")).to_have_value("openai")
             assert page.locator(".composer").evaluate("el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight+2}"), f"Composer clipped at {w}x{h}"
-            assert page.locator(".compose-row button").evaluate("el=>{const r=el.getBoundingClientRect();return r.bottom<=innerHeight+2 && r.right<=innerWidth+2}"), f"Send clipped at {w}x{h}"
+            for name in ("Send ↑", "Add photos or files"):
+                control = page.get_by_role("button", name=name, exact=True)
+                expect(control).to_be_visible()
+                assert control.evaluate("el=>{const r=el.getBoundingClientRect();return r.top>=0 && r.left>=0 && r.bottom<=innerHeight+2 && r.right<=innerWidth+2}"), f"{name} clipped at {w}x{h}"
             page.get_by_role("button",name="Settings",exact=True).click()
             expect(page.get_by_role("dialog")).to_be_visible()
             page.keyboard.press("Escape")
