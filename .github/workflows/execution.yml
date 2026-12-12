@@ -17,4 +17,5 @@ jobs:
         with:
           node-version: '22'
       - run: ./native/windows/build.ps1
+      - run: ./native/windows/build-test.ps1
       - run: node scripts/smoke-windows-execution.mjs

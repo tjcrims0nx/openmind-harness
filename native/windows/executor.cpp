@@ -6,6 +6,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 #include <cstdio>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <stdexcept>
@@ -115,8 +116,22 @@ static int execute(const std::wstring& id, const std::wstring& script, DWORD par
     std::wstring exe = std::wstring(system) + L"\\cmd.exe";
     std::wstring command = L"\"" + exe + L"\" /D /V:OFF /S /C \"" + script + L"\"";
     std::wstring env;
-    for (const auto& entry : {L"ComSpec=" + exe, L"PATH=" + std::wstring(system), L"SystemDrive=" + std::wstring(windows,2), L"windir=" + std::wstring(windows), L"SystemRoot=" + std::wstring(windows),
-                              L"TEMP=" + workspace, L"TMP=" + workspace}) {
+    // Windows initializes AppContainer profiles using well-known environment
+    // paths. Keep user state inside the private profile and sort the UTF-16
+    // environment block as required by CreateProcessW.
+    std::vector<std::wstring> variables = {
+        L"APPDATA=" + workspace, L"LOCALAPPDATA=" + workspace, L"USERPROFILE=" + workspace,
+        L"ComSpec=" + exe, L"PATH=" + std::wstring(system), L"SystemDrive=" + std::wstring(windows,2),
+        L"SystemRoot=" + std::wstring(windows), L"windir=" + std::wstring(windows),
+        L"TEMP=" + workspace, L"TMP=" + workspace
+    };
+    for (auto key : {L"ProgramData",L"ProgramFiles",L"ProgramFiles(x86)",L"ProgramW6432",L"PUBLIC",L"ALLUSERSPROFILE"}) {
+        wchar_t path[MAX_PATH];
+        DWORD n=GetEnvironmentVariableW(key,path,MAX_PATH);
+        if (n && n < MAX_PATH) variables.push_back(std::wstring(key)+L"="+path);
+    }
+    std::sort(variables.begin(), variables.end(), [](const std::wstring& a,const std::wstring& b){return _wcsicmp(a.c_str(),b.c_str())<0;});
+    for (const auto& entry : variables) {
         env.append(entry);
         env.push_back(0);
     }

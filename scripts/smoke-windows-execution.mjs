@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {createServer} from 'node:net';
 import {runSandbox,sandboxAvailable} from '../modules/sandbox.mjs';
 
 assert.equal(process.platform,'win32');
@@ -26,5 +27,20 @@ try {
   const overflow=await run('for /L %i in (1,1,100) do @echo abcdefghijk',{maxOutputBytes:32});
   assert.equal(overflow.outputTruncated,true);
   await assert.rejects(run('echo nope',{network:true}),/Networked/);
+  if(process.env.OMH_WINDOWS_TEST_PROBE){
+    const binary='"'+process.env.OMH_WINDOWS_TEST_PROBE+'"';
+    const identity=await run(binary+' identity');
+    assert.equal(identity.exitCode,0,identity.stderr);
+    assert.match(identity.stdout,/capability-free container inside job/);
+    const listener=createServer(socket=>socket.end());
+    await new Promise(ok=>listener.listen(0,'127.0.0.1',ok));
+    try{
+      const blocked=await run(binary+' network-'+listener.address().port);
+      assert.equal(blocked.exitCode,0,blocked.stderr);
+    }finally{await new Promise(ok=>listener.close(ok));}
+    const memory=await run('start "" /b '+binary+' memory & '+binary+' memory & '+binary+' hold');
+    assert.match(memory.stdout,/commit granted/);
+    assert.match(memory.stdout,/commit denied/);
+  }
   console.log('Verified isolated execution, private workspace persistence, host file denial, environment, exit, deadline, and output limit.');
 } finally {await rm(workspace,{recursive:true,force:true});}
