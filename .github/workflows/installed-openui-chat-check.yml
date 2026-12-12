@@ -113,7 +113,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles xdotool x11-apps x11-utils imagemagick tesseract-ocr
+          bash scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles xdotool x11-apps x11-utils imagemagick tesseract-ocr libsecret-tools
+          command -v secret-tool >/dev/null
           if test -f /etc/apparmor.d/bwrap-userns-restrict; then
             sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
           else

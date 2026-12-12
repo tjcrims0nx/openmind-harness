@@ -13,6 +13,7 @@ on:
       - feat/desktop-python-integration
     paths:
       - '.github/workflows/release-verification.yml'
+      - '.github/workflows/installed-openui-chat-check.yml'
       - 'desktop/**'
       - 'frontend-next/**'
       - 'lib/chat-file*'
