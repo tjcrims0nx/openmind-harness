@@ -13,6 +13,13 @@ def call(source):
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           timeout=20, check=False, env=env)
 
+# Match the installed app's startup gate before testing any other script.
+startup = call("print(42)\n")
+assert startup.returncode == 0 and startup.stdout.strip() == b"42" and not startup.stderr, (
+    "startup probe did not match", startup.returncode,
+    startup.stdout.strip() == b"42", len(startup.stdout), len(startup.stderr)
+)
+
 with tempfile.TemporaryDirectory(prefix="omh-wasi-") as directory:
     fixture = pathlib.Path(directory) / "host-only.txt"
     fixture.write_text("host-only", encoding="utf-8")

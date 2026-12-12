@@ -103,7 +103,11 @@ async function initializePython(){
    if(probe.stdout.trim()==='42'&&!probe.stderr){
     pythonBackend=execute;
     console.info('OMH_WINDOWS_PYTHON_READINESS=ready');
-   }else console.info('OMH_WINDOWS_PYTHON_READINESS=unexpected-probe-output');
+   }else console.info('OMH_WINDOWS_PYTHON_READINESS=unexpected-probe-output', JSON.stringify({
+    stdoutMatches:probe.stdout.trim()==='42',
+    stdoutBytes:Buffer.byteLength(probe.stdout),
+    stderrBytes:Buffer.byteLength(probe.stderr)
+   }));
   }catch(error){
    // Fixed categories only: no source, host paths or arbitrary process output.
    const code=error?.code;
