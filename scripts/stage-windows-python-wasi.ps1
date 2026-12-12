@@ -16,6 +16,7 @@ New-Item -ItemType Directory -Path $root,$target | Out-Null
 try {
   Fetch-Zip 'https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.13.17/python-3.13.17-wasi_sdk-24.zip' 'ceec2512d4bf2d2377a4791603e9879329c9b6aa0e7514a19ef827cdefe3b274' (Join-Path $root 'python')
   Fetch-Zip 'https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-x86_64-windows-c-api.zip' 'ac85fed2dc7cfed8daab447afc436968e1ac18028a03ae39fd4d33ebd4c4c06d' (Join-Path $root 'wasmtime')
+  Fetch-Zip 'https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-x86_64-windows.zip' 'b4bc72cdbf04e8feee4ea0c16f4bd83fc46ce2136b7c77c99a7c6534b771d12a' (Join-Path $root 'cli')
   $api = Join-Path $root 'wasmtime/wasmtime-v48.0.11-x86_64-windows-c-api'
   $python = Join-Path $root 'python'
   Copy-Item -LiteralPath (Join-Path $python 'lib') -Destination (Join-Path $target 'lib') -Recurse
@@ -23,6 +24,11 @@ try {
   Copy-Item -LiteralPath (Join-Path $api 'lib/wasmtime.dll') -Destination $target
   Copy-Item -LiteralPath (Join-Path $python 'LICENSE') -Destination (Join-Path $target 'PYTHON-LICENSE.txt')
   Copy-Item -LiteralPath (Join-Path $api 'LICENSE') -Destination (Join-Path $target 'WASMTIME-LICENSE.txt')
+  $compiler = Join-Path $root 'cli/wasmtime-v48.0.11-x86_64-windows/wasmtime.exe'
+  $image = Join-Path $root 'runtime.cwasm'
+  & $compiler compile --target x86_64-pc-windows-msvc -W fuel=1600000000 -o $image (Join-Path $target 'python.wasm')
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $image)) { throw 'Read-only CPython image compilation failed' }
+  '201 RCDATA "runtime.cwasm"' | Set-Content -LiteralPath (Join-Path $root 'runtime.rc') -Encoding ASCII
   $vs = Join-Path ${env:ProgramFiles} 'Microsoft Visual Studio/2022/Enterprise/VC/Auxiliary/Build/vcvars64.bat'
   if (-not (Test-Path -LiteralPath $vs)) { throw 'Windows C++ toolchain unavailable' }
   $compile = Join-Path $root 'compile.cmd'
@@ -30,7 +36,11 @@ try {
 @echo off
 call "$vs"
 if errorlevel 1 exit /b 1
-cl /nologo /std:c++17 /EHsc /W4 /WX /I"$api\include" "$desktop\native\python-wasi.cpp" "$api\lib\wasmtime.dll.lib" /Fe:"$target\python-wasi.exe" /Fo:"$root\python-wasi.obj"
+pushd "$root"
+rc /nologo /fo "runtime.res" "runtime.rc"
+if errorlevel 1 exit /b 1
+popd
+cl /nologo /std:c++17 /EHsc /W4 /WX /DOMH_WASI_EMBEDDED_IMAGE /I"$api\include" "$desktop\native\python-wasi.cpp" "$root\runtime.res" "$api\lib\wasmtime.dll.lib" /Fe:"$target\python-wasi.exe" /Fo:"$root\python-wasi.obj"
 if errorlevel 1 exit /b 1
 cl /nologo /std:c++17 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 "$desktop\native\python-wasi-job.cpp" /Fe:"$target\python-wasi-job.exe" /Fo:"$root\python-wasi-job.obj"
 exit /b %ERRORLEVEL%

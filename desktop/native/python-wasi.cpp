@@ -120,6 +120,7 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
     if (std::cin.bad() || !std::cin.eof() || source_size > kSource)
         return reject(2, "input exceeds limit or is unreadable");
 
+#ifndef OMH_WASI_EMBEDDED_IMAGE
     const auto module_size = fs::file_size(module_path);
     if (!module_size || module_size > kModule) return reject(2, "invalid module size");
     std::vector<uint8_t> module_bytes(static_cast<size_t>(module_size));
@@ -128,6 +129,8 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
             static_cast<std::streamsize>(module_bytes.size())) ||
         module_file.peek() != std::char_traits<char>::eof() || module_file.bad())
         return reject(2, "module unreadable or changed");
+
+#endif
 
     // Heap allocation avoids approaching the Windows process's default stack.
     // It outlives the store and any WASI callback invoked by the store.
@@ -145,11 +148,26 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
     Owned<wasm_engine_t, wasm_engine_delete> engine(wasm_engine_new_with_config(config), wasm_engine_delete);
     if (!engine) return reject(2, "engine unavailable");
     wasmtime_module_t* raw_module = nullptr;
-    Owned<wasmtime_error_t, wasmtime_error_delete> compile(
+#ifdef OMH_WASI_EMBEDDED_IMAGE
+    // Serialized Wasmtime code is executable native material. Only deserialize
+    // the image linked into this verified PE, never bytes from a caller's path.
+    const auto image = FindResourceW(nullptr, MAKEINTRESOURCEW(201), MAKEINTRESOURCEW(10));
+    if (!image) return reject(2, "sealed embedded image missing");
+    const auto loaded = LoadResource(nullptr, image);
+    const auto image_bytes = loaded ? static_cast<const uint8_t*>(LockResource(loaded)) : nullptr;
+    const DWORD image_size = SizeofResource(nullptr, image);
+    if (!image_bytes || !image_size || image_size > 128ULL * 1024 * 1024)
+        return reject(2, "sealed embedded image invalid");
+    Owned<wasmtime_error_t, wasmtime_error_delete> prepare(
+        wasmtime_module_deserialize(engine.get(), image_bytes, image_size, &raw_module),
+        wasmtime_error_delete);
+#else
+    Owned<wasmtime_error_t, wasmtime_error_delete> prepare(
         wasmtime_module_new(engine.get(), module_bytes.data(), module_bytes.size(), &raw_module),
         wasmtime_error_delete);
+#endif
     Owned<wasmtime_module_t, wasmtime_module_delete> module(raw_module, wasmtime_module_delete);
-    if (compile || !module) return reject(2, "runtime module compilation failed");
+    if (prepare || !module) return reject(2, "runtime module preparation failed");
 
     Owned<wasmtime_store_t, wasmtime_store_delete> store(wasmtime_store_new(engine.get(), nullptr, nullptr), wasmtime_store_delete);
     if (!store) return reject(2, "store unavailable");
