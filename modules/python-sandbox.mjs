@@ -11,6 +11,37 @@ const WALL_MS = 10_000;
 const BWRAP = '/usr/bin/bwrap';
 const PRLIMIT = '/usr/bin/prlimit';
 
+const args = Object.freeze([
+    '--as=536870912:536870912', '--cpu=5:5',
+    '--fsize=1048576:1048576', '--nofile=64:64', '--core=0:0',
+    '--', BWRAP,
+    '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session',
+    '--clearenv', '--setenv', 'PATH', '/usr/bin',
+    '--setenv', 'HOME', '/nonexistent', '--setenv', 'LANG', 'C.UTF-8',
+    '--ro-bind', '/usr', '/usr',
+    '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
+    '--symlink', 'usr/lib64', '/lib64',
+    '--dev', '/dev', '--proc', '/proc',
+    '--size', '16777216', '--tmpfs', '/tmp',
+    '--remount-ro', '/', '--chdir', '/tmp',
+    '--', '/usr/bin/python3', '-I', '-S', '-B', '-'
+]);
+
+// Fixed benign startup probe for CI; never accepts user code or documents.
+export function verifyPythonSandboxStartup() {
+  if (process.platform !== 'linux') throw new Error('Linux required');
+  const result = spawnSync(PRLIMIT, args, {
+    cwd: '/', env: { PATH: '/usr/bin', LANG: 'C.UTF-8' },
+    input: 'print(6)\n', encoding: 'utf8', timeout: 5000, maxBuffer: 8192,
+    shell: false
+  });
+  if (result.error || result.status !== 0 || result.stdout.trim() !== '6') {
+    throw new Error('Fixed sandbox startup probe failed: ' +
+      (result.error?.code || result.status || result.signal || 'unexpected output') +
+      '; stderr: ' + (result.stderr || '').slice(0, 2048));
+  }
+}
+
 export async function executeIsolatedPython(source, { signal } = {}) {
   if (process.platform !== 'linux') {
     throw new Error('Python sandbox unavailable on this platform');
@@ -35,21 +66,7 @@ export async function executeIsolatedPython(source, { signal } = {}) {
   // No host home, workspace, credentials, environment or network namespace.
   // Only the trusted system runtime is mounted, read-only. No host output
   // directory is writable. Results are bounded text, not filesystem paths.
-  const args = [
-    '--as=536870912:536870912', '--cpu=5:5',
-    '--fsize=1048576:1048576', '--nofile=64:64', '--core=0:0',
-    '--', BWRAP,
-    '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session',
-    '--clearenv', '--setenv', 'PATH', '/usr/bin',
-    '--setenv', 'HOME', '/nonexistent', '--setenv', 'LANG', 'C.UTF-8',
-    '--ro-bind', '/usr', '/usr',
-    '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
-    '--symlink', 'usr/lib64', '/lib64',
-    '--dev', '/dev', '--proc', '/proc',
-    '--size', '16777216', '--tmpfs', '/tmp',
-    '--remount-ro', '/', '--chdir', '/tmp',
-    '--', '/usr/bin/python3', '-I', '-S', '-B', '-'
-  ];
+
 
   return new Promise((resolve, reject) => {
     let child;
@@ -97,7 +114,7 @@ export async function executeIsolatedPython(source, { signal } = {}) {
       signal?.removeEventListener('abort', abort);
       if (failure) return reject(failure);
       if (code !== 0 || exitSignal) {
-        return reject(new Error('Isolated Python execution failed'));
+        return reject(new Error('Isolated Python execution failed (exit ' + String(code) + ', signal ' + String(exitSignal) + ')'));
       }
       resolve({ stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8') });
