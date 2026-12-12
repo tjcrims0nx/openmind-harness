@@ -185,7 +185,7 @@ GitHub Actions exercises the Windows AppContainer backend, Linux Bubblewrap and 
 3. Run the Linux smoke in a delegated unit using the wrapper above, or `node scripts/smoke-windows-execution.mjs` against a built Windows checkout.
 4. Supervise `node scripts/omh-launcher.mjs` with a local process manager. Check `worker.online` in dashboard state; if a lock remains after a crash, verify the process has exited before removing it. Never run multiple daemons against the same writable workspace.
 5. Use a dedicated backup procedure for `.omh` during downtime. Restore a consistent copy of the state files rather than copying while the daemon performs writes. The current JSON stores use local file locks, not a distributed database or multi-store atomic transaction.
-6. Monitor GitHub Actions jobs for module tests, Linux sandbox, Chromium, WebKit and Windows. Test actual provider credentials independently through the guarded Gemini workflow. Do not equate a fixture run with every remote provider being reachable.
+6. For a release candidate, dispatch `release-verification.yml` on its branch with `verify_live_installers=true`. The live checks use the Windows and Linux installers from that run after checksum and provenance verification. Monitor GitHub Actions jobs for module tests, Linux sandbox, Chromium, WebKit and Windows. Test actual provider credentials independently through the guarded Gemini workflow. Do not equate a fixture run with every remote provider being reachable.
 7. Keep access to the model-facing MCP bridge separate from the trusted CLI, and require operator review before any privileged automation. Retain state backups and redact logs before sharing.
 
 ## Remaining hardening
