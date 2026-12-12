@@ -71,18 +71,19 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.published_desktop_chat
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: 9e0ffc86889c30365be8d1a0805dec6aed382bb63247738aeacbda901201d4f8}
-          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: e42edf00e1f37d1d8bbe595a07646cfeaf0c54e59d27641e929b7c49d40ee520}
-          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: b87bea5ebddeeb3b2b9b2add7c3b0190a002ef8cc8d8ee3f3c45433546f110b0}
-          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: 93a63c04d49506452636f6c01ec9863aef96f2650920a1a607bc70a2b255bd4c}
-    name: Published Desktop Beta 1 ${{ matrix.format }}
+          - {os: ubuntu-24.04, format: deb, file: OMH-Desktop-0.1.0-linux-amd64.deb, sha256: f31a5f59dee5a9373035df66cf724fc82de4152b9b620b9cb7bdfc328fa37b95}
+          - {os: ubuntu-24.04, format: appimage, file: OMH-Desktop-0.1.0-linux-x86_64.AppImage, sha256: 2a9347f69977178ec8f49eacc0e6835a43cc778ca7f62de4601dfbc5d0808968}
+          - {os: windows-2022, format: nsis, file: OMH-Desktop-0.1.0-win-x64.exe, sha256: 1a5d015d7995a6b25b2d8f41d2cbafba38c611788a981183eb5e1e6e3b8dc356}
+          - {os: windows-2022, format: portable, file: OMH-Desktop-0.1.0-win-x64-portable.exe, sha256: 6797ec43e14829c104e74480b9679d803ef77683ef12408db92a89c2aa52740e}
+    name: Published Desktop Beta 3 ${{ matrix.format }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       PACKAGE: ${{ matrix.file }}
-      RELEASE: desktop-v0.1.0-beta.1
+      RELEASE: desktop-v0.1.0-beta.3.1
     steps:
       - uses: actions/checkout@v5
         with:
@@ -96,6 +97,9 @@ jobs:
           set -eu
           gh release download "$RELEASE" --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE"
           printf '%s  %s\n' "$SHA256" "$PACKAGE" | sha256sum --check
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -103,7 +107,7 @@ jobs:
       - name: Install Linux DEB
         if: matrix.format == 'deb'
         run: |
-          bash scripts/ci-ubuntu-install.sh xvfb xauth "./$PACKAGE"
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./$PACKAGE"
           echo "OMH_TEST_APP=/usr/bin/openmind-harness-desktop" >> "$GITHUB_ENV"
       - name: Prepare Linux AppImage
         if: matrix.format == 'appimage'
@@ -114,7 +118,7 @@ jobs:
       - name: Install Windows NSIS
         if: matrix.format == 'nsis'
         run: |
-          $target = Join-Path $env:RUNNER_TEMP 'omh-native-beta1'
+          $target = Join-Path $env:RUNNER_TEMP 'omh-native-beta3'
           if ((Start-Process ".\$env:PACKAGE" -ArgumentList "/S /D=$target" -Wait -PassThru).ExitCode -ne 0) { throw 'Install failed' }
           "OMH_TEST_APP=$target\OpenMind Harness.exe" >> $env:GITHUB_ENV
       - name: Select published Windows portable launcher
@@ -129,24 +133,29 @@ jobs:
           else
             python desktop/smoke-installed.py "$OMH_TEST_APP" evidence --check-controls
           fi
-      - name: Verify installed Desktop Beta 1 live Gemini chat
+      - name: Verify installed Desktop Beta 3 live Gemini chat and durable restart
         if: matrix.format == 'deb' || matrix.format == 'nsis'
         shell: bash
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OMH_LIVE_CHAT_PROVIDER: gemini
+          OMH_TEST_CHAT_MODE: live
+          OMH_TEST_COMMIT: e698bdf7c60ceec6684ee86bcf16f288d15d8487
+          OMH_TEST_PACKAGE_SHA256: ${{ matrix.sha256 }}
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-published-live
         run: |
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
           export NODE_PATH="$RUNNER_TEMP/driver/node_modules"
           if [[ "$RUNNER_OS" == Linux ]]; then
-            xvfb-run -a node scripts/smoke-published-chat.cjs --openui
+            dbus-run-session -- bash -c 'set -e; printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock; xvfb-run -a node scripts/smoke-installed-openui-chat.cjs'
           else
-            node scripts/smoke-published-chat.cjs --openui
+            node scripts/smoke-installed-openui-chat.cjs
           fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: published-desktop-beta1-${{ matrix.format }}
+          name: published-desktop-beta3-${{ matrix.format }}
           path: |
             evidence/*.png
-            ${{ runner.temp }}/omh-desktop-restart.png
+            ${{ runner.temp }}/omh-published-live/
           if-no-files-found: warn

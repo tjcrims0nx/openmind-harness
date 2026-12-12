@@ -3,7 +3,7 @@
 <p align="center"><a href="#-downloads">Download for Windows or Linux</a> · <a href="#-quick-start">Get started</a> · <a href="#-docs--links">Read the docs</a></p>
 
 <p align="center">
-  <img src="docs/images/omh-openui-desktop.png" alt="OpenMind Harness desktop OpenUI chat with provider selection, Settings, Schedules, and Skills" width="100%">
+  <img src="docs/images/omh-openui-desktop.png" alt="Installed OpenMind Harness desktop streaming a reply, with a purple assistant orb and black chrome composer" width="100%">
 </p>
 
 ## ⚡ Overview
@@ -16,25 +16,25 @@ Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace ho
 
 ## 📥 Downloads
 
-**Desktop Beta 2** is a Windows and Linux prerelease. Test it before relying on it for important work.
+**Desktop Beta 3 (UI update)** includes the animated chat workspace, native Settings, and CSV analysis on Windows and Linux.
 
 | Platform | Installer | Portable | SHA-256 |
 | --- | --- | --- | --- |
-| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/SHA256SUMS-win.txt) |
-| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.2/SHA256SUMS-linux.txt) |
+| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-win.txt) |
+| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-linux.txt) |
 
 ✅ GitHub build provenance verified · Installers unsigned.
 
-[Beta 2 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.2) · [Beta 1 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.1)
+[Beta 3 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
 ### Verify your download
 
-Compare the SHA-256 of your file with the matching line in the **Beta 2** manifest above. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux, followed by the filename. Stop if the hashes differ.
+Compare the SHA-256 of your file with the matching line in the **Beta 3** manifest above. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux, followed by the filename. Stop if the hashes differ.
 
 With GitHub CLI, run the following with the installer filename in place of `YOUR_FILE`. Repeat with your platform's manifest filename:
 
 ```sh
-gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest efddb429b0699cef71b66c054f68bb1566e195d9
+gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest e698bdf7c60ceec6684ee86bcf16f288d15d8487
 ```
 
 An attestation links the file to the GitHub build. It does not provide a Windows or Linux publisher signature.
@@ -45,7 +45,7 @@ An attestation links the file to the GitHub build. It does not provide a Windows
 2. **Configure a provider before launching.** Set its API key in the desktop process environment. For local chat, start Ollama and set `OMH_OLLAMA_MODEL` to a model you've installed. The desktop package does not bundle a model or Ollama.
 3. **Open Chat and pick your provider.** No ChatGPT sign-in is required. Optionally enable encrypted chat saving in Settings.
 
-Upgrading from Desktop Beta 1? Quit OMH first and keep your existing profile and workspace. In-place upgrades were tested on the Windows NSIS and Linux DEB installers.
+When upgrading, quit OMH first and keep your existing profile and workspace.
 
 ## 🌐 Providers
 
@@ -67,11 +67,11 @@ Set up the optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/RE
 
 The desktop app uses a single OpenUI workspace inside Electron. The local dashboard binds to loopback, chat saving requires opt-in, and the retired `/classic` route is not served.
 
-[Release verification and native MCP](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48717285693) · [Live chat on the exact installers](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48717856490) · [Native upgrade tests](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48718985388)
+[Beta 3 release verification, native MCP and installed live chat](https://github.com/tjcrims0nx/openmind-harness/actions/runs/48983331879)
 
 ## Mobile previews
 
-These are separate builds, not part of Desktop Beta 2.
+These are separate builds, not part of Desktop Beta 3.
 
 - **iOS / iPadOS:** [Unsigned IPA](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets). Requires your own signing to sideload.
 - **Android 8+:** [OMH-Droid alpha APK and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This is a debug-signed preview.
