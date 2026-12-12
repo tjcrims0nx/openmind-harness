@@ -27,7 +27,8 @@ async function main(){
    stream?.on('data',chunk=>{
     pending+=chunk.toString();
     for(const line of pending.split(/\r?\n/).slice(0,-1)){
-     if(/^OMH_WINDOWS_PYTHON_READINESS=[A-Za-z0-9_-]+(?: child-exit=\d+)?(?: stage=[A-Za-z-]+)?$/.test(line))console.log(line);
+     const probeCounts=/^OMH_WINDOWS_PYTHON_READINESS=unexpected-probe-output \{"stdoutMatches":(?:true|false),"stdoutBytes":\d{1,6},"stderrBytes":\d{1,6}\}$/;
+     if(/^OMH_WINDOWS_PYTHON_READINESS=[A-Za-z0-9_-]+(?: child-exit=\d+)?(?: stage=[A-Za-z-]+)?$/.test(line)||probeCounts.test(line))console.log(line);
     }
     pending=pending.split(/\r?\n/).at(-1).slice(-300);
    });
