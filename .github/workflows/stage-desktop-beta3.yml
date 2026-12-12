@@ -1,0 +1,47 @@
+name: Stage verified Desktop Beta 3
+on:
+  push:
+    branches: [release/stage-desktop-beta3-62baa60]
+    paths: ['.github/workflows/stage-desktop-beta3.yml']
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_SHA: 62baa60a482e3badb4a3380413e535eea57ae03e
+      TAG: desktop-v0.1.0-beta.3
+    steps:
+      - name: Require the verified build and an empty Beta 3 draft
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/48980193964" |
+            jq -e --arg sha "$BUILD_SHA" '.head_sha == $sha and .head_branch == "main" and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/releases/479517491" |
+            jq -e --arg tag "$TAG" --arg sha "$BUILD_SHA" '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length == 0)'
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: '16619183082,16618874550'
+          run-id: 48980193964
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Upload packages with their original checksum manifests
+        run: |
+          set -euo pipefail
+          mkdir assets
+          for platform in win linux; do
+            source="verified/omh-desktop-$platform"
+            cp "$source/SHA256SUMS.txt" "assets/SHA256SUMS-$platform.txt"
+          done
+          cd assets
+          sha256sum --check <<'SUMS'
+          942f02799171113cd89e5c9642a405b28e73788cab4a692613835bfd0585f688  SHA256SUMS-win.txt
+          3e0778d1412c5c0d2314edc6bac6b764841e1d4bfc0b7735ff807200b16e77e1  SHA256SUMS-linux.txt
+          SUMS
+          cp ../verified/omh-desktop-win/OMH-Desktop-0.1.0-win-x64{,-portable}.exe .
+          cp ../verified/omh-desktop-linux/OMH-Desktop-0.1.0-linux-{amd64.deb,x86_64.AppImage} .
+          sha256sum --check SHA256SUMS-{win,linux}.txt
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" OMH-Desktop-* SHA256SUMS-*.txt
