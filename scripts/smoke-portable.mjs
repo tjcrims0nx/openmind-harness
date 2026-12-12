@@ -51,6 +51,9 @@ async function checkPackagedDashboard(){
 try{
  await run(process.execPath,[join(root,'scripts','package-portable.mjs'),target],{cwd:root});
  await checkPackagedDashboard();
+ if(target==='win32'&&process.platform==='win32'){
+  await run(process.execPath,[join(root,'scripts','smoke-windows-execution.mjs'),join(out,'modules','sandbox.mjs')]);
+ }
  const script=join(out,'scripts','omh-runtime.mjs');
  const status=JSON.parse(await run(process.execPath,[script,'status']));
  if(status.workspace!==work)throw Error('Workspace not isolated');

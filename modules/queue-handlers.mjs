@@ -75,7 +75,7 @@ export function makeHandlers(workspace,{stateDir,nativeAgentHost}={}){
     if(signal?.aborted&&error===signal.reason)status='cancelled';
     throw error;
    }finally{await audit.record('sandbox.finished',{...fields,status});}
-  },{cancellable:true}),
+  },{cancellable:true,executionScope:root}),
   'agent.run':Object.assign(async (input,{signal,task,recordEffect}={})=>{
    policy.require('agent.run',{approved:input.approved});
    if(input.engine==='native'){

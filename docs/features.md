@@ -8,7 +8,8 @@ OMH Desktop uses a single OpenUI workspace and an independent native Node.js run
 - Bounded Gemini retry before streaming; separate CI-only retries for verified 503 interruptions, without replaying real user conversations.
 - Local task queues, workflows, schedules, scoped memory and reviewed skills.
 - Administrator-authorized read-only evidence MCP with strict argument validation and audited calls.
-- Linux Bubblewrap isolation where verified; unsupported sandbox execution fails closed.
+- Operator-approved sandbox tasks on Windows x64 and Linux, with process-tree quotas and a checkpointed execution journal.
+- Local OpenUI CSV analysis with column statistics and a completeness chart.
 
 Candidate scope: [PR #91](https://github.com/tjcrims0nx/openmind-harness/pull/91), with historical verification at `907ce8c` and subsequent privacy integration at `9fc5316`. Windows NSIS and Linux DEB installed live Gemini tests passed; other providers and mobile/macOS are not proven by these results. The latest candidate is not a published release.
 

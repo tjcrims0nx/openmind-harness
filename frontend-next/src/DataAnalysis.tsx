@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {Table,TableBody,TableCell,TableHead,TableHeader,TableRow} from '@openuidev/react-ui';
+import {BarChart,Table,TableBody,TableCell,TableHead,TableHeader,TableRow} from '@openuidev/react-ui';
 
 type Column={name:string;type:'number'|'text'|'empty';present:number;missing:number;min?:number;mean?:number;max?:number};
 type Analysis={rows:number;columns:Column[]};
@@ -31,6 +31,18 @@ export function DataAnalysis(){
  return <section className="runtime-list analysis" aria-label="Data analysis">
   <h2>Data analysis</h2>
   <form onSubmit={e=>{e.preventDefault();void analyze();}}>
+   <label htmlFor="csv-file">Open CSV file</label>
+   <input id="csv-file" type="file" accept=".csv,text/csv" disabled={busy} onChange={async e=>{
+    const file=e.currentTarget.files?.[0];
+    e.currentTarget.value='';
+    if(!file)return;
+    setResult(null);setError('');setCsv('');
+    if(file.size>65536){setError('Choose a CSV file up to 64 KiB.');return;}
+    setBusy(true);
+    try{setCsv(new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()));}
+    catch{setError('Could not read this file as UTF-8 CSV.');}
+    finally{setBusy(false);}
+   }}/>
    <label htmlFor="csv-data">CSV data</label>
    <textarea id="csv-data" rows={4} maxLength={65536} disabled={busy} value={csv} placeholder={'Region,Revenue\nEast,120\nWest,150'} onChange={e=>{setCsv(e.target.value);setResult(null);setError('');}}/>
    <p>The local runtime accepts up to 64 KiB, 2,000 rows, and 24 columns. Include a header row.</p>
@@ -38,6 +50,10 @@ export function DataAnalysis(){
   </form>
   {error&&<p role="alert">{error}</p>}
   {result&&<><p role="status">{result.rows} rows · {result.columns.length} columns</p>
+   <figure className="analysis-chart"><figcaption>Column completeness</figcaption>
+    <BarChart data={result.columns.map(c=>({Column:c.name,Present:c.present,Missing:c.missing}))} categoryKey="Column" variant="stacked" height={180}
+     customPalette={['#aa7cff','#59c9d4']} showYAxis isAnimationActive={!window.matchMedia('(prefers-reduced-motion: reduce)').matches}/>
+   </figure>
    <Table aria-label="Column statistics" containerStyle={{maxWidth:'100%',overflowX:'auto'}}><TableHeader><TableRow>
     {['Column','Type','Present','Missing','Min','Mean','Max'].map(label=><TableHead key={label} scope="col">{label}</TableHead>)}
    </TableRow></TableHeader><TableBody>{result.columns.map(c=><TableRow key={c.name}>

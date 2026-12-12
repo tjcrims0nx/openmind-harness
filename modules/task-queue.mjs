@@ -1,6 +1,7 @@
 /** Durable, single-executor-per-task queue with atomic file locks. */
 import {readFile,writeFile,rename,mkdir,open,rm,stat} from 'node:fs/promises';
-import {dirname,basename} from 'node:path';
+import {TraceJournal} from './trace-journal.mjs';
+import {dirname,basename,join,resolve} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {quarantineCorruptFile,isCorruptStateError,operationalReadError,isProcessAlive} from './state-recovery.mjs';
@@ -14,14 +15,14 @@ const ABANDONED_MS=60*60*1000;
 const CANCELLATION_POLL_MS=250;
 const DEFAULT_MAX_ATTEMPTS=3;
 // Bind the operator's decision to the task, its exact input, and one attempt.
-function executionBinding(task){
- return createHash('sha256').update(JSON.stringify([task.id,task.kind,task.attempts,task.input])).digest('hex');
+function executionBinding(task,scope){
+ return createHash('sha256').update(JSON.stringify([scope,task.id,task.kind,task.attempts,task.input])).digest('hex');
 }
 export class TaskQueue {
  constructor(file,handlers={},{leaseRefreshMs=60000}={}){
   if(typeof file!=='string'||!file)throw TypeError('File required');
   if(!Number.isInteger(leaseRefreshMs)||leaseRefreshMs<1)throw TypeError('Invalid lease refresh interval');
-  this.file=file;this.handlers=handlers;this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];this.recovered=false;this.quarantined=null;
+  this.file=file;this.handlers=handlers;this.executionScope=handlers['sandbox.exec']?.executionScope??resolve(dirname(file));this.leaseRefreshMs=leaseRefreshMs;this.tasks=[];this.recovered=false;this.quarantined=null;
  }
  // Read assuming the caller holds the queue lock. Only a parse/shape
  // failure is corruption (quarantine, start empty); any other read error
@@ -199,13 +200,15 @@ export class TaskQueue {
   return this.#locked(async()=>{
    const t=this.tasks.find(t=>t.id===id&&t.kind==='sandbox.exec'&&t.status==='queued');
    if(!t)throw Error('Queued execution required');
-   return {id:t.id,input:structuredClone(t.input),attempt:t.attempts+1,binding:executionBinding(t)};
+   return {id:t.id,workspace:this.executionScope,input:structuredClone(t.input),attempt:t.attempts+1,binding:executionBinding(t,this.executionScope)};
   });
  }
  async approveExecution(id,binding){
   return this.#locked(async()=>{
    const t=this.tasks.find(t=>t.id===id&&t.kind==='sandbox.exec'&&t.status==='queued');
-   if(!t||binding!==executionBinding(t))throw Error('Execution approval does not match the queued attempt');
+   if(!t||binding!==executionBinding(t,this.executionScope))throw Error('Execution approval does not match the queued attempt');
+   const audit=new TraceJournal(join(dirname(this.file),'execution.jsonl'),{enabled:true,checkpointed:true});
+   await audit.record('sandbox.approved',{id:t.id,attempt:t.attempts+1,binding});
    t.executionGrant=binding;
    await this.#persist();
    return {id,approved:true};
@@ -241,7 +244,7 @@ export class TaskQueue {
    if(changed)await this.#persist();
    const completed=new Set(this.tasks.filter(t=>t.status==='completed').map(t=>t.id));
    const t=this.tasks.find(x=>(id===undefined||x.id===id)&&x.status==='queued'&&
-    (x.kind!=='sandbox.exec'||x.executionGrant===executionBinding(x))&&
+    (x.kind!=='sandbox.exec'||x.executionGrant===executionBinding(x,this.executionScope))&&
     (x.dependsOn===undefined||completed.has(x.dependsOn)));
    if(!t)return null;
    // Consume the approval when claiming the task, in the same locked

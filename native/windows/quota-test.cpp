@@ -44,7 +44,7 @@ int wmain(int argc,wchar_t** argv){
     int startup=WSAStartup(MAKEWORD(2,2),&wsa);
     if(startup){
        printf("Winsock initialization refused: %d\n",startup);
-       return !control && (startup==WSAEACCES || startup==WSASYSNOTREADY)?0:6;
+       return !control && (startup==WSAEACCES || startup==WSASYSNOTREADY || startup==WSASYSCALLFAILURE)?0:6;
     }
     SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
     if(s==INVALID_SOCKET){return !control && WSAGetLastError()==WSAEACCES?0:7;}

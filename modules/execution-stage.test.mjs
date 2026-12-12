@@ -27,7 +27,10 @@ test('one operator grant binds the exact sandbox input, survives reopening, and 
  await writeFile(file,JSON.stringify(changed));
  await assert.rejects(queue.approveExecution(submitted.id,review.binding),/does not match/);
  const updated=await queue.reviewExecution(submitted.id);
+ const other=new TaskQueue(file,{'sandbox.exec':Object.assign(async()=>assert.fail(),{executionScope:join(tmpdir(),'other-workspace')})});
+ await assert.rejects(other.approveExecution(submitted.id,updated.binding),/does not match/);
  await queue.approveExecution(submitted.id,updated.binding);
+ assert.equal(await other.runNext(),null,'a daemon pointed at another workspace cannot spend the grant');
  const replacement=new TaskQueue(file,handlers);
  assert.equal((await replacement.runNext()).status,'failed');
  await replacement.retry(submitted.id);
