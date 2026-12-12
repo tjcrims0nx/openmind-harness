@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {copyFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
 import {createServer} from 'node:net';
 import {runSandbox,sandboxAvailable} from '../modules/sandbox.mjs';
 
@@ -35,8 +36,21 @@ try {
     // The acceptance executable is ordinary input in this disposable
     // workspace, independent of the CI account's source-directory ACLs.
     await copyFile(process.env.OMH_WINDOWS_TEST_PROBE,join(profile,'probe.exe'));
-    const binary='probe.exe';
+    // A file copied by the elevated CI account can inherit a directory ACL
+    // that allows data reads but not execution. Grant RX on this single test
+    // executable to the restricted package token and ordinary user groups.
+    const fixture=join(profile,'probe.exe');
+    execFileSync('icacls.exe',[fixture,'/grant','*S-1-1-0:RX','*S-1-15-2-2:RX','*S-1-15-2-1:RX']);
+    const binary='.\\probe.exe';
+    const systemTool=await run('whoami.exe /user');
+    console.log('Inbox child exit:',systemTool.exitCode,'diagnostic:',systemTool.stderr.trim());
+
     const identity=await run(binary+' identity');
+    if(identity.exitCode!==0){
+      console.log('Fixture ACL',execFileSync('icacls.exe',[fixture],{encoding:'utf8'}));
+      const absolute=await run('"'+process.env.OMH_WINDOWS_TEST_PROBE+'" identity');
+      console.log('Independently installed fixture exit:',absolute.exitCode,'diagnostic:',absolute.stderr.trim());
+    }
     assert.equal(identity.exitCode,0,identity.stderr);
     assert.match(identity.stdout,/capability-free container inside job/);
     const listener=createServer(socket=>socket.end());
