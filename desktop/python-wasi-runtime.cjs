@@ -82,8 +82,13 @@ function windowsPython(root,manifestPath){
     signal?.removeEventListener('abort',abort);
     clearTimeout(timer);
     if(failure)reject(failure);
-    else if(code!==0)reject(Object.assign(Error('Python execution failed'),{code:
-     code===124?'PYTHON_TIMEOUT':code===4||code===125?'PYTHON_LIMIT':'PYTHON_FAILED'}));
+    else if(code!==0){
+     const message=Buffer.concat(err).toString('utf8');
+     const fixedStage=/^Python Windows host job: (pipe duplication|create supervised host|host job membership not verified|expected redirected standard pipes|set host job resource limits|query host exit|supervised host did not report a valid exit)(?: \([0-9]{1,10}\))?(?:\r?\n|$)/m.exec(message)?.[1];
+     reject(Object.assign(Error('Python execution failed'),{code:
+      code===124?'PYTHON_TIMEOUT':code===4||code===125?'PYTHON_LIMIT':'PYTHON_FAILED',
+      childStatus:code,childStage:fixedStage?.replace(/ /g,'-')}));
+    }
     else resolve({stdout:Buffer.concat(out).toString('utf8'),stderr:Buffer.concat(err).toString('utf8')});
    });
    child.stdin.end(source,'utf8');

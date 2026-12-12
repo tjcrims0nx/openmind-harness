@@ -22,12 +22,39 @@ async function main(){
   await writeFile(fixture,'host-only',{mode:0o600,flag:'wx'});
   app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,
    args:['--disable-gpu','--user-data-dir='+profile,...(process.platform==='linux'?['--password-store=gnome-libsecret']:[])],timeout:45000});
+  for(const stream of [app.process().stdout,app.process().stderr]){
+   let pending='';
+   stream?.on('data',chunk=>{
+    pending+=chunk.toString();
+    for(const line of pending.split(/\r?\n/).slice(0,-1)){
+     if(/^OMH_WINDOWS_PYTHON_READINESS=[A-Za-z0-9_-]+(?: child-exit=\d+)?(?: stage=[A-Za-z-]+)?$/.test(line))console.log(line);
+    }
+    pending=pending.split(/\r?\n/).at(-1).slice(-300);
+   });
+  }
   const page=await app.firstWindow();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   const panel=page.getByRole('region',{name:'Local Python analysis',exact:true});
   const code=panel.getByRole('textbox',{name:'Python code'});
   const run=panel.getByRole('button',{name:'Review and run Python'});
   const journal=join(profile,'python-run-audit','python-audit.json');
+  stage('verify-local-python-panel-ready');
+  const readiness=await page.evaluate(async()=>{
+   const api=window.omhDesktopPython;
+   return {api:typeof api?.available==='function',available:api?await api.available():false};
+  });
+  console.log('OMH_INSTALLED_PYTHON_READINESS='+JSON.stringify(readiness));
+  if(!readiness.available&&process.platform==='win32'){
+   const facts=await app.evaluate(({app,safeStorage})=>{
+    const {existsSync}=process.getBuiltinModule('node:fs');
+    const {join}=process.getBuiltinModule('node:path');
+    return {packaged:app.isPackaged,secureStorage:safeStorage.isEncryptionAvailable(),
+     manifest:existsSync(join(process.resourcesPath,'app.asar','python-wasi-manifest.json')),
+     job:existsSync(join(process.resourcesPath,'python-wasi-runtime','python-wasi-job.exe'))};
+   });
+   console.log('OMH_INSTALLED_PYTHON_PACKAGE='+JSON.stringify(facts));
+  }
+  assert.deepEqual(readiness,{api:true,available:true});
   stage('native-consent-cancel');
   await code.fill('print("cancelled code must not run")');
   await run.click();

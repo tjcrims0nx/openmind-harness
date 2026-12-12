@@ -100,8 +100,19 @@ async function initializePython(){
   try{
    const execute=windowsPython(join(process.resourcesPath,'python-wasi-runtime'),join(__dirname,'python-wasi-manifest.json'));
    const probe=await execute('print(42)\n');
-   if(probe.stdout.trim()==='42'&&!probe.stderr)pythonBackend=execute;
-  }catch{ /* unavailable remains false */ }
+   if(probe.stdout.trim()==='42'&&!probe.stderr){
+    pythonBackend=execute;
+    console.info('OMH_WINDOWS_PYTHON_READINESS=ready');
+   }else console.info('OMH_WINDOWS_PYTHON_READINESS=unexpected-probe-output');
+  }catch(error){
+   // Fixed categories only: no source, host paths or arbitrary process output.
+   const code=error?.code;
+   const kind=['ENOENT','ENOTDIR','EACCES','EPERM','PYTHON_TIMEOUT','PYTHON_LIMIT','PYTHON_START','PYTHON_FAILED'].includes(code)?code:
+    error?.message==='WASI runtime verification failed'?'bundle-inventory-mismatch':'bundle-or-probe-error';
+   const childStatus=Number.isSafeInteger(error?.childStatus)?' child-exit='+error.childStatus:'';
+   const childStage=typeof error?.childStage==='string'?' stage='+error.childStage:'';
+   console.info('OMH_WINDOWS_PYTHON_READINESS='+kind+childStatus+childStage);
+  }
   return;
  }
  if(process.platform!=='linux')return;
