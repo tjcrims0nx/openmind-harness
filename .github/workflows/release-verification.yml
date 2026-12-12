@@ -7,9 +7,17 @@ on:
         type: boolean
         default: false
   push:
-    branches: [fix/issue-21-single-workspace]
+    branches:
+      - fix/issue-21-single-workspace
+      - feat/chat-file-attachments
     paths:
       - '.github/workflows/release-verification.yml'
+      - 'desktop/**'
+      - 'frontend-next/**'
+      - 'lib/chat-file*'
+      - 'lib/omh-chat.mjs'
+      - 'modules/chat-files.test.mjs'
+      - 'scripts/smoke-installed-openui-chat.cjs'
   pull_request:
     paths:
       - '.github/workflows/**'
@@ -41,22 +49,22 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
   runtime:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/omh-modules.yml
   packages:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/portable-packages.yml
   desktop:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/desktop-packages.yml
   frontend:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/openui-frontend.yml
   installers:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/installer-test.yml
   provider:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/fix/issue-21-single-workspace') || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || github.ref == 'refs/heads/feat/chat-file-attachments')) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/gemini-connectivity.yml
     with:
       include_live: false
@@ -137,14 +145,14 @@ jobs:
         run: echo "Verified release candidate \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
 
   installed-formats:
-    if: github.event_name == 'workflow_dispatch' && inputs.verify_live_installers
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && github.ref == 'refs/heads/feat/chat-file-attachments')
     needs: desktop
     uses: ./.github/workflows/installed-stream.yml
     with:
       use_caller_packages: true
 
   installed-live:
-    if: github.event_name == 'workflow_dispatch' && inputs.verify_live_installers
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && github.ref == 'refs/heads/feat/chat-file-attachments')
     needs: [verify, installed-formats]
     uses: ./.github/workflows/installed-openui-chat-check.yml
     with:

@@ -5,6 +5,9 @@ import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
+import {FileTools,FileChips} from './FileTools';
+import {ReplyDownloads} from './ReplyDownloads';
+import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
@@ -69,6 +72,11 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const [busy,setBusy]=useState(false);
+ const [files,setFiles]=useState<LocalFile[]>([]);
+ const [fileError,setFileError]=useState('');
+ const [readingFiles,setReadingFiles]=useState(false);
+ const [fileSession,setFileSession]=useState(0);
+ function resetFiles(){setFiles([]);setFileError('');setFileSession(n=>n+1);}
  const [waitingForReply,setWaitingForReply]=useState(false);
  const latestAssistant=nativeDesign&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
  useLayoutEffect(()=>{
@@ -76,7 +84,8 @@ export function App(){
   // Keep the last stable transcript and pre-send draft during an in-flight
   // request. A renderer restart never resubmits a provider request.
   if(!checkpoint||!privacy||busy)return;
-  try{setCheckpointError(!checkpoint.write({providerId,draft,history},privacy.revision));}
+  try{setCheckpointError(!checkpoint.write({providerId,draft,history:history.map(({attachments,...m})=>attachments?.length?
+   {...m,content:(m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']').trim()}:m)},privacy.revision));}
   catch{setCheckpointError(true);}
  },[providerId,draft,history,busy,privacy?.revision]);
  const [privacyError,setPrivacyError]=useState(false);
@@ -116,6 +125,7 @@ export function App(){
   }
   if(method==='POST'){
    headers['Content-Type']='application/json';
+   if((body as ReturnType<typeof chatRequest>)?.messages.some(m=>'attachments' in m))headers['X-OMH-Attachments']='1';
    if(local){
     const session=await fetch('/api/session',{signal});
     if(!session.ok)throw new Error('Local session is not available.');
@@ -168,10 +178,23 @@ export function App(){
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
-  if(!content||!selected||busy)return;
+  if((!content&&!files.length)||!selected||busy||readingFiles)return;
   followReply.current=true;
   const requestedProvider=selected.id;
-  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
+  // Retain file contents in bounded conversation memory. Disk checkpoints keep names only.
+  let held=files.reduce((n,f)=>n+Math.max(f.original.size,f.size),0),heldCount=files.length;
+  const prior=history.slice();
+  for(let i=prior.length-1;i>=0;i--){
+   const m=prior[i];if(!m.attachments)continue;
+   held+=m.attachments.reduce((n,f)=>n+Math.max(f.original.size,f.size),0);heldCount+=m.attachments.length;
+   if(i<prior.length-15||held>limits.bytes||heldCount>limits.files){
+    const {attachments,...rest}=m;
+    prior[i]={...rest,content:m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']'};
+   }
+  }
+  const user:TranscriptMessage={role:'user',content,...(files.length?{attachments:files}:{})};
+  const input=[...prior,user];
+  setFileError('');setFiles([]);
   setBusy(true);
   if(nativeDesign)setWaitingForReply(true);
   setDraft('');
@@ -190,12 +213,12 @@ export function App(){
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
    if(partialText && !controller.signal.aborted){
-    setHistory([...history,{role:'user' as const,content,incomplete:true},
+    setHistory([...prior,{...user,incomplete:true},
      {role:'assistant' as const,content:partialText,incomplete:true}]);
    }else{
     setHistory(history);
    }
-   setDraft(current=>current || content);
+   setDraft(current=>current || content);setFiles(files);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);if(nativeDesign)setWaitingForReply(false);abort.current=null;}
  }
@@ -207,7 +230,7 @@ export function App(){
  function connectWorkspace(){
   const nextToken=tokenDraft.trim();
   if(!local && nextToken!==token){
-   setProviders([]);
+   resetFiles();setHistory([]);setDraft('');setProviders([]);
    setProviderId('');
    setToken(nextToken);
   }else{
@@ -222,7 +245,7 @@ export function App(){
   try{
    const result=api.changePrivacy(action,id,privacy.revision);
    if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
-   setPrivacy(result.privacy);
+   resetFiles();setPrivacy(result.privacy);
    setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
    setPrivacyRequest(null);setPrivacyError(false);
    if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
@@ -231,11 +254,11 @@ export function App(){
  }
  function changeProvider(id:string){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
+  resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  setHistory([]);setDraft('');setNotice('New conversation.');
+  resetFiles();setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
@@ -340,7 +363,9 @@ export function App(){
         {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
-       <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments}/>}
+       {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}
      {busy&&nativeDesign&&waitingForReply&&<div className="messages">
       <div className="message assistant assistant-waiting" role="status">
@@ -353,14 +378,16 @@ export function App(){
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
      <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
+       {files.length>0&&<FileChips files={files} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
+       {fileError&&<p role="alert" className="attachment-error">{fileError}</p>}
        <div className={nativeDesign?'liquid-compose-input':undefined}>
         {nativeDesign&&<ChatOrb variant="black"/>}
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
+       <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
+       <button type="submit" disabled={!selected||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}

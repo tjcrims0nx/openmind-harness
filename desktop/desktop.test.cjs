@@ -94,13 +94,25 @@ function checkpointHarness(t,decryptString){
  const messages=[];
  const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){},exit(){}};
  const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
+ const handlers=new Map();
+ const ipcMain={on(){},handle(channel,callback){
+  assert.equal(handlers.has(channel),false,'duplicate IPC handler: '+channel);
+  handlers.set(channel,callback);
+ }};
  const context=vm.createContext({
-  require:name=>name==='electron'?{app,ipcMain:{on(){}},safeStorage}:require(name),
+  require:name=>name==='electron'?{app,ipcMain,safeStorage}:require(name),
   process,Buffer,console:{error:message=>messages.push(message)},setTimeout:callback=>queueMicrotask(callback)
  });
  vm.runInContext(main,context);
- return {context,file,messages,app};
+ return {context,file,messages,app,handlers};
 }
+
+test('camera IPC is registered but refuses an unauthorized sender',async t=>{
+ const {handlers}=checkpointHarness(t,()=>{throw Error('unexpected checkpoint access');});
+ const request=handlers.get('omh:request-camera');
+ assert.equal(typeof request,'function');
+ assert.equal(await request({senderFrame:{},sender:{}}),false);
+});
 
 test('startup retries temporary decryption failure before loading the saved conversation',async t=>{
  const active={providerId:'ollama',draft:'saved draft',history:[]};

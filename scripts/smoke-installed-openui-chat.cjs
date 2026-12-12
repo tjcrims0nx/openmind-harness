@@ -11,6 +11,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { verifyProductionArchive } = require('../desktop/production-archive.cjs');
 const { stageWindowsRecoveryApp } = require('./checkpoint-overlap-fixture.cjs');
+const { exerciseLiveAttachmentFormats } = require('./installed-attachment-formats.cjs');
 const { startFixture, model, answerPrompt, cancelPrompt } = require('./installed-chat-fixture.cjs');
 
 let stage = 'environment';
@@ -191,7 +192,7 @@ async function main(attempt) {
     assert.match(response.headers()['content-type'] || '', /^application\/x-ndjson\b/, 'Not a streaming response');
     mark('incremental-render');
     const partialHandle = await page.waitForFunction(() => {
-      const text = document.querySelector('.message.assistant > div')?.textContent?.trim();
+      const text = document.querySelector('.message.assistant > .message-body')?.textContent?.trim();
       return text && Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop') ? text : false;
     }, null, {timeout: 90000});
     const partial = await partialHandle.jsonValue();
@@ -224,7 +225,7 @@ async function main(attempt) {
           stopVisible: Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop'),
           assistantCount: document.querySelectorAll('.message.assistant').length,
           userCount: document.querySelectorAll('.message.user').length,
-          replyLength: document.querySelector('.message.assistant > div')?.textContent?.length || 0
+          replyLength: document.querySelector('.message.assistant > .message-body')?.textContent?.length || 0
         };
       }).catch(() => ({ notice: 'renderer-unavailable' }));
       const interruption = await Promise.race([
@@ -259,8 +260,9 @@ async function main(attempt) {
     assert.equal(await page.locator('.message.user').count(), 1);
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('.message.user p').innerText(), prompt);
-    assert.match(await page.locator('.message.assistant > div').innerText(), /\bORBIT\b/i);
-    const reply = await page.locator('.message.assistant > div').innerText();
+    const reply = await page.locator('.message.assistant > .message-body').innerText();
+    assert.match(reply, /\bORBIT\b/i);
+    await page.getByRole('button', {name:'Download reply', exact:true}).waitFor({state:'visible'});
     mark('stream-grew');
     assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
     mark('cancel-submit');
@@ -304,7 +306,7 @@ async function main(attempt) {
     mark('durable-conversation');
     await restarted.waitForFunction(() => document.querySelectorAll('.message').length === 2, null, {timeout: 15000});
     assert.equal(await restarted.locator('.message.user p').innerText(), prompt);
-    assert.equal(await restarted.locator('.message.assistant > div').innerText(), reply);
+    assert.equal(await restarted.locator('.message.assistant > .message-body').innerText(), reply);
     assert.equal(await restarted.locator('#message').inputValue(), draft);
     assert.equal(await restarted.locator('#chat-provider').inputValue(), provider);
     assert.ok(!(await restarted.evaluate(() => JSON.stringify(window.omhDesktopChat.read()) + document.body.innerText)).includes(key), 'Credential exposed after restart');
@@ -346,7 +348,7 @@ async function main(attempt) {
       }});
       await modeIs(restarted,true);
       assert.equal(await restarted.locator('.message.user p').innerText(),prompt);
-      assert.equal(await restarted.locator('.message.assistant > div').innerText(),reply);
+      assert.equal(await restarted.locator('.message.assistant > .message-body').innerText(),reply);
       assert.equal(await restarted.locator('#message').inputValue(),draft);
       assert.equal(await restarted.locator('#chat-provider').inputValue(),provider);
       assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.privacy().restoreBlocked),false);
@@ -381,7 +383,7 @@ async function main(attempt) {
     await closeSettings(restarted);
     await restarted.waitForFunction(expected=>document.querySelector('#message').value===expected,draft);
     assert.equal(await restarted.locator('.message.user p').innerText(),prompt);
-    assert.equal(await restarted.locator('.message.assistant > div').innerText(),reply);
+    assert.equal(await restarted.locator('.message.assistant > .message-body').innerText(),reply);
     assert.equal(await restarted.locator('#chat-provider').inputValue(),provider);
     assert.equal(await restarted.evaluate(()=>window.omhDesktopChat.privacy().restoreBlocked),false);
     mark('delete-one-chat');
@@ -426,12 +428,28 @@ async function main(attempt) {
     const afterDelete = await privatePage.evaluate(async ()=>(await fetch('/api/chat',{cache:'no-store'})).text());
     assert.ok(!afterDelete.includes(key));
     assert.ok(JSON.parse(afterDelete).providers.some(p=>p.id===provider&&p.available),'Provider configuration changed');
+    let liveAttachmentFormats;
+    if(!controlled){
+      mark('live-attachment-contents');
+      const marker=randomUUID().slice(0,8);
+      await privatePage.locator('#chat-provider').selectOption(provider);
+      await privatePage.getByLabel('Choose files',{exact:true}).setInputFiles({
+        name:'verification.txt',mimeType:'text/plain',buffer:Buffer.from('The attachment verification word is '+marker)
+      });
+      await privatePage.getByRole('button',{name:'Remove verification.txt',exact:true}).waitFor();
+      await privatePage.locator('#message').fill('Read verification.txt and reply only with its verification word.');
+      await privatePage.locator('.composer button[type=submit]').click();
+      await privatePage.waitForFunction(word=>document.querySelector('.message.assistant > .message-body')?.textContent.includes(word),marker,{timeout:90000});
+      await privatePage.waitForFunction(()=>document.querySelector('.notice')?.textContent.startsWith('Response from '),null,{timeout:90000});
+      console.log('PASS: live provider read the unique word in a selected file.');
+      liveAttachmentFormats = await exerciseLiveAttachmentFormats(privatePage, provider, mark);
+    }
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, mode, attempt,
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
-        : { liveProvider: provider, liveReplyRendered: true }),
+        : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true, liveAttachmentFormats }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
       ...(verifyArchive ? {productionArchiveHasNoRecoveryBarrier: true} : {}),
@@ -465,4 +483,19 @@ async function runAcceptance() {
     }
   }
 }
-runAcceptance().catch(() => { console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage); process.exitCode = 1; });
+runAcceptance().catch(async error => {
+  const category = /strict mode violation/.test(String(error?.message)) ? 'ambiguous-selector'
+    : error?.name === 'TimeoutError' ? 'timeout'
+    : error?.code === 'ERR_ASSERTION' ? 'assertion' : 'other';
+  console.error('Installed OpenUI chat acceptance failed at fixed stage: ' + stage + ' (' + category + ')');
+  process.exitCode = 1;
+  const output = process.env.OMH_TEST_OUTPUT;
+  if (output && isAbsolute(output)) {
+    try {
+      await mkdir(output, {recursive:true});
+      await writeFile(join(output, 'failure.json'), JSON.stringify({stage, category, platform:process.platform}));
+    } catch {
+      console.error('Could not save sanitized failure evidence.');
+    }
+  }
+});

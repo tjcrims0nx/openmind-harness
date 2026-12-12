@@ -204,6 +204,24 @@ function changeChatPrivacy(command,id,revision){
  checkpointRevision++;
  return {privacy:privacyState(),snapshot:chatCheckpoint||emptyChat()};
 }
+// A native confirmation only authorizes video for the exact requesting document.
+let cameraGrant=null;
+ipcMain.handle('omh:request-camera',async event=>{
+ if(!isWorkspaceSender(event)||!windowRef.isFocused())return false;
+ const frame=event.senderFrame;
+ const target=windowRef;
+ const answer=await dialog.showMessageBox(target,{type:'question',title:'Use camera',
+  message:'Allow OpenMind Harness to take a photo?',buttons:['Cancel','Use camera'],defaultId:0,cancelId:0});
+ if(answer.response!==1||!isWorkspaceSender(event)||frame.detached||event.senderFrame?.processId!==frame.processId||event.senderFrame?.routingId!==frame.routingId)return false;
+ cameraGrant={frame,contents:event.sender,expires:Date.now()+15000};
+ return true;
+});
+function cameraAllowed(contents,origin){
+ return Boolean(cameraGrant&&Date.now()<cameraGrant.expires&&runtime&&dashboardURL&&
+  windowRef&&!windowRef.isDestroyed()&&contents===windowRef.webContents&&contents===cameraGrant.contents&&
+  !cameraGrant.frame.detached&&cameraGrant.frame.processId===contents.mainFrame.processId&&cameraGrant.frame.routingId===contents.mainFrame.routingId&&
+  contents.getURL()===dashboardURL+'/'&&(origin===dashboardURL||origin===dashboardURL+'/'));
+}
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
@@ -894,8 +912,15 @@ function createWindow({recovery=false}={}){
   if(!dashboardURL||!url.startsWith(dashboardURL+'/'))event.preventDefault();
  });
  windowRef.webContents.on('will-attach-webview',event=>event.preventDefault());
- windowRef.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
- windowRef.webContents.session.setPermissionCheckHandler(()=>false);
+ windowRef.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
+  const allow=permission==='media'&&details.isMainFrame===true&&details.mediaTypes?.length===1&&
+   details.mediaTypes[0]==='video'&&cameraAllowed(contents,details.requestingUrl);
+  if(allow)cameraGrant=null;
+  callback(Boolean(allow));
+ });
+ windowRef.webContents.session.setPermissionCheckHandler((contents,permission,origin,details)=>
+  permission==='media'&&details.isMainFrame===true&&details.mediaType==='video'&&cameraAllowed(contents,origin));
+ windowRef.webContents.on('did-start-navigation',(_event,_url,inPlace,mainFrame)=>{if(mainFrame&&!inPlace)cameraGrant=null;});
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
  if(recovery){
