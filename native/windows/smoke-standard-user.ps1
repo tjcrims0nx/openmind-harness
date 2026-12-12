@@ -21,6 +21,9 @@ try {
   if($LASTEXITCODE -ne 0){throw 'Runner result ACL failed'}
   @'
 $ErrorActionPreference='Stop'
+$log="$PSScriptRoot/results/test.log"
+'Checking standard-user identity' | Set-Content $log
+try {
 $principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){exit 11}
 $env:USERPROFILE=[Environment]::GetFolderPath('UserProfile')
@@ -30,11 +33,16 @@ $env:TEMP=Join-Path $env:LOCALAPPDATA Temp
 $env:TMP=$env:TEMP
 New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
 Remove-Item Env:OMH_WINDOWS_TEST_PROBE -ErrorAction SilentlyContinue
-& "$PSScriptRoot/node.exe" "$PSScriptRoot/scripts/smoke-windows-execution.mjs" *> "$PSScriptRoot/results/test.log"
+'Starting Windows smoke under the standard account' | Add-Content $log
+& "$PSScriptRoot/node.exe" "$PSScriptRoot/scripts/smoke-windows-execution.mjs" 2>&1 | Out-File -Append $log
 exit $LASTEXITCODE
+} catch {
+ $_.Exception.Message | Add-Content $log
+ exit 13
+}
 '@ | Set-Content "$dir/check.ps1"
   $credential=[pscredential]::new("$env:COMPUTERNAME\$name",$secret)
-  $process=Start-Process "$PSHOME/pwsh.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $dir -ArgumentList @('-NoProfile','-NonInteractive','-File',"$dir/check.ps1") -PassThru
+  $process=Start-Process "$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe" -Credential $credential -LoadUserProfile -WorkingDirectory $dir -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',"$dir/check.ps1") -PassThru
   if(!$process.WaitForExit(120000)){ $process.Kill(); throw 'Standard user smoke timed out' }
   if(Test-Path "$dir/results/test.log"){Get-Content "$dir/results/test.log"}
   if($process.ExitCode -ne 0){throw "Standard user acceptance failed ($($process.ExitCode))"}
