@@ -11,18 +11,19 @@
     "check": "tsc -b --pretty false"
   },
   "dependencies": {
-    "@openuidev/react-ui": "0.18.12",
     "@openuidev/react-headless": "0.18.12",
     "@openuidev/react-lang": "1.1.1",
+    "@openuidev/react-ui": "0.18.12",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "zustand": "^4.5.7",
-    "zod": "^4.3.6"
+    "zod": "^4.3.6",
+    "zustand": "^4.5.7"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^4.7.0",
+    "@webgpu/types": "0.1.64",
     "typescript": "^5.9.3",
     "vite": "^6.4.2"
   }

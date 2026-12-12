@@ -22,10 +22,16 @@ async function waitFor(fn,timeoutMs=5000){
 }
 function isAlive(pid){try{process.kill(pid,0);return true;}catch{return false;}}
 function pythonExecutable(){
- for(const candidate of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
-  try{return execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();}catch{}
+ const installed=process.env.Python_ROOT_DIR && join(process.env.Python_ROOT_DIR,process.platform==='win32'?'python.exe':'bin/python3');
+ const errors=[];
+ for(const candidate of [...new Set([process.env.OMJB_PYTHON,installed,'python3','python'].filter(Boolean))]){
+  try{
+   const executable=execFileSync(candidate,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8',windowsHide:true}).trim();
+   if(executable)return executable;
+   errors.push('empty executable path');
+  }catch(error){errors.push(String(error.code||error.name));}
  }
- throw Error('Python required for real cancellation test');
+ throw Error('Python required for real cancellation test: '+errors.join(', '));
 }
 
 test('real MCP cancellation suppresses a blocked SQLite response and preserves subsequent calls', {timeout:15000},async t=>{

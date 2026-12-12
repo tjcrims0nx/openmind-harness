@@ -48,16 +48,20 @@ def exercise_controls(page, evidence, admin_token):
     expect(dialog).to_have_count(0)
 
     page.get_by_role("button", name="Settings", exact=True).click()
-    expect(dialog.get_by_role("region", name="Chat privacy")).to_be_visible()
-    expect(dialog.locator(".settings-providers")).to_contain_text("Ollama")
+    settings_page = page.get_by_role("main", name="Settings")
+    expect(dialog).to_have_count(0)
+    expect(settings_page.get_by_role("region", name="Chat privacy")).to_be_visible()
+    expect(settings_page.locator(".settings-providers")).to_contain_text("Ollama")
+    expect(settings_page.get_by_role("button", name="Open Workspace")).to_be_visible()
+    expect(settings_page.get_by_role("button", name="Open MCP in Plugins")).to_be_visible()
     page.screenshot(path=evidence / "settings.png")
     for action in ("enable", "delete-all"):
-        dialog.locator(f'[data-chat-privacy="{action}"]').click()
-        confirmation = dialog.get_by_role("group", name="Confirm chat privacy change")
+        settings_page.locator(f'[data-chat-privacy="{action}"]').click()
+        confirmation = settings_page.get_by_role("group", name="Confirm chat privacy change")
         expect(confirmation.get_by_role("button", name="Confirm", exact=True)).to_be_visible()
         confirmation.get_by_role("button", name="Cancel", exact=True).click()
         expect(confirmation).to_have_count(0)
-    dialog.get_by_role("button", name="Done", exact=True).click()
+    settings_page.get_by_role("button", name="Done", exact=True).click()
     labels = ["Chat", "Workspace", "Agents", "Tasks", "Memory", "Workflows", "Plugins", "Logs", "Schedules", "Skills"]
     expect(nav.get_by_role("button")).to_have_count(len(labels))
     for label in labels[1:]:
@@ -71,6 +75,22 @@ def exercise_controls(page, evidence, admin_token):
         if label == "Workspace":
             expect(records).to_contain_text("reviewer")
             page.screenshot(path=evidence / "workspace.png")
+            analysis = page.get_by_role("region", name="Data analysis")
+            csv = b"Team,Items\nNorth,5\nSouth,15"
+            analysis.get_by_label("Open CSV file").set_input_files({
+                "name": "items.csv", "mimeType": "text/csv", "buffer": csv,
+            })
+            expect(analysis.get_by_label("CSV data")).to_have_value(csv.decode())
+            analyze = analysis.get_by_role("button", name="Analyze CSV")
+            analyze.click()
+            expect(analysis.get_by_role("status")).to_have_text("2 rows · 2 columns")
+            expect(analysis.get_by_role("row", name="Items number 2 0 5 10 15")).to_be_visible()
+            expect(analysis.locator("figure svg").first).to_be_visible()
+            analysis.screenshot(path=evidence / "data-analysis.png")
+            analysis.get_by_label("CSV data").fill("Team,Items\nNorth")
+            analyze.click()
+            expect(analysis.get_by_role("alert")).to_contain_text("Check your CSV")
+            expect(analysis.get_by_role("table")).to_have_count(0)
         elif label == "Tasks":
             expect(records).to_contain_text("workspace.read")
             page.screenshot(path=evidence / "tasks.png")

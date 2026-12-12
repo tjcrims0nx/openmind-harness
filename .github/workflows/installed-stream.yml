@@ -1,9 +1,15 @@
 name: Installed desktop streaming
 on:
+  workflow_call:
+    inputs:
+      use_caller_packages:
+        description: Use packages already built by the calling workflow from this commit
+        type: boolean
+        required: true
   workflow_dispatch:
     inputs:
       package_sha:
-        description: Main commit whose desktop packages should be tested
+        description: Full SHA of an existing main package build (leave blank to build the selected revision)
         type: string
         required: false
       live_verified_packages:
@@ -19,7 +25,14 @@ permissions:
   actions: read
   contents: read
 jobs:
+  packages:
+    if: ${{ !inputs.use_caller_packages && !inputs.package_sha && !inputs.live_verified_packages }}
+    uses: ./.github/workflows/desktop-packages.yml
   verify:
+    needs: packages
+    # The caller already waited for its package build, or the operator explicitly
+    # selected an existing build. Never proceed if this workflow's build failed.
+    if: ${{ !cancelled() && (needs.packages.result == 'success' || (needs.packages.result == 'skipped' && (inputs.use_caller_packages || inputs.package_sha || inputs.live_verified_packages))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,14 +45,30 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bind same-run packages to the checked-out candidate
+        if: ${{ !inputs.package_sha && !inputs.live_verified_packages }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Testing desktop artifacts from $GITHUB_SHA in Actions run $GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        if: ${{ !inputs.package_sha && !inputs.live_verified_packages }}
+        with:
+          name: omh-desktop-${{ matrix.target }}
+          path: packages
       - name: Locate desktop packages built from the exact target commit
+        if: ${{ inputs.package_sha || inputs.live_verified_packages }}
         id: source
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ inputs.package_sha || github.event.pull_request.base.sha || github.sha }}
+          SOURCE_SHA: ${{ inputs.package_sha || github.sha }}
           LIVE_VERIFIED: ${{ inputs.live_verified_packages && 'true' || 'false' }}
         run: |
+          set -euo pipefail
           workflow=desktop-packages.yml
           event=push
           if [[ "$LIVE_VERIFIED" == true ]]; then
@@ -55,6 +84,7 @@ jobs:
           echo "run=$run_id" >> "$GITHUB_OUTPUT"
           echo "Testing desktop artifacts from $SOURCE_SHA in Actions run $run_id" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v4
+        if: ${{ inputs.package_sha || inputs.live_verified_packages }}
         with:
           name: omh-desktop-${{ matrix.target }}
           run-id: ${{ steps.source.outputs.run }}
