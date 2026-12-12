@@ -10,6 +10,7 @@ export function DataAnalysis(){
  const [result,setResult]=useState<Analysis|null>(null);
  const [error,setError]=useState('');
  const [busy,setBusy]=useState(false);
+ const fileInput=useRef<HTMLInputElement>(null);
  const request=useRef<AbortController|null>(null);
  useEffect(()=>()=>request.current?.abort(),[]);
  async function analyze(){
@@ -32,9 +33,8 @@ export function DataAnalysis(){
   <h2>Data analysis</h2>
   <form onSubmit={e=>{e.preventDefault();void analyze();}}>
    <label htmlFor="csv-file">Open CSV file</label>
-   <input id="csv-file" type="file" accept=".csv,text/csv" disabled={busy} onChange={async e=>{
+   <input id="csv-file" ref={fileInput} type="file" accept=".csv,text/csv" disabled={busy} onChange={async e=>{
     const file=e.currentTarget.files?.[0];
-    e.currentTarget.value='';
     if(!file)return;
     setResult(null);setError('');setCsv('');
     if(file.size>65536){setError('Choose a CSV file up to 64 KiB.');return;}
@@ -44,9 +44,9 @@ export function DataAnalysis(){
     finally{setBusy(false);}
    }}/>
    <label htmlFor="csv-data">CSV data</label>
-   <textarea id="csv-data" rows={4} maxLength={65536} disabled={busy} value={csv} placeholder={'Region,Revenue\nEast,120\nWest,150'} onChange={e=>{setCsv(e.target.value);setResult(null);setError('');}}/>
+   <textarea id="csv-data" rows={4} maxLength={65536} disabled={busy} value={csv} placeholder={'Region,Revenue\nEast,120\nWest,150'} onChange={e=>{if(fileInput.current)fileInput.current.value='';setCsv(e.target.value);setResult(null);setError('');}}/>
    <p>The local runtime accepts up to 64 KiB, 2,000 rows, and 24 columns. Include a header row.</p>
-   <button disabled={busy||!csv.trim()}>{busy?'Analyzing…':'Analyze CSV'}</button>
+   <button className="runtime-refresh" disabled={busy||!csv.trim()}>{busy?'Analyzing…':'Analyze CSV'}</button>
   </form>
   {error&&<p role="alert">{error}</p>}
   {result&&<><p role="status">{result.rows} rows · {result.columns.length} columns</p>

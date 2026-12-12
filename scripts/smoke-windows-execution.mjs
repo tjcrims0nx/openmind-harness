@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,writeFile,realpath} from 'node:fs/promises';
+import {access,mkdtemp,rm,writeFile,realpath} from 'node:fs/promises';
 import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {execFile} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {setTimeout as delay} from 'node:timers/promises';
 import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {createServer} from 'node:net';
 import {pathToFileURL} from 'node:url';
-const {runSandbox,sandboxAvailable}=await import(process.argv[2]?pathToFileURL(process.argv[2]):new URL('../modules/sandbox.mjs',import.meta.url));
+const moduleUrl=process.argv[2]?pathToFileURL(process.argv[2]):new URL('../modules/sandbox.mjs',import.meta.url);
+const {runSandbox,sandboxAvailable}=await import(moduleUrl);
 
 assert.equal(process.platform,'win32');
 assert.ok(sandboxAvailable(),'installed Windows executor required');
@@ -34,6 +37,37 @@ try {
   const overflow=await run('for /L %i in (1,1,100) do @echo abcdefghijk',{maxOutputBytes:32});
   assert.equal(overflow.outputTruncated,true);
   await assert.rejects(run('echo nope',{network:true}),/Networked/);
+  const profile=(await run('cd')).stdout.trim();
+  assert.ok(profile.toLowerCase().startsWith(join(process.env.LOCALAPPDATA,'Packages','OpenMind.Harness.').toLowerCase()));
+  async function waitFor(path){
+    for(let n=0;n<100;n++){if(await access(path).then(()=>true,()=>false))return;await delay(50);}
+    assert.fail('Contained command did not reach its ready marker');
+  }
+  const loop='for /L %i in (1,1,2147483647) do @rem active';
+  const stop=new AbortController();
+  const cancelled=run('echo ready>cancel.ready & '+loop,{signal:stop.signal});
+  await waitFor(join(profile,'cancel.ready'));
+  stop.abort(new Error('operator cancelled'));
+  await assert.rejects(cancelled,e=>e===stop.signal.reason);
+
+  // Abruptly lose the Node host, not just its JS AbortController. Observe the
+  // actual native launcher and guest PIDs, then wait for both to disappear.
+  const source="import {runSandbox} from "+JSON.stringify(moduleUrl.href)+"; await runSandbox(JSON.parse(process.argv[1]));";
+  const host=spawn(process.execPath,['--input-type=module','-e',source,JSON.stringify({workspace,command:'cmd',args:['/c','echo ready>crash.ready & '+loop],timeoutMs:30000})],{stdio:'ignore'});
+  const closed=once(host,'close');
+  try{
+    await waitFor(join(profile,'crash.ready'));
+    const script=`$h=Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${host.pid}' | Where-Object Name -EQ 'omh-executor.exe'; if (!$h) { exit 1 }; $g=Get-CimInstance Win32_Process -Filter ("ParentProcessId = "+$h.ProcessId) | Where-Object Name -EQ 'cmd.exe'; if (!$g) { exit 2 }; Write-Output $h.ProcessId,$g.ProcessId`;
+    const {stdout}=await promisify(execFile)('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{timeout:10000});
+    const pids=stdout.trim().split(/\s+/).map(Number);
+    assert.equal(pids.length,2);
+    host.kill('SIGKILL');await closed;
+    for(const pid of pids){
+      let alive=true;
+      for(let i=0;i<100&&alive;i++){try{process.kill(pid,0);}catch(e){if(e.code!=='ESRCH')throw e;alive=false;}if(alive)await delay(50);}
+      assert.equal(alive,false,'host loss must terminate the launcher and guest');
+    }
+  }finally{if(host.exitCode===null&&host.signalCode===null)host.kill('SIGKILL');await closed;}
   if(process.env.OMH_WINDOWS_TEST_PROBE){
     const exe=process.env.OMH_WINDOWS_TEST_PROBE;
     const id=createHash('sha256').update(await realpath(workspace)).digest('hex');
