@@ -19,25 +19,25 @@ Start in Chat, pick a provider, and stream a reply. The same OpenUI workspace ho
 
 ## 📥 Downloads
 
-**Desktop Beta 3 (UI update)** includes the animated chat workspace, native Settings, and CSV analysis on Windows and Linux.
+**Desktop Beta 3.2** adds chat file attachments and consent-gated local Python analysis on Windows and Linux. On Linux, local Python analysis requires Python, Bubblewrap, and OS-backed secure storage.
 
 | Platform | Installer | Portable | SHA-256 |
 | --- | --- | --- | --- |
-| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-win.txt) |
-| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.1/SHA256SUMS-linux.txt) |
+| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/SHA256SUMS-win.txt) |
+| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/SHA256SUMS-linux.txt) |
 
 ✅ GitHub build provenance verified · Installers unsigned.
 
-[Beta 3 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
+[Beta 3.2 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.2) · [Beta 3.1 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
 ### Verify your download
 
-Compare the SHA-256 of your file with the matching line in the **Beta 3** manifest above. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux, followed by the filename. Stop if the hashes differ.
+Compare the SHA-256 of your file with the matching line in the **Beta 3.2** manifest above. Use `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux, followed by the filename. Stop if the hashes differ.
 
 With GitHub CLI, run the following with the installer filename in place of `YOUR_FILE`. Repeat with your platform's manifest filename:
 
 ```sh
-gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest e698bdf7c60ceec6684ee86bcf16f288d15d8487
+gh attestation verify YOUR_FILE --repo tjcrims0nx/openmind-harness --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml --source-digest 70fff9950fabb6b22643771bb5a40d8f478a6e55
 ```
 
 An attestation links the file to the GitHub build. It does not provide a Windows or Linux publisher signature.
