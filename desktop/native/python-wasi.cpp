@@ -1,4 +1,4 @@
-// CI feasibility launcher, not a shipped integration. The host supervisor
+// Capability-bounded CPython/WASI launcher. The host supervisor
 // supplies absolute, checksum-verified immutable module and stdlib paths.
 // Wasmtime's C ABI uses anonymous structs/unions; scope MSVC C4201 to
 // upstream headers while keeping /W4 /WX for all broker code.
@@ -31,14 +31,72 @@
 
 namespace fs = std::filesystem;
 namespace {
-constexpr size_t kSource = 64 * 1024;
-constexpr size_t kOutput = 256 * 1024;
 constexpr size_t kModule = 64 * 1024 * 1024;
-constexpr int64_t kMemory = 128 * 1024 * 1024;
 constexpr uint64_t kFuel = 1600000000;
 
 template <typename T, void (*Free)(T*)>
 using Owned = std::unique_ptr<T, decltype(Free)>;
+
+Owned<wasm_engine_t, wasm_engine_delete> make_engine(bool portable_target) {
+    auto* config = wasm_config_new();
+    if (!config) return {nullptr, wasm_engine_delete};
+    wasmtime_config_consume_fuel_set(config, true);
+#ifdef WASMTIME_FEATURE_PARALLEL_COMPILATION
+    wasmtime_config_parallel_compilation_set(config, false);
+#endif
+#ifdef _WIN32
+    if (portable_target) {
+        Owned<wasmtime_error_t, wasmtime_error_delete> target(
+            wasmtime_config_target_set(config, "x86_64-pc-windows-msvc"), wasmtime_error_delete);
+        if (target) {
+            wasm_config_delete(config);
+            return {nullptr, wasm_engine_delete};
+        }
+    }
+#else
+    (void)portable_target;
+#endif
+    return {wasm_engine_new_with_config(config), wasm_engine_delete};
+}
+
+#ifdef OMH_WASI_BUILD_IMAGE
+// This CI-only helper compiles the pinned guest and tests the serialized
+// bytes in memory with the same configuration as the shipping launcher.
+int compile_image(const fs::path& input, const fs::path& output) {
+    const auto size = fs::file_size(input);
+    if (!size || size > kModule) return 2;
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    std::ifstream source(input, std::ios::binary);
+    if (!source.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+        return 2;
+    auto builder = make_engine(true);
+    auto runtime = make_engine(true);
+    if (!builder || !runtime) return 3;
+    wasmtime_module_t* raw = nullptr;
+    Owned<wasmtime_error_t, wasmtime_error_delete> compile(
+        wasmtime_module_new(builder.get(), bytes.data(), bytes.size(), &raw), wasmtime_error_delete);
+    Owned<wasmtime_module_t, wasmtime_module_delete> module(raw, wasmtime_module_delete);
+    if (compile || !module) return 4;
+    wasm_byte_vec_t image{};
+    Owned<wasmtime_error_t, wasmtime_error_delete> serialize(
+        wasmtime_module_serialize(module.get(), &image), wasmtime_error_delete);
+    if (serialize) return 5;
+    const Owned<wasm_byte_vec_t, wasm_byte_vec_delete> image_contents(&image, wasm_byte_vec_delete);
+    raw = nullptr;
+    Owned<wasmtime_error_t, wasmtime_error_delete> deserialize(
+        wasmtime_module_deserialize(runtime.get(), reinterpret_cast<const uint8_t*>(image.data), image.size, &raw),
+        wasmtime_error_delete);
+    Owned<wasmtime_module_t, wasmtime_module_delete> round_trip(raw, wasmtime_module_delete);
+    if (deserialize || !round_trip) return 6;
+    std::ofstream destination(output, std::ios::binary | std::ios::trunc);
+    destination.write(image.data, static_cast<std::streamsize>(image.size));
+    destination.close();
+    return destination ? 0 : 7;
+}
+#else
+constexpr size_t kSource = 64 * 1024;
+constexpr size_t kOutput = 256 * 1024;
+constexpr int64_t kMemory = 128 * 1024 * 1024;
 
 bool plain_path(const fs::path& path, bool directory) {
 #ifdef _WIN32
@@ -136,16 +194,11 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
     // It outlives the store and any WASI callback invoked by the store.
     auto output = std::make_unique<Output>();
     Stream standard{output.get(), false}, errors{output.get(), true};
-    auto* config = wasm_config_new();
-    if (!config) return reject(2, "engine configuration failed");
-    wasmtime_config_consume_fuel_set(config, true);
-#ifdef WASMTIME_FEATURE_PARALLEL_COMPILATION
-    // Keep trusted JIT startup from consuming the outer Job's full CPU
-    // allowance in a burst before the guest runs.
-    wasmtime_config_parallel_compilation_set(config, false);
+#ifdef OMH_WASI_EMBEDDED_IMAGE
+    auto engine = make_engine(true);
+#else
+    auto engine = make_engine(false);
 #endif
-
-    Owned<wasm_engine_t, wasm_engine_delete> engine(wasm_engine_new_with_config(config), wasm_engine_delete);
     if (!engine) return reject(2, "engine unavailable");
     wasmtime_module_t* raw_module = nullptr;
 #ifdef OMH_WASI_EMBEDDED_IMAGE
@@ -231,16 +284,26 @@ int run(const fs::path& module_path, const fs::path& stdlib_path) {
         return reject(3, "guest failed");
     return 0;
 }
+#endif
 }
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv) {
 #else
 int main(int argc, char** argv) {
 #endif
+#ifdef OMH_WASI_BUILD_IMAGE
+    if (argc != 3) return 1;
+    try {
+        return compile_image(fs::path(argv[1]), fs::path(argv[2]));
+    } catch (const std::exception&) {
+        return 8;
+    }
+#else
     if (argc != 3) return reject(2, "expected a runtime module and stdlib path");
     try {
         return run(fs::path(argv[1]), fs::path(argv[2]));
     } catch (const std::exception&) {
         return reject(2, "host configuration or I/O failure");
     }
+#endif
 }
