@@ -520,7 +520,7 @@ function createWindow({recovery=false}={}){
      present:[...document.querySelectorAll('.composer .attach-trigger')].some(button=>button.textContent.trim()==='Attach files'),
      methods:Object.keys(window.omhDesktopAttachments).sort()
     })`);
-    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['approveSend','clear','listSaved','pick','previewSaved','remove','removeSaved','save']},'Native composer must expose only the scoped attachment controls');
+    layoutAssert.deepEqual(attachmentControl,{present:true,methods:['approveSend','clear','listSaved','pick','previewSaved','remove','removeSaved','save','searchSaved']},'Native composer must expose only the scoped attachment controls');
     const nativeCsv=await extractInWorker('csv',Buffer.from('name,value\n"sample, item",42\n'));
     layoutAssert.equal(nativeCsv,'"name"\t"value"\n"sample, item"\t"42"','Bundled document worker must extract CSV from the real desktop process');
     const testLibrary=join(folder,'.file-library-verification.v1');
@@ -550,8 +550,8 @@ function createWindow({recovery=false}={}){
       return {read:api.read(),privacy:api.privacy(),change:api.changePrivacy('delete-all',null,0),write:api.write({providerId:'',draft:'unauthorized foreign window',history:[]},0)};
      })()`);
      layoutAssert.deepEqual(foreignEvidence,{read:null,privacy:null,change:null,write:false});
-     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear(),window.omhDesktopAttachments.listSaved(),window.omhDesktopAttachments.previewSaved("missing"),window.omhDesktopAttachments.removeSaved("missing"),window.omhDesktopAttachments.save("missing"),window.omhDesktopAttachments.approveSend({})])');
-     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false,{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'}],'Foreign WebContents must not access attachment IPC');
+     const foreignAttachment=await foreignWindow.webContents.executeJavaScript('Promise.all([window.omhDesktopAttachments.pick(),window.omhDesktopAttachments.remove("missing"),window.omhDesktopAttachments.clear(),window.omhDesktopAttachments.listSaved(),window.omhDesktopAttachments.previewSaved("missing"),window.omhDesktopAttachments.removeSaved("missing"),window.omhDesktopAttachments.save("missing"),window.omhDesktopAttachments.approveSend({}),window.omhDesktopAttachments.searchSaved("private")])');
+     layoutAssert.deepEqual(foreignAttachment,[{status:'denied'},false,false,{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'},{status:'denied'}],'Foreign WebContents must not access attachment IPC');
      layoutAssert.equal(JSON.stringify(chatCheckpoint),checkpointBefore,'Foreign window must not change checkpoint');
     }finally{if(!foreignWindow.isDestroyed())foreignWindow.destroy();}
     console.log('OMH CI real foreign WebContents checkpoint IPC denial passed');
