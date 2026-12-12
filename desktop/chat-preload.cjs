@@ -8,3 +8,5 @@ contextBridge.exposeInMainWorld('omhDesktopChat',Object.freeze({
  privacy:()=>ipcRenderer.sendSync('omh:chat-checkpoint:privacy'),
  changePrivacy:(command,id,revision)=>ipcRenderer.sendSync('omh:chat-checkpoint:change-privacy',command,id,revision)
 }));
+
+contextBridge.exposeInMainWorld('omhCamera',Object.freeze({request:()=>ipcRenderer.invoke('omh:request-camera')}));

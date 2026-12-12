@@ -47,6 +47,14 @@ An attestation links the file to the GitHub build. It does not provide a Windows
 
 When upgrading, quit OMH first and keep your existing profile and workspace.
 
+### Chat files
+
+Open **+** beside the composer and choose **Camera**, **Photos**, or **Files**. You can also drop files onto the composer or paste an image. Review the attachments, remove any you do not want to share, and press **Send**. The chosen provider receives the contents. Keep asking about the attachments in the same session.
+
+Attach up to eight files totaling 8 MiB per message. Photos support JPEG, PNG, WebP, and GIF with a vision-capable model. Native Gemini, OpenAI, and Anthropic accept PDFs. OMH extracts text from DOCX, PPTX, XLSX, UTF-8 text, CSV and source files locally, up to 256 KiB of text per file. For ZIPs, inspect the file list and choose entries or attach the listing. ZIP inspection supports up to 512 entries and 32 MiB compressed and expanded. Password-protected entries need to be unlocked first. Attachments stay in session memory. Saved transcripts keep filenames and conversation text, and files can be reattached after restart.
+
+Use **Download reply** for a Markdown copy, or download an individual code block from the reply.
+
 ## 🌐 Providers
 
 | Hosted providers | Local provider |

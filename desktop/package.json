@@ -92,6 +92,8 @@
         "from": "../lib",
         "to": "omh-runtime/lib",
         "filter": [
+          "chat-files.mjs",
+          "chat-file-limits.json",
           "chat-stream.mjs",
           "omh-chat.mjs",
           "provider-config.mjs"

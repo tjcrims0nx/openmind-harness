@@ -426,12 +426,26 @@ async function main(attempt) {
     const afterDelete = await privatePage.evaluate(async ()=>(await fetch('/api/chat',{cache:'no-store'})).text());
     assert.ok(!afterDelete.includes(key));
     assert.ok(JSON.parse(afterDelete).providers.some(p=>p.id===provider&&p.available),'Provider configuration changed');
+    if(!controlled){
+      mark('live-attachment-contents');
+      const marker=randomUUID().slice(0,8);
+      await privatePage.locator('#chat-provider').selectOption(provider);
+      await privatePage.getByLabel('Choose files',{exact:true}).setInputFiles({
+        name:'verification.txt',mimeType:'text/plain',buffer:Buffer.from('The attachment verification word is '+marker)
+      });
+      await privatePage.getByRole('button',{name:'Remove verification.txt',exact:true}).waitFor();
+      await privatePage.locator('#message').fill('Read verification.txt and reply only with its verification word.');
+      await privatePage.locator('.composer button[type=submit]').click();
+      await privatePage.waitForFunction(word=>document.querySelector('.message.assistant')?.textContent.includes(word),marker,{timeout:90000});
+      await privatePage.waitForFunction(()=>document.querySelector('.notice')?.textContent.startsWith('Response from '),null,{timeout:90000});
+      console.log('PASS: live provider read the unique word in a selected file.');
+    }
     mark('write-result');
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, mode, attempt,
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
-        : { liveProvider: provider, liveReplyRendered: true }),
+        : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
       ...(verifyArchive ? {productionArchiveHasNoRecoveryBarrier: true} : {}),

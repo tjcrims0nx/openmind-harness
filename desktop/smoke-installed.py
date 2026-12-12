@@ -101,6 +101,10 @@ def smoke_streaming(pw, executable, profile, evidence, check_controls=False):
                     if launch == "restart":
                         page.screenshot(path=evidence / "restart-before-input.png")
                     page.locator("#chat-provider").select_option("ollama", timeout=45000)
+                    if check_controls and launch == "first":
+                        from smoke_files import exercise_files
+                        exercise_files(page, evidence, provider)
+                        provider.prompt = "Installed app smoke " + launch
                     page.locator("#message").fill(provider.prompt)
                     page.get_by_role("button", name="Send ↑").click()
                     reply = page.locator(".message.assistant")

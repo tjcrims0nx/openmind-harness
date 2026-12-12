@@ -20,6 +20,7 @@ import {sandboxAvailable} from '../modules/sandbox.mjs';
 import {readHeartbeat} from '../modules/runtime-health.mjs';
 import {listQuarantinedFiles} from '../modules/state-recovery.mjs';
 import {connectorStatuses,verifyConnector} from '../modules/provider-auth.mjs';
+import {limits as fileLimits} from '../lib/chat-files.mjs';
 import {handleChat} from '../lib/omh-chat.mjs';
 import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled,evidenceConfigPath} from '../modules/omjb-lifecycle.mjs';
 import {acquireDaemonLock} from '../modules/daemon-lock.mjs';
@@ -62,7 +63,7 @@ async function loadOpenUI() {
 const LIMIT = 50;
 const HEADERS = {
   'Cache-Control': 'no-store',
-  'Content-Security-Policy': "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Referrer-Policy': 'no-referrer',
   'X-Content-Type-Options': 'nosniff',
@@ -156,6 +157,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
   const csrf = randomBytes(32).toString('hex');
   const analysisAudit=new TraceJournal(join(state,'execution.jsonl'),{enabled:true,checkpointed:true});
   let analysisRequests=0;
+  let uploadRequests=0;
   const openui = await loadOpenUI();
   const systemPrompt = openui && await readFile(new URL('component-prompt.txt',OPENUI_DIST),'utf8').catch(()=>undefined);
   const assets = openui || new Map();
@@ -183,7 +185,13 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
       if(request.method==='POST'){
        if(request.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')
         return send(415,'JSON required');
-       try{body=await readJson(request,22000);}
+       const hasFiles=request.headers['x-omh-attachments']==='1';
+       if(hasFiles){
+        if(uploadRequests>=4)return send(429,'File upload capacity reached');
+        uploadRequests++;
+        response.once('close',()=>{uploadRequests--;});
+       }
+       try{body=await readJson(request,hasFiles?fileLimits.requestBytes:22000);}
        catch{return send(400,'Invalid chat payload');}
       }
       const adapter={
