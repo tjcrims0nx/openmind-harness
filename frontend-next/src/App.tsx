@@ -6,6 +6,9 @@ import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 import {ChatOrb} from './ComposerOrb';
+import {FileTools,FileChips} from './FileTools';
+import {ReplyDownloads} from './ReplyDownloads';
+import {limits,type LocalFile} from './chatFiles';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -72,6 +75,12 @@ export function App(){
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
+ const [files,setFiles]=useState<LocalFile[]>([]);
+ const [fileError,setFileError]=useState('');
+ const [readingFiles,setReadingFiles]=useState(false);
+ const [fileSession,setFileSession]=useState(0);
+ function resetFiles(){setFiles([]);setFileError('');setFileSession(value=>value+1);}
+
  const [busy,setBusy]=useState(false);
  const [waitingForReply,setWaitingForReply]=useState(false);
  const latestAssistant=publicByok&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
@@ -182,10 +191,22 @@ export function App(){
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
-  if(!content||!selected||busy)return;
+  if((!content&&!files.length)||!selected||busy||readingFiles)return;
   followReply.current=true;
   const requestedProvider=selected.id;
-  const input:TranscriptMessage[]=[...history,{role:'user' as const,content}];
+  let held=files.reduce((n,f)=>n+Math.max(f.original.size,f.size),0),heldCount=files.length;
+  const prior=history.slice();
+  for(let i=prior.length-1;i>=0;i--){
+   const m=prior[i];if(!m.attachments)continue;
+   held+=m.attachments.reduce((n,f)=>n+Math.max(f.original.size,f.size),0);heldCount+=m.attachments.length;
+   if(i<prior.length-15||held>limits.bytes||heldCount>limits.files){
+    const {attachments,...rest}=m;
+    prior[i]={...rest,content:m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']'};
+   }
+  }
+  const user:TranscriptMessage={role:'user',content,...(files.length?{attachments:files}:{})};
+  const input=[...prior,user];
+  setFiles([]);setFileError('');
   setBusy(true);
   if(publicByok)setWaitingForReply(true);
   setDraft('');
@@ -204,12 +225,12 @@ export function App(){
    setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
   }catch(error){
    if(partialText && !controller.signal.aborted){
-    setHistory([...history,{role:'user' as const,content,incomplete:true},
+    setHistory([...prior,{role:'user' as const,content:content||'[Attachment send incomplete]',incomplete:true},
      {role:'assistant' as const,content:partialText,incomplete:true}]);
    }else{
     setHistory(history);
    }
-   setDraft(current=>current || content);
+   setDraft(current=>current || content);setFiles(files);
    setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);if(publicByok)setWaitingForReply(false);abort.current=null;}
  }
@@ -222,7 +243,7 @@ export function App(){
   const nextToken=tokenDraft.trim();
   if(publicByok){
    if(!keyProvider||!/^[!-~]{8,512}$/.test(nextToken))return;
-   if(byokProvider!==keyProvider||token!==nextToken){setHistory([]);setDraft('');}
+   if(byokProvider!==keyProvider||token!==nextToken){setHistory([]);setDraft('');resetFiles();}
    setByokProvider(keyProvider);
    setProviderId(keyProvider);
    setToken(nextToken);
@@ -248,7 +269,7 @@ export function App(){
    const result=api.changePrivacy(action,id,privacy.revision);
    if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
    setPrivacy(result.privacy);
-   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
+   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);resetFiles();
    setPrivacyRequest(null);setPrivacyError(false);
    if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
    return true;
@@ -256,11 +277,11 @@ export function App(){
  }
  function changeProvider(id:string){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
+  setProviderId(id);setHistory([]);setDraft('');resetFiles();setNotice('New conversation.');
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  setHistory([]);setDraft('');setNotice('New conversation.');
+  setHistory([]);setDraft('');resetFiles();setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
@@ -374,6 +395,8 @@ export function App(){
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div>{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       {publicByok&&m.role==='assistant'&&!m.incomplete&&!(busy&&i===history.length-1)&&<ReplyDownloads text={m.content}/>}
+       {publicByok&&Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments}/>}
       </article>)}</div>}
      {busy&&publicByok&&waitingForReply&&<div className="messages">
       <div className="message assistant assistant-waiting" role="status">
@@ -386,16 +409,18 @@ export function App(){
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
      <form className={'composer'+(publicByok?' liquid-composer':'')} aria-busy={publicByok?busy:undefined} onSubmit={submit}>
+       {publicByok&&fileError&&<p className="file-error" role="alert">{fileError}</p>}
+       {publicByok&&files.length>0&&<FileChips files={files} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
        <div className={publicByok?'liquid-compose-input':undefined}>
         {publicByok&&<ChatOrb variant="black"/>}
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><span role={publicByok?'status':undefined}>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span>
+       <div className="compose-row"><div className="file-actions">{publicByok&&<FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/>}<span role={publicByok?'status':undefined}>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!selected||!draft.trim()}>Send ↑</button>}</div>
+       <button type="submit" disabled={!selected||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
-     <div className="privacy-note">{publicByok?'Your key stays in this tab and is sent through the server only for your request. It is not saved.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
+     <div className="privacy-note">{publicByok?'Your key stays in this tab and is sent through the server only for your request. It is not saved. Files are sent only when you send a message. Attachment limit: 1 MiB per conversation request.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>

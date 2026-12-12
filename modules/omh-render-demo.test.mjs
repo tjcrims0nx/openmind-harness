@@ -215,3 +215,37 @@ test('shared Gemini is opt-in, never returns the server key, and has a separate 
  assert.equal((await disabled.post(hosted,{Authorization:undefined})).status,503);
  assert.doesNotMatch(await (await disabled.get()).text(),/"id":"hosted-gemini"/);
 });
+
+test('Render forwards approved TXT, PDF and PNG attachments only to the chosen provider and bounds uploads',async t=>{
+ const received=[];
+ const {post,get}=await fixture(t,{env:{...env,OMH_PUBLIC_BYOK:'1'},fetcher:async (url,options)=>{
+  received.push({url,key:options.headers['x-goog-api-key'],payload:JSON.parse(options.body)});
+  return new Response(frame('Files received','STOP'));
+ }});
+ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwAB/2+l18kAAAAASUVORK5CYII=','base64');
+ const files=[
+  {name:'selected.txt',type:'text/plain',data:Buffer.from('selected content').toString('base64')},
+  {name:'report.pdf',type:'application/pdf',data:Buffer.from('%PDF-1.4\n%%EOF').toString('base64')},
+  {name:'photo.png',type:'image/png',data:png.toString('base64')},
+ ];
+ const upload={provider:'gemini',messages:[{role:'user',content:'Read these attachments',attachments:files}]};
+ const auth={Authorization:'Bearer test-visitor-upload-key'};
+ assert.equal((await post(upload,{...auth,Origin:'https://other.example'})).status,403);
+ assert.equal((await post(upload,{Authorization:undefined})).status,401);
+ const bad={...files[2],data:Buffer.from('not an image').toString('base64')};
+ assert.equal((await post({...upload,messages:[{role:'user',content:'',attachments:[bad]}]},auth)).status,400);
+ assert.equal((await post({...upload,messages:[{role:'user',content:'',attachments:[{...files[0],data:'a'.repeat(1440000)}]}]},auth)).status,413);
+ assert.equal(received.length,0);
+ const response=await post(upload,auth);
+ assert.equal(response.status,200);
+ const output=await response.text();
+ assert.match(output,/"done":true/);
+ assert.doesNotMatch(output,/test-visitor-upload-key/);
+ assert.equal(received.length,1);
+ assert.equal(received[0].key,'test-visitor-upload-key');
+ assert.match(received[0].url,/^https:\/\/generativelanguage\.googleapis\.com\//);
+ const {parts}=received[0].payload.contents[0];
+ assert.ok(parts.some(p=>p.text==='File: selected.txt\nselected content'));
+ assert.deepEqual(parts.filter(p=>p.inlineData).map(p=>p.inlineData),files.slice(1).map(f=>({mimeType:f.type,data:f.data})));
+ assert.equal((await get('/api/python')).status,404);
+});

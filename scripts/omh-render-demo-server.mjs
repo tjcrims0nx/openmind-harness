@@ -7,7 +7,9 @@ import {configs} from '../lib/provider-config.mjs';
 import {checkMessages, handleChat, listChatProviders, verifyWebAccess} from '../lib/omh-chat.mjs';
 
 const dist = fileURLToPath(new URL('../frontend-next/dist/', import.meta.url));
-const MAX_BODY = 24000;
+import {limits} from '../lib/chat-files.mjs';
+
+const MAX_TEXT_BODY = 24000;
 const types = new Map([
  ['.html','text/html; charset=utf-8'], ['.js','text/javascript; charset=utf-8'],
  ['.css','text/css; charset=utf-8'], ['.webp','image/webp'],
@@ -53,15 +55,15 @@ function adaptResponse(res){
  return api;
 }
 
-async function readBody(req){
+async function readBody(req,maxBody){
  const length=req.headers['content-length'];
- if(length && Number(length)>MAX_BODY){req.resume();throw Object.assign(Error(),{status:413});}
+ if(length && Number(length)>maxBody){req.resume();throw Object.assign(Error(),{status:413});}
  const parts=[];
  let total=0;
  // Stop buffering at the limit, and let Node discard remaining bytes.
  for await(const part of req.iterator({destroyOnReturn:false})){
   total+=part.length;
-  if(total<=MAX_BODY)parts.push(part);
+  if(total<=maxBody)parts.push(part);
   else { req.resume(); throw Object.assign(Error(),{status:413}); }
  }
  return JSON.parse(Buffer.concat(parts).toString('utf8'));
@@ -113,6 +115,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
  const dailyCap=boundedInteger(env.OMH_DEMO_DAILY_LIMIT,20,100);
  const assets=await loadAssets(root);
  let active=0;
+ let reading=0;
  let sharedActive=false;
  let sharedUsed=0;
  let day=-1;
@@ -122,7 +125,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('X-Frame-Options','DENY');
-  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   try{
    if(req.url==='/healthz'&&req.method==='GET')return reply(res,200,{ok:true});
    if(req.url!=='/api/chat'){
@@ -146,10 +149,14 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    if(req.method==='GET')return reply(res,200,{providers});
    if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json'||
       req.headers.accept!=='application/x-ndjson')return reply(res,415,{error:'JSON input and streaming output required'});
-   const body=await readBody(req);
+   if(active+reading>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
+   let body;
+   reading++;
+   try{body=await readBody(req,byok?limits.requestBytes:MAX_TEXT_BODY);}
+   finally{reading--;}
    if(res.destroyed)return;
    if(!body||typeof body!=='object'||Array.isArray(body)||
-      Object.keys(body).length!==2||(!byok&&body.provider!=='gemini')||!checkMessages(body.messages)){
+      Object.keys(body).length!==2||(!byok&&(body.provider!=='gemini'||(Array.isArray(body.messages)&&body.messages.some(message=>message?.attachments))))||!checkMessages(body.messages)){
     return reply(res,400,{error:'Invalid demo chat request'});
    }
    let requestEnv=chatEnv;
