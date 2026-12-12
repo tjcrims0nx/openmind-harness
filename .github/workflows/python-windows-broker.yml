@@ -72,10 +72,15 @@ jobs:
             # For this disposable CI runtime only; do not relax user/app directories.
             & icacls $runtime /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q
             if ($LASTEXITCODE -ne 0) { throw 'Runtime ACL setup failed' }
+            $startup = Invoke-Broker "print(42)`n"
+            if ($startup.ExitCode -ne 0 -or $startup.Out.Trim() -cne '42') {
+              throw "Isolated runtime startup failed: exit=$($startup.ExitCode) stdoutChars=$($startup.Out.Length) stderr=$($startup.Err)"
+            }
+            Write-Host 'Isolated runtime started and returned the expected result'
             $listener.Start()
             $env:OMH_PYTHON_HOST_SECRET = 'host-only'
             $escaped = $secret | ConvertTo-Json -Compress
-            $script = "import sys`nsys.argv = ['-', $escaped, '$($listener.LocalEndpoint.Port)']`n"
+            $script = "import sys`nprint('fixed isolation script started', file=sys.stderr, flush=True)`nsys.argv = ['-', $escaped, '$($listener.LocalEndpoint.Port)']`n"
             $script += [System.IO.File]::ReadAllText((Resolve-Path 'scripts/check-python-appcontainer.py').Path)
             $script += "`nprint('native execution verified')`n"
             $result = Invoke-Broker $script

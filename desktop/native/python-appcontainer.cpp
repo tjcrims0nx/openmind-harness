@@ -244,6 +244,8 @@ int wmain(int argc, wchar_t** argv) {
               &usage, sizeof(usage), nullptr), "job accounting");
         if (code != 0 && usage.TotalUserTime.QuadPart >= limits.BasicLimitInformation.PerJobUserTimeLimit.QuadPart)
             return 125;
+        if (code != 0)
+            std::cerr << "Isolated Python child exit status 0x" << std::hex << code << "\n";
         return code == 0 ? 0 : 1;
     } catch (const std::exception& e) {
         std::cerr << e.what() << "\n";
