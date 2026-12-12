@@ -13,8 +13,12 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
 
+struct Failure : std::runtime_error {
+    DWORD code;
+    Failure(const char* stage, DWORD code) : std::runtime_error(stage), code(code) {}
+};
 static void require(bool ok, const char* stage) {
-    if (!ok) throw std::runtime_error(stage);
+    if (!ok) throw Failure(stage, GetLastError());
 }
 struct Handle {
     HANDLE value;
@@ -90,7 +94,7 @@ static int execute(const std::wstring& id, const std::wstring& script, DWORD par
     HRESULT hr = CreateAppContainerProfile(name.c_str(), name.c_str(), L"OMH execution workspace", nullptr, 0, &sid.value);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
         hr = DeriveAppContainerSidFromAppContainerName(name.c_str(), &sid.value);
-    if (FAILED(hr)) { SetLastError(static_cast<DWORD>(hr)); throw std::runtime_error("AppContainer profile"); }
+    if (FAILED(hr)) { throw Failure("AppContainer profile", static_cast<DWORD>(hr)); }
     auto sidText = sidString(sid.value);
     PWSTR folder = nullptr;
     require(SUCCEEDED(GetAppContainerFolderPath(sidText.c_str(), &folder)), "AppContainer workspace");
@@ -156,8 +160,11 @@ int wmain(int argc, wchar_t** argv) {
         require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization");
         require(argc == 5, "arguments");
         return execute(argv[1], argv[2], std::stoul(argv[3]), std::stoul(argv[4]));
-    } catch (const std::exception& e) {
-        fprintf(stderr, "Windows sandbox unavailable (%s, OS error %lu).\n", e.what(), GetLastError());
+    } catch (const Failure& e) {
+        fprintf(stderr, "Windows sandbox unavailable (%s, OS error %lu).\n", e.what(), e.code);
+        return 125;
+    } catch (const std::exception&) {
+        fputs("Invalid sandbox invocation.\n", stderr);
         return 125;
     }
 }

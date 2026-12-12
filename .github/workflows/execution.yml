@@ -1,0 +1,20 @@
+name: Windows execution acceptance
+on:
+  push:
+    paths: ['native/windows/**','modules/sandbox.mjs','scripts/smoke-windows-execution.mjs','.github/workflows/execution.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - run: ./native/windows/build.ps1
+      - run: node scripts/smoke-windows-execution.mjs
