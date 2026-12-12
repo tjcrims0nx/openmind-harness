@@ -103,7 +103,7 @@ async function findNativeLabel(window, label, checkFocus) {
 }
 async function linuxNativeAction(pid, title, button, selectedPath) {
   const picker = title === 'Attach files';
-  const confirm = ({ 'Save to File Library?': 'Save locally', 'Share document text?': 'Share and send' })[title];
+  const confirm = ({ 'Save to File Library?': 'Save locally', 'Share document text?': 'Share and send', 'Run Python locally?': 'Run Python' })[title];
   assert.ok(picker || confirm, 'Unexpected native dialog');
   if (selectedPath !== undefined) {
     assert.ok(picker && button === 'Open' && isAbsolute(selectedPath), 'Invalid picker action');
@@ -411,7 +411,8 @@ async function main() {
     }
   }
 }
-main().catch(error => {
+module.exports={nativeAction};
+if (require.main === module) main().catch(error => {
   // Source paths, fixture text, UI dumps and transport bodies aren’t emitted.
   const type = error?.name === 'TimeoutError' ? 'UI timeout' :
     error?.code === 'ERR_ASSERTION' ? 'assertion' :

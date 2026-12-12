@@ -1,0 +1,59 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {mkdtemp,mkdir,rm,writeFile,readFile}=require('node:fs/promises');
+const {join,isAbsolute}=require('node:path');
+const {tmpdir}=require('node:os');
+const {_electron}=require('playwright-core');
+const {nativeAction}=require('./smoke-native-file-picker.cjs');
+const stage=name=>console.log('OMH_INSTALLED_PYTHON_STAGE='+name);
+async function main(){
+ assert.equal(process.platform,'linux');
+ assert.ok(isAbsolute(process.env.OMH_TEST_APP||''));
+ assert.match(process.env.OMH_TEST_COMMIT||'',/^[a-f0-9]{40}$/);
+ assert.match(process.env.OMH_TEST_PACKAGE_SHA256||'',/^[a-f0-9]{64}$/);
+ const root=await mkdtemp(join(tmpdir(),'omh-python-installed-'));
+ const profile=join(root,'profile');
+ const fixture=join(root,'host-private.txt');
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>
+  /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|LANG)$/.test(name))),
+  OMH_WORKSPACE:join(root,'workspace'),OMH_STATE_DIR:join(root,'state')};
+ let app;
+ try{
+  await writeFile(fixture,'host-only',{mode:0o600,flag:'wx'});
+  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,
+   args:['--disable-gpu','--password-store=gnome-libsecret','--user-data-dir='+profile],timeout:45000});
+  const page=await app.firstWindow();
+  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  const panel=page.getByRole('region',{name:'Local Python analysis',exact:true});
+  const code=panel.getByRole('textbox',{name:'Python code'});
+  const run=panel.getByRole('button',{name:'Review and run Python'});
+  const journal=join(profile,'python-run-audit','python-audit.json');
+  stage('native-consent-cancel');
+  await code.fill('print("cancelled code must not run")');
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Cancel');
+  await panel.getByText('Python execution canceled.',{exact:true}).waitFor();
+  assert.deepEqual(JSON.parse(await readFile(journal,'utf8')).records.map(r=>r.event),['denied']);
+  stage('native-consent-allow-and-isolation');
+  await code.fill('import os\nassert not os.path.exists('+JSON.stringify(fixture)+')\nprint(sum([10,20,12]))');
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Run Python');
+  await panel.getByText('Python finished. Nothing was sent to a provider.',{exact:true}).waitFor();
+  assert.equal((await panel.getByLabel('Standard output').textContent()).trim(),'42');
+  const raw=await readFile(journal,'utf8');
+  const log=JSON.parse(raw);
+  assert.deepEqual(log.records.map(r=>r.event),['denied','approved','started','completed']);
+  assert.ok(log.records.every(r=>r.platform==='linux'&&Object.keys(r).sort().join(',')==='at,event,platform,previous,runId,sequence,tag'));
+  assert.ok(!raw.includes(fixture)&&!raw.includes('cancelled code')&&!raw.includes('print('));
+  assert.equal(await readFile(fixture,'utf8'),'host-only');
+  stage('installed-python-verified');
+  await mkdir(process.env.OMH_TEST_OUTPUT,{recursive:true});
+  await writeFile(join(process.env.OMH_TEST_OUTPUT,'native-python.json'),JSON.stringify({
+   commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,
+   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true
+  })+'\n');
+ }finally{
+  try{await app?.close();}finally{await rm(root,{recursive:true,force:true});}
+ }
+}
+main().catch(error=>{console.error('Installed Python verification failed: '+(error?.name==='TimeoutError'?'timed out':error?.code==='ERR_ASSERTION'?'assertion':'setup or native action'));process.exitCode=1;});

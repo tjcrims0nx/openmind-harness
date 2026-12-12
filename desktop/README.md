@@ -181,3 +181,28 @@ documents approved for that message; it does not imply that the provider
 used a source for a specific claim. Opening a source sends nothing. When
 encrypted chat saving is on, the chat retains the source IDs, not additional
 copies of the extracts. Links stop opening when the saved document is removed.
+
+### Local Python analysis (development candidate)
+
+In **Settings → Local Python analysis**, type or paste a short Python script
+and select **Review and run Python**. The native dialog approves one run
+only. The result is local text and is not added to the chat or sent to a
+provider. This first workbench does not import saved documents into Python.
+
+Linux requires system Python, Bubblewrap with its required isolation options,
+and OS-backed secure storage. If the isolation probe or secure audit fails,
+there is no direct-interpreter fallback. Linux allows one sandbox process
+with no subprocesses or threads, read-only system runtime, isolated network,
+a 16 MiB temporary volume, and CPU, memory, time and output limits. The app
+allows only one active run and at most four run starts in a rolling minute
+per running desktop profile. Restarting the app resets that admission window.
+
+The audit stores event type, platform, time and an opaque run ID, not code,
+results, paths, credentials, or provider data. Its authentication key is
+protected by OS-backed secure storage. An authenticated chain detects edits
+and partial truncation; replacing the entire journal with an older authentic
+snapshot requires an independent rollback anchor to detect.
+
+The Windows broker is under native verification. The desktop does not enable
+Windows execution until the packaged runtime and writable-storage boundary
+are also verified.

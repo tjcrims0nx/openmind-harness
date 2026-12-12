@@ -2,7 +2,7 @@ name: Desktop design candidate
 on:
   workflow_dispatch:
   push:
-    branches: [test/desktop-preview-design, feat/desktop-file-attachments]
+    branches: [test/desktop-preview-design, feat/desktop-file-attachments, feat/desktop-python-sandbox]
     paths:
       - 'frontend-next/**'
       - 'modules/omjb-cancellation.test.mjs'
@@ -10,6 +10,8 @@ on:
       - 'desktop/**'
       - 'scripts/smoke-installed-openui-chat.cjs'
       - 'scripts/smoke-native-file-picker.cjs'
+      - 'scripts/smoke-installed-python.cjs'
+      - 'modules/python-sandbox.mjs'
       - 'scripts/native-file-picker-windows.ps1'
       - '.github/workflows/installed-openui-chat-check.yml'
       - 'scripts/installed-chat-fixture.cjs'
@@ -26,7 +28,8 @@ jobs:
     with:
       mode: fixture
       verify_recovery_barrier_isolation: true
-      verify_native_picker: ${{ github.ref == 'refs/heads/feat/desktop-file-attachments' }}
+      verify_native_picker: ${{ github.ref == 'refs/heads/feat/desktop-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-sandbox' }}
+      verify_native_python: ${{ github.ref == 'refs/heads/feat/desktop-python-sandbox' }}
   streaming:
     needs: packages
     uses: ./.github/workflows/installed-stream.yml

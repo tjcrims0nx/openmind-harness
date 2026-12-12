@@ -20,3 +20,9 @@ contextBridge.exposeInMainWorld('omhDesktopAttachments',Object.freeze({
  removeSaved:id=>ipcRenderer.invoke('omh:files:remove',id),
  approveSend:request=>ipcRenderer.invoke('omh:files:approve-send',request)
 }));
+
+contextBridge.exposeInMainWorld('omhDesktopPython',Object.freeze({
+ available:()=>ipcRenderer.invoke('omh:python:available'),
+ run:request=>ipcRenderer.invoke('omh:python:run',request),
+ stop:()=>ipcRenderer.invoke('omh:python:stop')
+}));

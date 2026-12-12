@@ -31,6 +31,34 @@ try {
     'print(sum([1, 2, 3]))'
   ].join('\n'));
   assert.equal(result.stdout.trim(), '6');
+  const resources = await executeIsolatedPython([
+    'import errno, os, resource, subprocess, threading',
+    'for launch in (os.fork, lambda: subprocess.run(["/usr/bin/python3", "-c", "pass"], check=True)):',
+    '    try:',
+    '        launch()',
+    '    except OSError as error:',
+    '        assert error.errno == errno.EPERM, error',
+    '    else:',
+    '        raise AssertionError("a second process was permitted")',
+    'try:',
+    '    threading.Thread(target=lambda: None).start()',
+    'except RuntimeError:',
+    '    pass',
+    'else:',
+    '    raise AssertionError("a second thread was permitted")',
+    'for resource_id, cap in ((resource.RLIMIT_AS, 512 * 1024 * 1024), (resource.RLIMIT_CPU, 5)):',
+    '    assert resource.getrlimit(resource_id) == (cap, cap)',
+    '    try:',
+    '        resource.setrlimit(resource_id, (cap + 1, cap + 1))',
+    '    except (OSError, ValueError):',
+    '        pass',
+    '    else:',
+    '        raise AssertionError("the hard resource limit was raised")',
+    'assert os.statvfs("/tmp").f_blocks * os.statvfs("/tmp").f_frsize <= 16 * 1024 * 1024',
+    'print("single process and fixed limits")'
+  ].join('\n'));
+  assert.equal(resources.stdout.trim(), 'single process and fixed limits');
+
   await assert.rejects(executeIsolatedPython('print("x" * 300000)'), /output limit/);
   const controller = new AbortController();
   const execution = executeIsolatedPython('import time; time.sleep(30)', { signal: controller.signal });

@@ -14,6 +14,9 @@ on:
       verify_native_picker:
         type: boolean
         default: false
+      verify_native_python:
+        type: boolean
+        default: false
     secrets:
       OPENAI_API_KEY:
         required: false
@@ -148,6 +151,34 @@ jobs:
           else
             node scripts/smoke-native-file-picker.cjs
           fi
+      - name: Verify installed Python consent, isolation and audit
+        if: inputs.verify_native_python && runner.os == 'Linux'
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          else
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          fi
+          keyring_home=$(mktemp -d "$RUNNER_TEMP/omh-python-keyring.XXXXXX")
+          trap 'rm -rf -- "$keyring_home"' EXIT
+          export HOME="$keyring_home" XDG_DATA_HOME="$keyring_home/.local/share"
+          mkdir -p "$XDG_DATA_HOME"
+          unset GNOME_KEYRING_CONTROL
+          xvfb-run -a dbus-run-session -- bash -c '
+            set -euo pipefail
+            dbus-update-activation-environment DISPLAY XAUTHORITY
+            printf "%s" "$(openssl rand -hex 32)" | timeout 15s gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            printf "%s" "fixture" | timeout 15s secret-tool store --label="OMH CI Python keyring check" omh-ci python
+            test "$(timeout 15s secret-tool lookup omh-ci python)" = fixture
+            timeout 15s secret-tool clear omh-ci python
+            timeout --kill-after=15s 5m node scripts/smoke-installed-python.cjs
+          '
       - name: Save sanitized test evidence
         if: always()
         uses: actions/upload-artifact@v4

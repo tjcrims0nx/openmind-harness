@@ -1,0 +1,114 @@
+name: Windows Python execution broker
+on:
+  push:
+    paths:
+      - desktop/native/python-appcontainer.cpp
+      - scripts/check-python-appcontainer.py
+      - .github/workflows/python-windows-broker.yml
+  pull_request:
+    paths:
+      - desktop/native/python-appcontainer.cpp
+      - scripts/check-python-appcontainer.py
+      - .github/workflows/python-windows-broker.yml
+permissions:
+  contents: read
+jobs:
+  windows-broker:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile the native broker
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /D_WIN32_WINNT=0x0A00 desktop\native\python-appcontainer.cpp /Fe:python-appcontainer.exe
+      - name: Exercise the broker's real pipes and Windows containment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path '.\python-appcontainer.exe').Path
+          $root = Join-Path $env:RUNNER_TEMP ('omh-python-' + [guid]::NewGuid())
+          $runtime = Join-Path $root 'runtime'
+          $secret = Join-Path $root 'host-only.txt'
+          New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+          $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+          function Start-Broker([string]$Source) {
+            $spec = [System.Diagnostics.ProcessStartInfo]::new($exe)
+            $spec.ArgumentList.Add($runtime)
+            $spec.UseShellExecute = $false
+            $spec.RedirectStandardInput = $true
+            $spec.RedirectStandardOutput = $true
+            $spec.RedirectStandardError = $true
+            $spec.CreateNoWindow = $true
+            $spec.StandardInputEncoding = [System.Text.UTF8Encoding]::new($false)
+            $process = [System.Diagnostics.Process]::Start($spec)
+            $process.StandardInput.Write($Source)
+            $process.StandardInput.Close()
+            return $process
+          }
+          function Invoke-Broker([string]$Source) {
+            $process = Start-Broker $Source
+            try {
+              $stdout = $process.StandardOutput.ReadToEndAsync()
+              $stderr = $process.StandardError.ReadToEndAsync()
+              if (-not $process.WaitForExit(17500)) { throw 'Broker failed its own deadline' }
+              return [pscustomobject]@{ExitCode=$process.ExitCode; Out=$stdout.GetAwaiter().GetResult(); Err=$stderr.GetAwaiter().GetResult()}
+            } finally {
+              if (-not $process.HasExited) { $process.Kill() }
+              $process.Dispose()
+            }
+          }
+          try {
+            Copy-Item -Path (Join-Path $env:pythonLocation '*') -Destination $runtime -Recurse -Force
+            [System.IO.File]::WriteAllText($secret, 'host-only')
+            $hash = (Get-FileHash -LiteralPath $secret -Algorithm SHA256).Hash
+            # For this disposable CI runtime only; do not relax user/app directories.
+            & icacls $runtime /grant '*S-1-15-2-2:(OI)(CI)(RX)' /T /Q
+            if ($LASTEXITCODE -ne 0) { throw 'Runtime ACL setup failed' }
+            $listener.Start()
+            $env:OMH_PYTHON_HOST_SECRET = 'host-only'
+            $escaped = $secret | ConvertTo-Json -Compress
+            $script = "import sys`nsys.argv = ['-', $escaped, '$($listener.LocalEndpoint.Port)']`n"
+            $script += [System.IO.File]::ReadAllText((Resolve-Path 'scripts/check-python-appcontainer.py').Path)
+            $script += "`nprint('native execution verified')`n"
+            $result = Invoke-Broker $script
+            if ($result.ExitCode -ne 0 -or $result.Out.Trim() -cne 'native execution verified') { throw "Native broker isolation failed: $($result.ExitCode) $($result.Err)" }
+            if ((Get-FileHash -LiteralPath $secret -Algorithm SHA256).Hash -cne $hash) { throw 'Host fixture changed' }
+            if (Test-Path (Join-Path $runtime 'unauthorized-write.txt')) { throw 'Runtime write escaped' }
+
+            $memory = Invoke-Broker "try:`n x=bytearray(768*1024*1024)`nexcept MemoryError:`n print('job memory blocked')`nelse:`n raise AssertionError('allocation escaped job limit')`n"
+            if ($memory.ExitCode -ne 0 -or $memory.Out.Trim() -cne 'job memory blocked') { throw "Job memory limit not verified: $($memory.ExitCode) $($memory.Err)" }
+            $wall = Invoke-Broker "import time`ntime.sleep(30)`n"
+            if ($wall.ExitCode -ne 124) { throw "Wall timeout not verified: $($wall.ExitCode) $($wall.Err)" }
+            $cpu = Invoke-Broker "print('CPU limit test started', flush=True)`nwhile True: pass`n"
+            if ($cpu.ExitCode -ne 125 -or $cpu.Out.Trim() -cne 'CPU limit test started') { throw "Job CPU-time termination not verified: $($cpu.ExitCode) $($cpu.Err)" }
+
+            $live = Start-Broker "import os,time`nprint(os.getpid(), flush=True)`ntime.sleep(30)`n"
+            try {
+              $line = $live.StandardOutput.ReadLineAsync()
+              if (-not $line.Wait(5000) -or $line.Result -notmatch '^\d+$') { throw 'Could not identify sandboxed child' }
+              $childId = [int]$line.Result
+              $child = [System.Diagnostics.Process]::GetProcessById($childId)
+              try {
+                $live.Kill()
+                if (-not $live.WaitForExit(5000) -or -not $child.WaitForExit(5000)) { throw 'Killing broker did not close the Windows job' }
+              } finally {
+                $child.Dispose()
+              }
+            } finally {
+              if (-not $live.HasExited) { $live.Kill() }
+              $live.Dispose()
+            }
+            Write-Host 'Windows stdin/stdout broker, denial checks, memory, CPU, wall and job cancellation passed'
+          } finally {
+            $listener.Stop()
+            Remove-Item Env:OMH_PYTHON_HOST_SECRET -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force $root
+          }

@@ -7,6 +7,7 @@ import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 import {ChatOrb} from './ComposerOrb';
 import {FileLibrary,libraryMessage,type LocalFile,type AttachmentAPI} from './FileLibrary';
+import {PythonAnalysis,pythonAnalysisApi} from './PythonAnalysis';
 
 type TranscriptMessage=ConversationMessage;
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -73,6 +74,7 @@ export function App(){
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const attachments=attachmentApi();
+ const pythonAnalysis=pythonAnalysisApi();
  const [files,setFiles]=useState<LocalFile[]>([]);
  const [chatFiles,setChatFiles]=useState<LocalFile[]>([]);
  const [sourceId,setSourceId]=useState<string>();
@@ -387,6 +389,7 @@ export function App(){
        setShowSettings(false);setView('Chat');
        setNotice('Library document attached. You’ll approve any sharing when you send.');
       }}/>}
+     {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis}/>}
      <section aria-labelledby="native-workspace-title">
       <h3 id="native-workspace-title">Workspace</h3>
       <p>View local workspace information and runtime controls.</p>

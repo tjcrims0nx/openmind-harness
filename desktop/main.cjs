@@ -3,7 +3,7 @@
 // Only the bundled 127.0.0.1 dashboard is loaded into the renderer.
 const {app,BrowserWindow,Menu,shell,dialog,nativeImage,ipcMain,safeStorage}=require('electron');
 const {spawn}=require('node:child_process');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,randomBytes}=require('node:crypto');
 const {join,resolve}=require('node:path');
 const {mkdirSync,existsSync,rmSync,openSync,closeSync,fsyncSync,writeFileSync,readFileSync,renameSync,lstatSync,unlinkSync}=require('node:fs');
 const {writeFile,readFile}=require('node:fs/promises');
@@ -15,6 +15,12 @@ const attachmentVault=createAttachmentVault();
 const {openFileLibrary}=require('./file-library.cjs');
 const {extractInWorker}=require('./document-worker.cjs');
 const {validateShareRequest,prepareDocumentMessage}=require('./document-context.cjs');
+const {createPythonExecution}=require('./python-execution.cjs');
+const {openPythonAudit}=require('./python-audit.cjs');
+let pythonBroker;
+let pythonBackend;
+let pythonReady;
+let pythonAudit;
 let sharingDocuments=false;
 let shareEpoch=0;
 let savingLibrary=false;
@@ -24,6 +30,75 @@ function documentLibrary(path=join(app.getPath('userData'),'file-library.v1')){
   encrypt:value=>safeStorage.encryptString(value),
   decrypt:value=>safeStorage.decryptString(value)
  });
+}
+function pythonJournal(){
+ if(!checkpointEncryptionAvailable())throw Error('Secure Python audit unavailable');
+ if(pythonAudit)return pythonAudit;
+ const directory=join(app.getPath('userData'),'python-run-audit');
+ const keyPath=join(app.getPath('userData'),'python-audit-key.v1');
+ let key, fd;
+ try{
+  try{
+   const info=lstatSync(keyPath);
+   if(!info.isFile()||info.nlink!==1||info.size<1||info.size>8192||
+      (process.platform==='linux'&&(info.mode&0o077)!==0))throw Error('Invalid Python audit key');
+   const sealed=safeStorage.decryptString(readFileSync(keyPath));
+   if(!/^[0-9a-f]{64}$/.test(sealed))throw Error('Invalid Python audit key');
+   key=Buffer.from(sealed,'hex');
+   pythonAudit=openPythonAudit({directory,key});
+  }catch(error){
+   if(error.code!=='ENOENT'||existsSync(directory))throw error;
+   key=randomBytes(32);
+   fd=openSync(keyPath,'wx',0o600);
+   writeFileSync(fd,safeStorage.encryptString(key.toString('hex')));
+   fsyncSync(fd);
+   closeSync(fd);
+   fd=undefined;
+   pythonAudit=openPythonAudit({directory,key,create:true});
+  }
+  return pythonAudit;
+ }finally{
+  key?.fill(0);
+  if(fd!==undefined)closeSync(fd);
+ }
+}
+function getPythonBroker(){
+ if(pythonBroker)return pythonBroker;
+ if(!pythonBackend||!checkpointEncryptionAvailable())return null;
+ pythonBroker=createPythonExecution({
+  authorize:isWorkspaceSender,
+  approve:async({bytes,digest})=>{
+   const prompt=await dialog.showMessageBox(windowRef,{
+    type:'question',title:'Run Python locally?',message:'Run the code shown in Settings one time?',
+    detail:'Only this reviewed script will run. It will not access saved files, credentials, or the network.\n\nCode size: '+bytes+' bytes\nSHA-256: '+digest,
+    buttons:['Cancel','Run Python'],defaultId:0,cancelId:0,noLink:true
+   });
+   return prompt.response===1;
+  },
+  audit:{append:event=>pythonJournal().append(event)},
+  execute:pythonBackend,
+  platform:process.platform
+ });
+ return pythonBroker;
+}
+ipcMain.handle('omh:python:available',async(event,...args)=>{
+ if(args.length||!isWorkspaceSender(event))return false;
+ await pythonReady;
+ return isWorkspaceSender(event)&&Boolean(getPythonBroker());
+});
+ipcMain.handle('omh:python:run',(event,request,...args)=>{
+ if(args.length||!isWorkspaceSender(event))return {status:'denied'};
+ return getPythonBroker()?.run(event,request)??{status:'unavailable'};
+});
+ipcMain.handle('omh:python:stop',(event,...args)=>args.length===0&&isWorkspaceSender(event)&&Boolean(pythonBroker?.cancel(event)));
+async function initializePython(){
+ // The Windows probe is not a shipped interpreter. No direct Python fallback.
+ if(process.platform!=='linux')return;
+ try{
+  const backend=await import(pathToFileURL(join(runtimeFolder(),'modules','python-sandbox.mjs')).href);
+  await backend.verifyPythonSandboxStartup();
+  pythonBackend=backend.executeIsolatedPython;
+ }catch{ /* unavailable remains false */ }
 }
 function libraryFailure(error){
  return {status:error?.message==='secure-storage-unavailable'?'storage-unavailable':'unavailable'};
@@ -323,7 +398,7 @@ ipcMain.on('omh:chat-checkpoint:privacy',event=>{
 });
 ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
  const result=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
- if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command)){attachmentVault.clear();shareEpoch++;}
+ if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command)){attachmentVault.clear();shareEpoch++;pythonBroker?.invalidate();}
  event.returnValue=result;
 });
 ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
@@ -438,7 +513,7 @@ function createWindow({recovery=false}={}){
  const target=windowRef;
  const crashedContents=target.webContents;
  target.webContents.on('render-process-gone',(_event,details)=>{
-  if(windowRef===target){attachmentVault.clear();shareEpoch++;}
+  if(windowRef===target){attachmentVault.clear();shareEpoch++;pythonBroker?.invalidate();}
   recoverRenderer(crashedContents,details,'webContents');
  });
  target.webContents.on('did-fail-load',(_event,code,_description,url,isMainFrame)=>{
@@ -1025,7 +1100,7 @@ function createWindow({recovery=false}={}){
   });
  }
  target.webContents.on('did-start-navigation',details=>{
-  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument){attachmentVault.clear();shareEpoch++;}
+  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument){attachmentVault.clear();shareEpoch++;pythonBroker?.invalidate();}
  });
  windowRef.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  windowRef.webContents.on('will-navigate',(event,url)=>{
@@ -1044,7 +1119,7 @@ function createWindow({recovery=false}={}){
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
  )));
- target.on('closed',()=>{if(windowRef===target){attachmentVault.clear();shareEpoch++;windowRef=null;}});
+ target.on('closed',()=>{if(windowRef===target){attachmentVault.clear();shareEpoch++;pythonBroker?.invalidate();windowRef=null;}});
 }
 function menu(){
  const template=[
@@ -1129,6 +1204,7 @@ if(!app.requestSingleInstanceLock()){
    target.focus();
   }
  });
+ app.on('before-quit',()=>pythonBroker?.invalidate());
  app.on('before-quit',stopRuntime);
  app.on('window-all-closed',()=>{if(process.platform!=='darwin')app.quit();});
  app.on('activate',()=>{if(!BrowserWindow.getAllWindows().length)createWindow();});
@@ -1137,6 +1213,7 @@ if(!app.requestSingleInstanceLock()){
   await restoreChatCheckpoint();
   if(quitting)return;
   menu();
+  pythonReady=initializePython();
   createWindow();
   if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
   try{startRuntime();}catch(e){showFailure(e.message);}
