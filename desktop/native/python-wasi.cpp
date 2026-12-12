@@ -1,6 +1,15 @@
 // CI feasibility launcher, not a shipped integration. The host supervisor
 // supplies absolute, checksum-verified immutable module and stdlib paths.
+// Wasmtime's C ABI uses anonymous structs/unions; scope MSVC C4201 to
+// upstream headers while keeping /W4 /WX for all broker code.
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4201)
+#endif
 #include <wasmtime.h>
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 #include <wasi.h>
 
 #include <array>
