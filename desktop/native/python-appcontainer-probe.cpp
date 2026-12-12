@@ -77,7 +77,7 @@ int wmain(int argc, wchar_t** argv) {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
         limits.BasicLimitInformation.LimitFlags =
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
-            JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
+            JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_JOB_TIME;
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
         limits.BasicLimitInformation.PerJobUserTimeLimit.QuadPart = 5LL * 10000000;
         limits.JobMemoryLimit = 512ULL * 1024 * 1024;
