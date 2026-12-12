@@ -79,7 +79,7 @@ int wmain(int argc, wchar_t** argv) {
             JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
             JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_PROCESS_TIME;
         limits.BasicLimitInformation.ActiveProcessLimit = 1;
-        limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart = 5LL * 10000000;
+        limits.BasicLimitInformation.PerJobUserTimeLimit.QuadPart = 5LL * 10000000;
         limits.JobMemoryLimit = 512ULL * 1024 * 1024;
         check(SetInformationJobObject(job.h, JobObjectExtendedLimitInformation,
               &limits, sizeof(limits)), "SetInformationJobObject");
@@ -98,11 +98,23 @@ int wmain(int argc, wchar_t** argv) {
         PROCESS_INFORMATION pi{};
         std::wstring command = quote(python) + L" -I -S -B " + quote(script)
                              + L" " + quote(argv[2]) + L" " + quote(argv[3]);
-        // Explicit, minimal environment. No inherited provider credentials or handles.
-        wchar_t env[] = L"PATH=C:\\Windows\\System32\0SystemRoot=C:\\Windows\0";
+        // Windows needs profile environment fields to construct the AppContainer.
+        // Forward only these OS-defined fields, never the complete broker environment.
+        std::wstring env;
+        for (const wchar_t* key : {L"APPDATA", L"LOCALAPPDATA", L"SystemRoot",
+                                   L"TEMP", L"TMP", L"USERPROFILE"}) {
+            DWORD n = GetEnvironmentVariableW(key, nullptr, 0);
+            check(n > 0, "required OS profile environment variable missing");
+            std::wstring value(n, L'\0');
+            DWORD copied = GetEnvironmentVariableW(key, value.data(), n);
+            check(copied > 0 && copied < n, "read OS profile environment");
+            value.resize(copied);
+            env.append(key).append(L"=").append(value).push_back(L'\0');
+        }
+        env.push_back(L'\0');
         check(CreateProcessW(python.c_str(), command.data(), nullptr, nullptr, FALSE,
               EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW |
-              CREATE_UNICODE_ENVIRONMENT, env, root.c_str(), &startup.StartupInfo, &pi),
+              CREATE_UNICODE_ENVIRONMENT, env.data(), root.c_str(), &startup.StartupInfo, &pi),
               "CreateProcessW");
         Handle process, thread, token;
         process.h = pi.hProcess;
