@@ -60,15 +60,21 @@ jobs:
           try {
             Copy-Item -Path (Join-Path $env:pythonLocation '*') -Destination $runtime -Recurse -Force
             Copy-Item scripts/check-python-appcontainer.py (Join-Path $runtime 'omh-isolation-check.py')
-            Set-Content -NoNewline $secret 'host-only'
+            [System.IO.File]::WriteAllText($secret, 'host-only')
+            if ([System.IO.File]::ReadAllText($secret) -cne 'host-only') { throw 'Host fixture setup failed' }
+            $expectedHash = (Get-FileHash -LiteralPath $secret -Algorithm SHA256).Hash
             # Read and execute access only for the disposable runtime.
             & icacls $runtime /grant '*S-1-15-2-1:(OI)(CI)(RX)' /T /Q
             if ($LASTEXITCODE -ne 0) { throw 'Runtime ACL setup failed' }
+            if ((Get-FileHash -LiteralPath $secret -Algorithm SHA256).Hash -cne $expectedHash) { throw 'Host fixture changed during runtime setup' }
+            Write-Host 'Host fixture verified before sandbox launch'
             $listener.Start()
             $env:OMH_PYTHON_HOST_SECRET = 'host-only'
             & .\python-appcontainer-probe.exe $runtime $secret $listener.LocalEndpoint.Port
             if ($LASTEXITCODE -ne 0) { throw "Native Python isolation failed: $LASTEXITCODE" }
-            if ((Get-Content -Raw $secret) -ne 'host-only') { throw 'Host fixture changed' }
+            if (-not [System.IO.File]::Exists($secret)) { throw 'Host fixture missing after sandbox execution' }
+            if ((Get-FileHash -LiteralPath $secret -Algorithm SHA256).Hash -cne $expectedHash) { throw 'Host fixture changed' }
+            if ([System.IO.File]::ReadAllText($secret) -cne 'host-only') { throw 'Host fixture contents changed' }
             if (Test-Path (Join-Path $runtime 'unauthorized-write.txt')) { throw 'Runtime write escaped' }
             Write-Host 'Real Windows AppContainer isolation checks passed'
           } finally {
