@@ -1,6 +1,6 @@
 // First-stage internal execution backend. Do not expose through IPC until
 // approval, audit, aggregate resource controls and installed acceptance land.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 const MAX_SOURCE_BYTES = 64 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
@@ -20,6 +20,18 @@ export async function executeIsolatedPython(source, { signal } = {}) {
   }
   if (signal?.aborted) throw new Error('Python execution cancelled');
 
+  // Reject older Bubblewrap builds rather than dropping required protections.
+  const probe = spawnSync(BWRAP, ['--help'], {
+    env: { PATH: '/usr/bin', LANG: 'C.UTF-8' },
+    encoding: 'utf8', timeout: 2000, maxBuffer: 65536
+  });
+  const help = (probe.stdout || '') + (probe.stderr || '');
+  if (probe.error || probe.status !== 0 ||
+      !/(?:^|\s)--disable-userns(?:\s|$)/m.test(help) ||
+      !/(?:^|\s)--size(?:\s|$)/m.test(help)) {
+    throw new Error('Python sandbox unavailable: Bubblewrap lacks required isolation options');
+  }
+
   // No host home, workspace, credentials, environment or network namespace.
   // Only the trusted system runtime is mounted, read-only. No host output
   // directory is writable. Results are bounded text, not filesystem paths.
@@ -27,7 +39,7 @@ export async function executeIsolatedPython(source, { signal } = {}) {
     '--as=536870912:536870912', '--cpu=5:5',
     '--fsize=1048576:1048576', '--nofile=64:64', '--core=0:0',
     '--', BWRAP,
-    '--unshare-all', '--disable-userns', '--die-with-parent', '--new-session',
+    '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session',
     '--clearenv', '--setenv', 'PATH', '/usr/bin',
     '--setenv', 'HOME', '/nonexistent', '--setenv', 'LANG', 'C.UTF-8',
     '--ro-bind', '/usr', '/usr',
@@ -35,7 +47,7 @@ export async function executeIsolatedPython(source, { signal } = {}) {
     '--symlink', 'usr/lib64', '/lib64',
     '--dev', '/dev', '--proc', '/proc',
     '--size', '16777216', '--tmpfs', '/tmp',
-    '--chdir', '/tmp',
+    '--remount-ro', '/', '--chdir', '/tmp',
     '--', '/usr/bin/python3', '-I', '-S', '-B', '-'
   ];
 
