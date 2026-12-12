@@ -38,14 +38,20 @@ int wmain(int argc,wchar_t** argv){
     if(!memory){puts("commit denied");return 10;}
     puts("commit granted");fflush(stdout);Sleep(3500);return 0;
  }
- if(action.rfind(L"network-",0)==0){
-    WSADATA wsa;if(WSAStartup(MAKEWORD(2,2),&wsa))return 6;
+ if(action.rfind(L"network-",0)==0 || action.rfind(L"control-",0)==0){
+    bool control=action.rfind(L"control-",0)==0;
+    WSADATA wsa;
+    int startup=WSAStartup(MAKEWORD(2,2),&wsa);
+    if(startup){
+       printf("Winsock initialization refused: %d\n",startup);
+       return !control && (startup==WSAEACCES || startup==WSASYSNOTREADY)?0:6;
+    }
     SOCKET s=socket(AF_INET,SOCK_STREAM,IPPROTO_TCP);
-    if(s==INVALID_SOCKET){return WSAGetLastError()==WSAEACCES?0:7;}
+    if(s==INVALID_SOCKET){return !control && WSAGetLastError()==WSAEACCES?0:7;}
     sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
     addr.sin_port=htons(static_cast<u_short>(std::stoi(action.substr(8))));
-    if(connect(s,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0)return 8;
-    return WSAGetLastError()==WSAEACCES?0:7;
+    if(connect(s,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))==0)return control?0:8;
+    return !control && WSAGetLastError()==WSAEACCES?0:7;
  }
  return 9;
 }

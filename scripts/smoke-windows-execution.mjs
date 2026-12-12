@@ -42,7 +42,9 @@ try {
     const listener=createServer(socket=>socket.end());
     await new Promise(ok=>listener.listen(0,'127.0.0.1',ok));
     try{
-      await probe('network-'+listener.address().port);
+      await promisify(execFile)(exe,['control-'+listener.address().port],{timeout:5000});
+      const network=await probe('network-'+listener.address().port);
+      console.log('Guest loopback probe denied.',network.stdout.trim());
     }finally{await new Promise(ok=>listener.close(ok));}
     assert.match((await probe('per-job-memory')).stdout,/second commitment denied/);
     const outcomes=await Promise.allSettled(Array.from({length:8},()=>probe('memory')));
