@@ -81,3 +81,6 @@ Path('/workspace/result.txt').write_text('isolated')
   await rm(workspace, {recursive: true, force: true});
   await rm(privateRoot, {recursive: true, force: true});
 }
+
+// Require the dedicated Python backend to pass on the same real Linux runner.
+await import('./check-python-sandbox-linux.mjs');
