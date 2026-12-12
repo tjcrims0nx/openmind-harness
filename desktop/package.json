@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node make-icon.cjs && electron .",
     "dist": "node package-desktop.cjs",
+    "predist:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../native/windows/build.ps1",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never"
   },
@@ -97,6 +98,7 @@
     ],
     "asar": true,
     "win": {
+      "extraResources": [{"from":"../modules/bin/omh-executor.exe","to":"omh-runtime/modules/bin/omh-executor.exe"}],
       "target": [
         "nsis",
         "portable"
