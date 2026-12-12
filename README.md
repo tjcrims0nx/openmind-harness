@@ -131,3 +131,7 @@ These previews are separate from the Windows and Linux desktop release.
 ### MCP bridge attribution
 
 The local, administrator-authorized OMJB evidence-call candidate incorporates Blackfrost-AI's Apache-2.0 audit journal and schema validator from [OMH MCP Bridge](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/92925a476328295470eb34c751102a696778e098). The host adapter preserves Harness's supervised stdio transport. The desktop candidate also integrates the standalone bridge SDK client adapted from [revision `39b0f9a`](https://github.com/tjcrims0nx/omh-mcp-bridge/tree/39b0f9a8d9872077524c5c99e5721aba1deff367). The upstream HTTPS listener and mobile clients remain outside this integration. See `modules/bridge-audit/UPSTREAM.md` for provenance and limitations.
+
+---
+
+**Thank you to [Blackfrost-AI](https://github.com/Blackfrost-AI) for contributing to the MCP Bridge and helping bring audited, read-only evidence tools to OpenMind Harness.**
