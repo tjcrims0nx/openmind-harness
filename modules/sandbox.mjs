@@ -4,7 +4,7 @@ import {spawn,spawnSync} from 'node:child_process';
 import {realpath,mkdir} from 'node:fs/promises';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {isAbsolute} from 'node:path';
+import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 const COMMANDS=new Set(['node','python3','git','sh']);
 const windowsRunner=fileURLToPath(new URL('./bin/omh-executor.exe',import.meta.url));
@@ -17,13 +17,13 @@ export function sandboxArgs({workspace,command,args=[],network=false}={}) {
 export function isolatedArgs(opts){return sandboxArgs(opts);}
 export function sandboxAvailable(){
   if(process.platform==='win32')return process.arch==='x64'&&existsSync(windowsRunner);
-  return process.platform==='linux'&&spawnSync('bwrap',['--version'],{stdio:'ignore'}).status===0;
+  return process.platform==='linux'&&spawnSync('/usr/bin/bwrap',['--version'],{stdio:'ignore'}).status===0;
 }
 function windowsHostEnvironment(){
   // Windows resolves AppContainer profiles and system resources in the
   // trusted launcher. The launcher constructs the guest environment separately.
-  const keys=['SystemRoot','windir','SystemDrive','ProgramData','ALLUSERSPROFILE','APPDATA','LOCALAPPDATA','USERPROFILE','PUBLIC','ProgramFiles','ProgramFiles(x86)','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)','TEMP','TMP','ComSpec','PATH','PATHEXT','OS','USERNAME','USERDOMAIN','HOMEDRIVE','HOMEPATH'];
-  return Object.fromEntries(keys.filter(key=>process.env[key]!==undefined).map(key=>[key,process.env[key]]));
+  const keys=['SystemRoot','windir','SystemDrive','ProgramData','ALLUSERSPROFILE','APPDATA','LOCALAPPDATA','USERPROFILE','PUBLIC','ProgramFiles','ProgramFiles(x86)','ProgramW6432','CommonProgramFiles','CommonProgramFiles(x86)','TEMP','TMP','ComSpec','PATHEXT','OS','USERNAME','USERDOMAIN','HOMEDRIVE','HOMEPATH'];
+  return {...Object.fromEntries(keys.filter(key=>process.env[key]!==undefined).map(key=>[key,process.env[key]])),PATH:join(process.env.SystemRoot,'System32')};
 }
 export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxOutputBytes=65536,signal,network=false}={}) {
   signal?.throwIfAborted();
@@ -49,6 +49,7 @@ export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxO
    return await new Promise((ok,fail)=>{
     const child=spawn(windows?windowsRunner:'/bin/sh',launch,{
       stdio:['pipe','pipe','pipe'],windowsHide:true,
+      ...(windows?{cwd:join(process.env.SystemRoot,'System32')}:{}),
       env:windows?windowsHostEnvironment(): {PATH:'/usr/bin:/bin'},
     });
     child.stdin.on('error',()=>{});

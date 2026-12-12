@@ -19,3 +19,5 @@ jobs:
       - run: ./native/windows/build.ps1
       - run: ./native/windows/build-test.ps1
       - run: node scripts/smoke-windows-execution.mjs
+      - name: Verify execution without administrator membership
+        run: ./native/windows/smoke-standard-user.ps1

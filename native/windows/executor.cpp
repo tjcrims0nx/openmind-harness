@@ -14,6 +14,7 @@ static std::wstring quoteArgument(const std::wstring& value) {
 }
 int wmain(int argc, wchar_t** argv) {
     try {
+        require(SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32),"system library search");
         require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization");
         require(argc >= 5 && argc <= 70, "arguments");
         std::wstring tool=argv[4];
