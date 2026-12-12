@@ -1,0 +1,57 @@
+name: Windows Python WASI feasibility
+on:
+  push:
+    paths:
+      - desktop/native/python-wasi.cpp
+      - scripts/check-python-wasi.py
+      - .github/workflows/python-windows-wasi.yml
+  pull_request:
+    paths:
+      - desktop/native/python-wasi.cpp
+      - scripts/check-python-wasi.py
+      - .github/workflows/python-windows-wasi.yml
+permissions:
+  contents: read
+jobs:
+  windows-wasi-python:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the pinned interpreter and WASI runtime before extraction
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Fetch-CheckedZip([string]$Url, [string]$Hash, [string]$Destination) {
+            $zip = "$Destination.zip"
+            Invoke-WebRequest -Uri $Url -OutFile $zip
+            if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Hash) {
+              throw 'WASI archive checksum mismatch'
+            }
+            Expand-Archive -LiteralPath $zip -DestinationPath $Destination
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'omh-python-wasi'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          Fetch-CheckedZip 'https://github.com/brettcannon/cpython-wasi-build/releases/download/v3.13.17/python-3.13.17-wasi_sdk-24.zip' 'ceec2512d4bf2d2377a4791603e9879329c9b6aa0e7514a19ef827cdefe3b274' (Join-Path $root 'python')
+          Fetch-CheckedZip 'https://github.com/bytecodealliance/wasmtime/releases/download/v48.0.11/wasmtime-v48.0.11-x86_64-windows-c-api.zip' 'ac85fed2dc7cfed8daab447afc436968e1ac18028a03ae39fd4d33ebd4c4c06d' (Join-Path $root 'wasmtime')
+          "OMH_WASI_ROOT=$root" >> $env:GITHUB_ENV
+          "OMH_WASMTIME=$root\wasmtime\wasmtime-v48.0.11-x86_64-windows-c-api" >> $env:GITHUB_ENV
+      - name: Compile the native capability host
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /WX /I"%OMH_WASMTIME%\include" desktop\native\python-wasi.cpp "%OMH_WASMTIME%\lib\wasmtime.dll.lib" /Fe:"%OMH_WASI_ROOT%\python-wasi.exe"
+          if errorlevel 1 exit /b 1
+          copy /Y "%OMH_WASMTIME%\lib\wasmtime.dll" "%OMH_WASI_ROOT%\wasmtime.dll"
+      - name: Exercise real CPython WASI with bounded host capabilities
+        shell: pwsh
+        run: |
+          $root = $env:OMH_WASI_ROOT
+          python scripts/check-python-wasi.py "$root\python-wasi.exe" "$root\python\python.wasm" "$root\python\lib"
+          if ($LASTEXITCODE -ne 0) { throw 'Native WASI proof did not pass' }
