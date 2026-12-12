@@ -85,12 +85,12 @@ static int execute(const std::wstring& id, const std::wstring& script, DWORD par
     require(parent.value != nullptr, "host lifetime");
     require(id.size() == 64 && id.find_first_not_of(L"0123456789abcdef") == std::wstring::npos, "workspace identity");
     require(!script.empty() && script.size() <= 8192, "script size");
-    std::wstring name = L"OpenMind.Harness." + id;
+    std::wstring name = L"OpenMind.Harness." + id.substr(0, 40);
     ContainerSid sid;
     HRESULT hr = CreateAppContainerProfile(name.c_str(), name.c_str(), L"OMH execution workspace", nullptr, 0, &sid.value);
     if (hr == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))
         hr = DeriveAppContainerSidFromAppContainerName(name.c_str(), &sid.value);
-    require(SUCCEEDED(hr), "AppContainer profile");
+    if (FAILED(hr)) { SetLastError(static_cast<DWORD>(hr)); throw std::runtime_error("AppContainer profile"); }
     auto sidText = sidString(sid.value);
     PWSTR folder = nullptr;
     require(SUCCEEDED(GetAppContainerFolderPath(sidText.c_str(), &folder)), "AppContainer workspace");
@@ -153,6 +153,7 @@ static int execute(const std::wstring& id, const std::wstring& script, DWORD par
 }
 int wmain(int argc, wchar_t** argv) {
     try {
+        require(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED)), "COM initialization");
         require(argc == 5, "arguments");
         return execute(argv[1], argv[2], std::stoul(argv[3]), std::stoul(argv[4]));
     } catch (const std::exception& e) {

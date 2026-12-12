@@ -35,7 +35,7 @@ export async function runSandbox({workspace,command,args=[],timeoutMs=30000,maxO
   return new Promise((ok,fail)=>{
     const child=spawn(windows?windowsRunner:'bwrap',argv,{
       stdio:['pipe','pipe','pipe'],windowsHide:true,
-      env:windows?{SystemRoot:process.env.SystemRoot}: {PATH:'/usr/bin:/bin'},
+      env:windows?{SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,LOCALAPPDATA:process.env.LOCALAPPDATA}: {PATH:'/usr/bin:/bin'},
     });
     child.stdin.on('error',()=>{});
     child.stdin.end();
