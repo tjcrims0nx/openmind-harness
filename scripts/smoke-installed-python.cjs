@@ -7,7 +7,7 @@ const {_electron}=require('playwright-core');
 const {nativeAction}=require('./smoke-native-file-picker.cjs');
 const stage=name=>console.log('OMH_INSTALLED_PYTHON_STAGE='+name);
 async function main(){
- assert.equal(process.platform,'linux');
+ assert.ok(['linux','win32'].includes(process.platform));
  assert.ok(isAbsolute(process.env.OMH_TEST_APP||''));
  assert.match(process.env.OMH_TEST_COMMIT||'',/^[a-f0-9]{40}$/);
  assert.match(process.env.OMH_TEST_PACKAGE_SHA256||'',/^[a-f0-9]{64}$/);
@@ -15,13 +15,13 @@ async function main(){
  const profile=join(root,'profile');
  const fixture=join(root,'host-private.txt');
  const env={...Object.fromEntries(Object.entries(process.env).filter(([name])=>
-  /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|LANG)$/.test(name))),
+  /^(HOME|PATH|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_RUNTIME_DIR|XDG_CURRENT_DESKTOP|LANG|SYSTEMROOT|WINDIR|COMSPEC|LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|HOMEDRIVE|HOMEPATH|TMP|TEMP)$/i.test(name))),
   OMH_WORKSPACE:join(root,'workspace'),OMH_STATE_DIR:join(root,'state')};
  let app;
  try{
   await writeFile(fixture,'host-only',{mode:0o600,flag:'wx'});
   app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,
-   args:['--disable-gpu','--password-store=gnome-libsecret','--user-data-dir='+profile],timeout:45000});
+   args:['--disable-gpu','--user-data-dir='+profile,...(process.platform==='linux'?['--password-store=gnome-libsecret']:[])],timeout:45000});
   const page=await app.firstWindow();
   await page.getByRole('button',{name:'Settings',exact:true}).click();
   const panel=page.getByRole('region',{name:'Local Python analysis',exact:true});
@@ -43,7 +43,7 @@ async function main(){
   const raw=await readFile(journal,'utf8');
   const log=JSON.parse(raw);
   assert.deepEqual(log.records.map(r=>r.event),['denied','approved','started','completed']);
-  assert.ok(log.records.every(r=>r.platform==='linux'&&Object.keys(r).sort().join(',')==='at,event,platform,previous,runId,sequence,tag'));
+  assert.ok(log.records.every(r=>r.platform===process.platform&&Object.keys(r).sort().join(',')==='at,event,platform,previous,runId,sequence,tag'));
   assert.ok(!raw.includes(fixture)&&!raw.includes('cancelled code')&&!raw.includes('print('));
   assert.equal(await readFile(fixture,'utf8'),'host-only');
   stage('installed-output-budget');

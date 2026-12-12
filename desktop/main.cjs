@@ -16,6 +16,7 @@ const {openFileLibrary}=require('./file-library.cjs');
 const {extractInWorker}=require('./document-worker.cjs');
 const {validateShareRequest,prepareDocumentMessage}=require('./document-context.cjs');
 const {createPythonExecution}=require('./python-execution.cjs');
+const {windowsPython}=require('./python-wasi-runtime.cjs');
 const {openPythonAudit}=require('./python-audit.cjs');
 let pythonBroker;
 let pythonBackend;
@@ -92,7 +93,17 @@ ipcMain.handle('omh:python:run',(event,request,...args)=>{
 });
 ipcMain.handle('omh:python:stop',(event,...args)=>args.length===0&&isWorkspaceSender(event)&&Boolean(pythonBroker?.cancel(event)));
 async function initializePython(){
- // The Windows probe is not a shipped interpreter. No direct Python fallback.
+ // Only packaged, hash-verified capability hosts are eligible on Windows.
+ // Neither the standalone LPAC probe nor a host Python executable is a fallback.
+ if(process.platform==='win32'){
+  if(!app.isPackaged)return;
+  try{
+   const execute=windowsPython(join(process.resourcesPath,'python-wasi-runtime'),join(__dirname,'python-wasi-manifest.json'));
+   const probe=await execute('print(42)\n');
+   if(probe.stdout.trim()==='42'&&!probe.stderr)pythonBackend=execute;
+  }catch{ /* unavailable remains false */ }
+  return;
+ }
  if(process.platform!=='linux')return;
  try{
   const backend=await import(pathToFileURL(join(runtimeFolder(),'modules','python-sandbox.mjs')).href);

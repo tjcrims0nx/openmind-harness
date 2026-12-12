@@ -203,6 +203,10 @@ protected by OS-backed secure storage. An authenticated chain detects edits
 and partial truncation; replacing the entire journal with an older authentic
 snapshot requires an independent rollback anchor to detect.
 
-The Windows broker is under native verification. The desktop does not enable
-Windows execution until the packaged runtime and writable-storage boundary
-are also verified.
+Windows uses checksum-pinned CPython under a WASI host, not the system Python
+or the experimental AppContainer backend. Only packaged Windows builds with
+a sealed runtime inventory and a passing startup probe offer execution.
+The sandbox sees only read-only standard-library files, bounded streams and
+no host filesystem, network, registry or process capabilities. A Windows
+Job contains the host process itself. Native installed-app verification is
+required before any release.

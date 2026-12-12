@@ -11,6 +11,7 @@ require('./documents.test.cjs');
 require('./document-context.test.cjs');
 require('./python-audit.test.cjs');
 require('./python-execution.test.cjs');
+require('./python-wasi-runtime.test.cjs');
 test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.equal(config.main,'main.cjs');
  assert.match(main,/OMH_DASHBOARD_PORT:'0'/);

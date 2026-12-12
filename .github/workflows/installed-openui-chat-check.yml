@@ -179,6 +179,13 @@ jobs:
             timeout 15s secret-tool clear omh-ci python
             timeout --kill-after=15s 5m node scripts/smoke-installed-python.cjs
           '
+      - name: Verify installed Windows Python consent, isolation and audit
+        if: inputs.verify_native_python && runner.os == 'Windows'
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        shell: pwsh
+        run: node scripts/smoke-installed-python.cjs
       - name: Save sanitized test evidence
         if: always()
         uses: actions/upload-artifact@v4

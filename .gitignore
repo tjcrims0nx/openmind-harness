@@ -28,3 +28,7 @@ frontend-next/public/
 frontend-next/*.tsbuildinfo
 desktop/bridge-sdk/node_modules/
 desktop/bridge-sdk/dist/
+
+# Generated Windows WASI package resources
+desktop/python-wasi-runtime/
+desktop/python-wasi-manifest.json

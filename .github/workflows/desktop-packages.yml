@@ -1,6 +1,10 @@
 name: OMH Desktop packages
 on:
   workflow_call:
+    inputs:
+      package_windows_wasi:
+        type: boolean
+        default: false
   workflow_dispatch:
   push:
     branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery]
@@ -60,11 +64,21 @@ jobs:
           npm run build
       - name: Check desktop source and chat contract
         run: node --test desktop.test.cjs
+      - uses: actions/setup-python@v5
+        if: matrix.target == 'win' && inputs.package_windows_wasi
+        with:
+          python-version: '3.12'
+      - name: Build and verify Windows WASI runtime for installers
+        if: matrix.target == 'win' && inputs.package_windows_wasi
+        shell: pwsh
+        run: ../scripts/stage-windows-python-wasi.ps1
       - name: Package OMH desktop
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run dist:${{ matrix.target }}
       - name: Check package outputs and write SHA-256 manifest
+        env:
+          OMH_EXPECT_WINDOWS_WASI: ${{ inputs.package_windows_wasi && '1' || '0' }}
         run: node verify-packages.cjs ${{ matrix.target }}
       - name: Install, launch and uninstall the Windows NSIS package
         if: matrix.target == 'win'

@@ -11,6 +11,7 @@ on:
       - 'scripts/smoke-installed-openui-chat.cjs'
       - 'scripts/smoke-native-file-picker.cjs'
       - 'scripts/smoke-installed-python.cjs'
+      - 'scripts/stage-windows-python-wasi.ps1'
       - 'modules/python-sandbox.mjs'
       - 'scripts/native-file-picker-windows.ps1'
       - '.github/workflows/installed-openui-chat-check.yml'
@@ -22,6 +23,8 @@ permissions:
 jobs:
   packages:
     uses: ./.github/workflows/desktop-packages.yml
+    with:
+      package_windows_wasi: ${{ github.ref == 'refs/heads/feat/desktop-python-sandbox' }}
   installed:
     needs: packages
     uses: ./.github/workflows/installed-openui-chat-check.yml

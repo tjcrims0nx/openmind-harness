@@ -37,6 +37,8 @@
       "file-library.cjs",
       "python-audit.cjs",
       "python-execution.cjs",
+      "python-wasi-runtime.cjs",
+      "python-wasi-manifest.json",
       "package.json",
       "icon.png"
     ],
@@ -111,6 +113,7 @@
     ],
     "asar": true,
     "win": {
+      "extraResources": [{ "from": "python-wasi-runtime", "to": "python-wasi-runtime" }],
       "target": [
         "nsis",
         "portable"
