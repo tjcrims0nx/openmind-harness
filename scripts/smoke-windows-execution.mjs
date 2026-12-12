@@ -39,11 +39,17 @@ try {
     const id=createHash('sha256').update(await realpath(workspace)).digest('hex');
     const probe=(mode)=>promisify(execFile)(join(dirname(exe),'acceptance-driver.exe'),[id,String(process.pid),exe,mode],{timeout:20000});
     assert.match((await probe('identity')).stdout,/capability-free container inside job/);
-    const listener=createServer(socket=>socket.end());
+    let connections=0;
+    const listener=createServer(socket=>{
+      connections++;
+      socket.on('error',error=>{if(error.code!=='ECONNRESET')throw error;});
+      socket.end();
+    });
     await new Promise(ok=>listener.listen(0,'127.0.0.1',ok));
     try{
       await promisify(execFile)(exe,['control-'+listener.address().port],{timeout:5000});
       const network=await probe('network-'+listener.address().port);
+      assert.equal(connections,1,'only the uncontained positive control reached the host listener');
       console.log('Guest loopback probe denied.',network.stdout.trim());
     }finally{await new Promise(ok=>listener.close(ok));}
     assert.match((await probe('per-job-memory')).stdout,/second commitment denied/);
