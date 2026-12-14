@@ -280,14 +280,15 @@ export function App(){
  function selectView(next:(typeof MENU)[number]){if(nativeDesign)closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  const settingsControls=<>
-      <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
        <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
+       <div className="settings-action-row">
        {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
         :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
         :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
        <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
+       </div>
        {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
         {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
          {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id)){setShowSettings(false);if(nativeDesign)setView('Chat');}}} aria-label={'Open '+chat.title}>Open</button>}
@@ -302,8 +303,9 @@ export function App(){
        {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
       </section>}
       <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
+      <p className="settings-provider-note">Provider keys are managed by your OMH runtime and aren’t shown here.</p>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em className={p.available?'provider-ready':undefined}>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
       </ul>}
       </section>
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
@@ -332,9 +334,10 @@ export function App(){
    {nativeSettings?<main className="web-settings native-settings" aria-labelledby="native-settings-title">
     <div className="web-settings-inner">
      <div className="web-settings-heading">
-      <div><span className="eyebrow">WORKSPACE</span><h1 id="native-settings-title" ref={nativeSettingsHeading} tabIndex={-1}>Settings</h1></div>
+      <div><h1 id="native-settings-title" ref={nativeSettingsHeading} tabIndex={-1}>Settings</h1></div>
       <button type="button" aria-label="Close" onClick={closeNativeSettings}>Back to {view.toLowerCase()}</button>
      </div>
+     <p className="settings-intro">Manage chat storage, providers, and local tools.</p>
      {settingsControls}
      {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis} attachment={analysisInput} clearAttachment={()=>setAnalysisInput(undefined)}/>}
      <section aria-labelledby="native-workspace-title">
