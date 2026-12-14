@@ -297,3 +297,4 @@
  .native-settings .settings-providers li span{grid-row:2;grid-column:1/-1}
  .native-settings .settings-providers li em{grid-row:1;grid-column:2}
 }
+.native-settings details pre{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -305,7 +305,7 @@ export function App(){
       <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
       <p className="settings-provider-note">Provider keys are managed by your OMH runtime and aren’t shown here.</p>
       {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em className={p.available?'provider-ready':undefined}>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em className={p.available?'provider-ready':undefined} title={!p.available&&p.id==='ollama'?'Set OMH_OLLAMA_MODEL in the runtime':undefined}>{p.available?'Configured':p.id==='ollama'?(nativeDesign?'Needs model':'Set OMH_OLLAMA_MODEL'):'Needs API key'}</em></li>)}
       </ul>}
       </section>
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
