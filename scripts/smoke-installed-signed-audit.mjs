@@ -138,10 +138,11 @@ async function check(variant,expectedStatus){
     {kind:'runs',tool:'omjb_list_runs',args:{limit:10},text:'Run 2: 1 observation'},
     {kind:'summary',tool:'omjb_run_summary',args:{run_id:1},text:'Run 1: 1 observation'},
     {kind:'reviews',tool:'omjb_pending_reviews',args:{run_id:1},text:'Run 1: 1 pending review'},
-    {kind:'compare',tool:'omjb_compare_runs',args:{baseline_id:1,candidate_id:2},text:'Runs 1 and 2: 0 detector label changes'}
+    {kind:'compare',tool:'omjb_compare_runs',args:{baseline_id:1,candidate_id:2},text:'Runs 1 and 2: 1 detector label change'}
    ];
    let priorReport=uiAfter;
    for(const sample of (variant==='missing'?examples.slice(0,1):examples)){
+    console.log('OMH_SIGNED_AUDIT_REPORT='+variant+':'+sample.kind);
     await select.selectOption(sample.kind);
     if(sample.kind==='summary'||sample.kind==='reviews')await reports.getByLabel('Run ID',{exact:true}).fill('1');
     if(sample.kind==='compare'){
@@ -161,6 +162,7 @@ async function check(variant,expectedStatus){
     assert.equal(requests,priorCount+1);
     const next=await readFile(audit,'utf8');
     if(expectedStatus===200){
+     if(sample.kind==='compare')assert.equal((await result.json()).changed_detector_labels,1);
      await panel.getByRole('status',{name:'Evidence report result'}).filter({hasText:sample.text}).waitFor();
      assert.ok(next.startsWith(priorReport));
      assert.equal(verifyAuditCheckpoint(next,{journalId,publicKey,receipt}).count,verifyJournal(priorReport).count+3);

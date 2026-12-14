@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports, test/desktop-mcp-readonly-reports-fixture-fix]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
@@ -211,7 +211,9 @@ jobs:
               CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
               CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
               INSERT INTO runs VALUES(1,'fixture','local','{}',100);
-              INSERT INTO runs VALUES(2,'fixture','local','{}',101);""")
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
           PY
           hash=$(sha256sum "$OMJB_DB_PATH")
           mkdir -p "$XDG_CONFIG_HOME"
