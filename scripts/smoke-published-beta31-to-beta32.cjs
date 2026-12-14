@@ -10,6 +10,7 @@ const root = process.env.OMH_UPGRADE_ROOT;
 const appPath = process.env.OMH_TEST_APP;
 const phase = process.argv[2];
 const key = process.env.GEMINI_API_KEY;
+const replySelector = phase==='baseline' ? '.message.assistant > div' : '.message.assistant > .message-body';
 assert.ok(root && appPath && isAbsolute(root) && isAbsolute(appPath));
 assert.ok(['baseline','candidate'].includes(phase));
 assert.ok(key,'A live Gemini credential is required for upgrade verification');
@@ -38,13 +39,16 @@ async function start({credential=true}={}) {
     env:{...env,XDG_CONFIG_HOME:settings,...(credential?{GEMINI_API_KEY:key}:{})},timeout:45000});
   const page=await app.firstWindow({timeout:45000});
   await page.locator('#message').waitFor({timeout:45000});
+  mark('native-profile-path');
   const directory=await app.evaluate(({app})=>app.getPath('userData'));
   assert.equal(await realpath(directory),await realpath(profile),'Unexpected Electron profile');
   assert.match(page.url(),/^http:\/\/127\.0\.0\.1:\d+\//);
+  mark('provider-metadata-isolation');
   const metadata=await page.evaluate(async()=>{const r=await fetch('/api/chat',{cache:'no-store'});return {status:r.status,body:await r.text()};});
   assert.equal(metadata.status,200);
   assert.ok(!metadata.body.includes(key),'Credential disclosed by metadata');
   assert.equal(JSON.parse(metadata.body).providers.some(p=>p.id==='gemini'&&p.available),credential,'Provider availability differs from supplied configuration');
+  mark('workspace-memory-visible');
   const state=await page.evaluate(async()=>await (await fetch('/api/state')).json());
   assert.ok(state.memory.some(entry=>entry.id==='persisted-upgrade-note'&&entry.title==='Older build note'),'Old runtime state not visible');
   return page;
@@ -71,12 +75,15 @@ async function profileKeyHash() {
   return createHash('sha256').update(saved).digest('hex');
 }
 async function savedConversation(page,reply) {
+  mark('restored-encryption-consent');
   await page.waitForFunction(()=>window.omhDesktopChat.privacy().enabled && !window.omhDesktopChat.privacy().restoreBlocked);
   await page.waitForFunction(()=>document.querySelectorAll('.message').length===2);
+  mark('restored-transcript-and-draft');
   assert.ok((await page.locator('.message.user p').innerText())===prompt,'Saved prompt missing');
-  assert.ok((await page.locator('.message.assistant > div').innerText())===reply,'Saved reply changed');
+  assert.ok((await page.locator(replySelector).innerText())===reply,'Saved reply changed');
   assert.ok((await page.locator('#message').inputValue())===draft,'Saved draft missing');
   assert.equal(await page.locator('#chat-provider').inputValue(),'gemini');
+  mark('restored-renderer-credential-isolation');
   const surfaces=await page.evaluate(()=>document.body.innerText+JSON.stringify(window.omhDesktopChat.read())+
      JSON.stringify(localStorage)+JSON.stringify(sessionStorage));
   assert.ok(!surfaces.includes(key),'Credential found in renderer or chat state');
@@ -105,7 +112,7 @@ async function main() {
     const result=await response;
     assert.ok(result.ok(),'Live provider HTTP '+result.status());
     await page.waitForFunction(()=>document.querySelector('.notice')?.textContent.startsWith('Response from '),null,{timeout:90000});
-    const reply=await page.locator('.message.assistant > div').innerText();
+    const reply=await page.locator(replySelector).innerText();
     assert.ok(/\bORBIT\b/i.test(reply),'Live baseline reply was not rendered');
     await page.locator('#message').fill(draft);
     await page.waitForFunction(d=>window.omhDesktopChat.read()?.draft===d,draft);
