@@ -1,0 +1,88 @@
+name: Installed native navigation (pinned PR 105 candidate)
+on:
+  push:
+    branches: [test/desktop-native-navigation-105]
+    paths:
+      - .github/workflows/installed-native-navigation-105.yml
+      - scripts/smoke-installed-navigation.cjs
+
+permissions:
+  actions: read
+  attestations: read
+  contents: read
+
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            platform: win
+            package: OMH-Desktop-0.1.0-win-x64.exe
+          - os: ubuntu-24.04
+            platform: linux
+            package: OMH-Desktop-0.1.0-linux-amd64.deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      SOURCE_RUN: '49190576324'
+      OMH_TEST_COMMIT: '2cb173b3af8b624e244e4c2cda60be01a9c2cb9b'
+      TARGET: ${{ matrix.platform }}
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Download and verify existing native package, not a rebuild
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read -r source status < <(gh run view "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --json headSha,conclusion --jq '[.headSha,.conclusion]|@tsv')
+          test "$source" = "$OMH_TEST_COMMIT"
+          test "$status" = success
+          gh run download "$SOURCE_RUN" --repo "$GITHUB_REPOSITORY" --name "omh-desktop-$TARGET" --dir candidate
+          test -f "candidate/$PACKAGE"
+          gh attestation verify "candidate/$PACKAGE" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-verification.yml" --source-digest "$OMH_TEST_COMMIT"
+          file_sha=$(sha256sum "candidate/$PACKAGE" | cut -d' ' -f1)
+          printf 'OMH_TEST_PACKAGE_SHA256=%s\n' "$file_sha" >> "$GITHUB_ENV"
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          node --check scripts/smoke-installed-navigation.cjs
+      - name: Install and click through the Linux DEB under Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-nav-evidence
+        run: |
+          set -euo pipefail
+          test ! -e /usr/bin/openmind-harness-desktop
+          bash scripts/ci-ubuntu-install.sh xvfb xauth "./candidate/$PACKAGE"
+          export OMH_TEST_APP=$(readlink -f /usr/bin/openmind-harness-desktop)
+          xvfb-run -a node scripts/smoke-installed-navigation.cjs
+      - name: Install and click through Windows NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-nav-evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'omh-nav-install'
+          if (Test-Path $target) { throw 'Unexpected existing installation' }
+          $setup = (Resolve-Path "candidate/$env:PACKAGE").Path
+          $install = Start-Process $setup -ArgumentList "/S /D=$target" -Wait -PassThru
+          $env:OMH_TEST_APP = Join-Path $target 'OpenMind Harness.exe'
+          if ($install.ExitCode -ne 0 -or -not (Test-Path $env:OMH_TEST_APP)) { throw 'Native installation failed' }
+          node scripts/smoke-installed-navigation.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Native navigation smoke failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installed-native-nav-${{ matrix.platform }}
+          path: ${{ runner.temp }}/omh-nav-evidence/installed-navigation.json
+          if-no-files-found: error
