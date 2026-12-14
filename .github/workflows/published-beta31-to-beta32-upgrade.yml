@@ -1,0 +1,110 @@
+name: Published Desktop Beta 3.1 to 3.2 upgrade
+on:
+  push:
+    branches: [test/published-beta31-to-beta32-upgrade]
+    paths:
+      - .github/workflows/published-beta31-to-beta32-upgrade.yml
+      - scripts/smoke-published-beta31-to-beta32.cjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+            file: OMH-Desktop-0.1.0-linux-amd64.deb
+            before: f31a5f59dee5a9373035df66cf724fc82de4152b9b620b9cb7bdfc328fa37b95
+            after: 4788246056bf9570ac7373b543446d95538752cdbad74278b9b063ae2b9a86b2
+          - os: windows-2022
+            target: win
+            file: OMH-Desktop-0.1.0-win-x64.exe
+            before: 1a5d015d7995a6b25b2d8f41d2cbafba38c611788a981183eb5e1e6e3b8dc356
+            after: 4bfbff99e31e3c4360040d55bf8ebf7383ddc161c099422c470a273d5312807c
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    env:
+      FILE: ${{ matrix.file }}
+      BASELINE_SHA: ${{ matrix.before }}
+      CANDIDATE_SHA: ${{ matrix.after }}
+      OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-beta32-upgrade
+      NODE_PATH: ${{ runner.temp }}/driver/node_modules
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Verify both released tags and download their exact native installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=desktop-v0.1.0-beta.3.1
+          candidate=desktop-v0.1.0-beta.3.2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$baseline" --jq .object.sha)" = e698bdf7c60ceec6684ee86bcf16f288d15d8487
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$candidate" --jq .object.sha)" = 70fff9950fabb6b22643771bb5a40d8f478a6e55
+          gh release download "$baseline" --repo "$GITHUB_REPOSITORY" --dir baseline --pattern "$FILE"
+          gh release download "$candidate" --repo "$GITHUB_REPOSITORY" --dir candidate --pattern "$FILE"
+          echo "$BASELINE_SHA  baseline/$FILE" | sha256sum -c
+          echo "$CANDIDATE_SHA  candidate/$FILE" | sha256sum -c
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0
+          node --check scripts/smoke-published-beta31-to-beta32.cjs
+      - name: Upgrade the installed Linux DEB with one OS keyring and profile
+        if: runner.os == 'Linux'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e /usr/bin/openmind-harness-desktop
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "./baseline/$FILE"
+          export OMH_TEST_APP="$(readlink -f /usr/bin/openmind-harness-desktop)"
+          dbus-run-session -- bash -euo pipefail -c '
+            printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock
+            xvfb-run -a node scripts/smoke-published-beta31-to-beta32.cjs baseline
+            dpkg-deb --fsys-tarfile "candidate/$FILE" > "$RUNNER_TEMP/omh-candidate.tar"
+            member=$(tar -tf "$RUNNER_TEMP/omh-candidate.tar" | grep "/resources/app.asar$")
+            tar -xOf "$RUNNER_TEMP/omh-candidate.tar" "$member" > "$RUNNER_TEMP/omh-candidate.asar"
+            if cmp -s "$RUNNER_TEMP/omh-candidate.asar" "$(dirname "$OMH_TEST_APP")/resources/app.asar"; then exit 1; fi
+            sudo dpkg -i "candidate/$FILE"
+            cmp "$RUNNER_TEMP/omh-candidate.asar" "$(dirname "$OMH_TEST_APP")/resources/app.asar"
+            xvfb-run -a node scripts/smoke-published-beta31-to-beta32.cjs candidate
+          '
+      - name: Upgrade the installed Windows NSIS package with one DPAPI profile
+        if: runner.os == 'Windows'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $env:RUNNER_TEMP 'omh-upgrade-installed'
+          if (Test-Path $target) { throw 'Existing installation on runner' }
+          $env:OMH_TEST_APP = Join-Path $target 'OpenMind Harness.exe'
+          $asar = Join-Path $target 'resources/app.asar'
+          function Install-Verified([string]$folder) {
+            $file = (Resolve-Path "$folder/$env:FILE").Path
+            $setup = Start-Process $file -ArgumentList "/S /D=$target" -Wait -PassThru
+            if ($setup.ExitCode -ne 0 -or -not (Test-Path $env:OMH_TEST_APP)) { throw 'NSIS install failed' }
+          }
+          Install-Verified baseline
+          $before = (Get-FileHash $asar -Algorithm SHA256).Hash
+          node scripts/smoke-published-beta31-to-beta32.cjs baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Published baseline check failed' }
+          Install-Verified candidate
+          if ($before -eq (Get-FileHash $asar -Algorithm SHA256).Hash) { throw 'Upgrade did not replace app.asar' }
+          node scripts/smoke-published-beta31-to-beta32.cjs candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Upgraded candidate check failed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: published-beta32-upgrade-${{ matrix.target }}
+          path: ${{ runner.temp }}/omh-beta32-upgrade/*.json
+          if-no-files-found: warn
