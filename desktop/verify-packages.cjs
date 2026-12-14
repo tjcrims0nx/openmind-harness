@@ -32,6 +32,20 @@ async function verify(target) {
  const asar = createRequire(require.resolve('app-builder-lib/package.json'))('@electron/asar');
  verifyProductionArchive(asar, join(directory,...resources[target],'app.asar'));
  console.log('PASS: production application archive has no recovery test barrier.');
+ if(target==='win'){
+  const resourceRoot=join(directory,...resources[target]);
+  const bundle=join(resourceRoot,'python-wasi-runtime');
+  const exists=await lstat(bundle).then(()=>true,error=>{if(error.code==='ENOENT')return false;throw error;});
+  if(exists){
+   const {enumerate}=require('./python-wasi-runtime.cjs');
+   const manifest=asar.extractFile(join(resourceRoot,'app.asar'),'python-wasi-manifest.json').toString('utf8');
+   if(manifest!==JSON.stringify(enumerate(bundle))+'\n')throw Error('Packaged Windows WASI inventory differs from sealed manifest');
+   console.log('PASS: packaged Windows WASI runtime matches sealed manifest.');
+  }else if(process.env.OMH_EXPECT_WINDOWS_WASI==='1'){
+   throw Error('Required packaged Windows WASI runtime is missing');
+  }
+ }
+
  const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
  if (!index.isFile() || index.size === 0) throw new Error('Packaged OpenUI entrypoint is missing or empty');

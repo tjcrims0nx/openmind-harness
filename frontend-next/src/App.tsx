@@ -9,6 +9,7 @@ import {FileTools,FileChips} from './FileTools';
 import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
+import {PythonAnalysis,pythonAnalysisApi} from './PythonAnalysis';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -71,6 +72,7 @@ export function App(){
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
+ const pythonAnalysis=pythonAnalysisApi();
  const [busy,setBusy]=useState(false);
  const [files,setFiles]=useState<LocalFile[]>([]);
  const [fileError,setFileError]=useState('');
@@ -326,6 +328,7 @@ export function App(){
       <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
+     {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis}/>}
      <section aria-labelledby="native-workspace-title">
       <h3 id="native-workspace-title">Workspace</h3>
       <p>View local workspace information and runtime controls.</p>

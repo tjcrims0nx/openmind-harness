@@ -120,3 +120,15 @@ subprocess.run([sys.executable, '-c', 'a = bytearray(80 * 1024 * 1024)'], check=
   await rm(workspace, {recursive: true, force: true});
   await rm(privateRoot, {recursive: true, force: true});
 }
+
+// Ubuntu 22.04 ships Bubblewrap 0.6.1. Verify that Python refuses to
+// run on this legacy runtime; the dedicated Ubuntu 24.04 CI job runs
+// every positive and negative Python isolation assertion.
+const { spawnSync } = await import('node:child_process');
+const version = spawnSync('/usr/bin/bwrap', ['--version'], { encoding: 'utf8' });
+assert.equal(version.status, 0);
+assert.match(version.stdout, /\b0\.6\.1\b/, 'Legacy sandbox CI runtime changed; review this compatibility check');
+const { executeIsolatedPython } = await import('../modules/python-sandbox.mjs');
+await assert.rejects(executeIsolatedPython('raise AssertionError("must never execute")'),
+  /Bubblewrap lacks required isolation options/);
+console.log('Legacy Bubblewrap rejected by Python sandbox as required.');
