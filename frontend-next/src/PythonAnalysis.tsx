@@ -115,11 +115,13 @@ export function PythonAnalysis({api,attachment,clearAttachment}:{api:PythonAnaly
    {workbookInput?.error&&<p role="alert">Cannot prepare this workbook. Reattach a supported .xlsx with worksheet data under 20 KiB.</p>}
    <button type="button" disabled={pending} onClick={clearAttachment}>Remove analysis input</button>
   </div>:<p>To analyze a file, attach it in chat and choose <strong>Analyze locally</strong> next to its name. Supports text, extracted Office text, and structured XLSX values up to 20 KiB. You don’t have to send a message.</p>}
-  {available===true?<form aria-label="Run isolated Python" onSubmit={event=>void run(event)}>
+  {available===true?<form className="settings-python-form" aria-label="Run isolated Python" onSubmit={event=>void run(event)}>
    <label htmlFor="omh-python-source">Python code</label>
-   <textarea id="omh-python-source" spellCheck={false} rows={7} maxLength={8192} value={source} readOnly={pending} onChange={event=>setSource(event.target.value)}/>
-   <button type="submit" disabled={pending||!source.trim()||tooLarge||Boolean(workbook&&!workbookInput?.data)}>Review and run Python</button>
+   <textarea id="omh-python-source" spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder="Write Python code…" rows={7} maxLength={8192} value={source} readOnly={pending} onChange={event=>setSource(event.target.value)}/>
+   <div className="settings-action-row">
+   <button type="submit" className="primary" disabled={pending||!source.trim()||tooLarge||Boolean(workbook&&!workbookInput?.data)}>Review and run Python</button>
    {pending&&<button type="button" onClick={()=>void api.stop().catch(()=>false)}>Stop</button>}
+   </div>
   </form>:<p>{available===null?'Checking sandbox availability…':'A verified Python sandbox isn’t available on this installation.'}</p>}
   <details><summary>How to make a chart</summary>
    <p>Print a final line with <code>OMH_CHART_V1 </code> and JSON containing a title, 1–12 labels, and the same number of finite values. The app draws the chart locally.</p>

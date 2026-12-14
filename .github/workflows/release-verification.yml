@@ -11,7 +11,7 @@ on:
       - fix/issue-21-single-workspace
       - feat/chat-file-attachments
       - feat/desktop-python-integration
-      - release/desktop-beta4-candidate
+      - release/desktop-beta33-candidate
     paths:
       - '.github/workflows/release-verification.yml'
       - '.github/workflows/installed-openui-chat-check.yml'
@@ -52,22 +52,22 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           "$RUNNER_TEMP/actionlint" -shellcheck='' -pyflakes=''
   runtime:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/omh-modules.yml
   packages:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/portable-packages.yml
   desktop:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/desktop-packages.yml
   frontend:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/openui-frontend.yml
   installers:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/installer-test.yml
   provider:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/issue-21-single-workspace' || (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'security/blackfrost-audited-evidence-integration' || github.head_ref == 'fix/desktop-durable-checkpoint' || github.head_ref == 'fix/checkpoint-restart-recovery'))
     uses: ./.github/workflows/gemini-connectivity.yml
     with:
       include_live: false
@@ -149,14 +149,14 @@ jobs:
         run: echo "Verified release candidate \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
 
   installed-formats:
-    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))
     needs: desktop
     uses: ./.github/workflows/installed-stream.yml
     with:
       use_caller_packages: true
 
   installed-live:
-    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta4-candidate'))
+    if: (github.event_name == 'workflow_dispatch' && inputs.verify_live_installers) || (github.event_name == 'push' && (github.ref == 'refs/heads/feat/chat-file-attachments' || github.ref == 'refs/heads/feat/desktop-python-integration' || github.ref == 'refs/heads/release/desktop-beta33-candidate'))
     needs: [verify, installed-formats]
     uses: ./.github/workflows/installed-openui-chat-check.yml
     with:
@@ -168,7 +168,7 @@ jobs:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
   candidate-navigation:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta4-candidate'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta33-candidate'
     needs: [desktop, provenance]
     permissions:
       contents: read
@@ -177,7 +177,7 @@ jobs:
     uses: ./.github/workflows/desktop-candidate-navigation.yml
 
   candidate-upgrade:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta4-candidate'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta33-candidate'
     needs: [desktop, provenance]
     permissions:
       contents: read
@@ -187,9 +187,49 @@ jobs:
     secrets:
       GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
-  beta4-candidate-ready:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta4-candidate'
-    needs: [verify, installed-formats, installed-live, candidate-navigation, candidate-upgrade]
+  candidate-settings:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta33-candidate'
+    needs: [desktop, provenance]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: omh-desktop-linux
+          path: candidate
+      - name: Install and verify the exact candidate
+        run: |
+          (cd candidate && sha256sum --check SHA256SUMS.txt)
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 bubblewrap python3 util-linux apparmor-profiles ./candidate/OMH-Desktop-0.1.0-linux-amd64.deb
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict; elif test -f /usr/share/apparmor/extra-profiles/bwrap-userns-restrict; then sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict; fi
+      - name: Open and verify Settings in the installed app
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/settings-profile"
+          mkdir -p "$RUNNER_TEMP/settings-gallery"
+          bash scripts/ci-linux-secure-storage.sh bash -euo pipefail <<'CAPTURE'
+          xvfb-run -a --server-args="-screen 0 1680x1200x24" /usr/bin/openmind-harness-desktop --disable-gpu --password-store=gnome-libsecret --remote-debugging-port=9339 > "$RUNNER_TEMP/desktop.log" 2>&1 &
+          launch=$!
+          trap 'kill "$launch" 2>/dev/null || true' EXIT
+          node scripts/check-desktop-settings-polish.mjs || { tail -40 "$RUNNER_TEMP/desktop.log"; exit 1; }
+          CAPTURE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta33-installed-settings-screenshots
+          path: ${{ runner.temp }}/settings-gallery/*.png
+          if-no-files-found: error
+          retention-days: 14
+
+  beta33-candidate-ready:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/desktop-beta33-candidate'
+    needs: [verify, installed-formats, installed-live, candidate-navigation, candidate-upgrade, candidate-settings]
     runs-on: ubuntu-24.04
     steps:
       - run: echo "Desktop beta candidate passed on \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
