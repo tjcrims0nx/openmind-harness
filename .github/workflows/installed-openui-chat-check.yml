@@ -88,6 +88,7 @@ jobs:
           "OMH_TEST_APP=$app" >> $env:GITHUB_ENV
           "OMH_TEST_PACKAGE_SHA256=$hash" >> $env:GITHUB_ENV
       - name: Exercise the installed app
+        if: inputs.mode != 'local-python'
         env:
           OMH_LIVE_CHAT_PROVIDER: ${{ inputs.live_provider }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
