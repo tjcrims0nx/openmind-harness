@@ -32,8 +32,6 @@ jobs:
       FILE: ${{ matrix.file }}
       BASELINE_SHA: ${{ matrix.before }}
       CANDIDATE_SHA: ${{ matrix.after }}
-      OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-beta32-upgrade
-      NODE_PATH: ${{ runner.temp }}/driver/node_modules
     steps:
       - uses: actions/checkout@v5
         with:
@@ -61,6 +59,8 @@ jobs:
         if: runner.os == 'Linux'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-beta32-upgrade
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
         shell: bash
         run: |
           set -euo pipefail
@@ -82,6 +82,8 @@ jobs:
         if: runner.os == 'Windows'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OMH_UPGRADE_ROOT: ${{ runner.temp }}/omh-beta32-upgrade
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
