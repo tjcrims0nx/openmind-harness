@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry]
     paths:
       - 'desktop/**'
       - 'dashboard/**'

@@ -4,7 +4,7 @@ Blackfrost-AI, OMH MCP Bridge, Apache-2.0.
 Source: https://github.com/tjcrims0nx/omh-mcp-bridge/tree/92925a476328295470eb34c751102a696778e098
 Original contribution: https://github.com/Blackfrost-AI/omh-mcp-bridge/pull/1
 
-- audit-journal.mjs: unchanged from [Bridge PR #2 candidate](https://github.com/tjcrims0nx/omh-mcp-bridge/blob/78d23af6b7df08cb1d83a333df7aaffdeb190cf3/src/audit-journal.mjs).
+- audit-journal.mjs: unchanged from [Bridge receipt durability candidate](https://github.com/tjcrims0nx/omh-mcp-bridge/blob/2e9c208043f61b841cb23ef89890f57559338c56/src/audit-journal.mjs).
 - schema.mjs: upstream source with own-property validation for strict arguments.
 - ../omjb-authorized.mjs: derived host adapter for existing supervised transport.
 - LICENSE: upstream Apache-2.0 license.
