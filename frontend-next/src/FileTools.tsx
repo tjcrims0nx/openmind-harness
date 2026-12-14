@@ -15,10 +15,11 @@ function Thumbnail({file}:{file:File}){
  useEffect(()=>{const u=URL.createObjectURL(file);setUrl(u);return ()=>URL.revokeObjectURL(u);},[file]);
  return url?<img src={url} alt=""/>:null;
 }
-export function FileChips({files,remove,locked=false}:{files:LocalFile[];locked?:boolean;remove?:(index:number)=>void}){
+export function FileChips({files,remove,analyze,canAnalyze,locked=false}:{files:LocalFile[];locked?:boolean;remove?:(index:number)=>void;analyze?:(file:LocalFile)=>void;canAnalyze?:(file:LocalFile)=>boolean}){
  return <ul className="file-chips" aria-label={remove?'Ready to send':'Sent files'}>{files.map((f,i)=>
   <li key={i}>{f.type.startsWith('image/')&&<Thumbnail file={f.original}/>}
    <button type="button" title={'Download '+f.name} onClick={()=>downloadFile(f.original,f.name)}>{f.name}</button>
+   {analyze&&canAnalyze?.(f)&&<button type="button" disabled={locked} aria-label={'Analyze locally: '+f.name} onClick={()=>analyze(f)}>Analyze locally</button>}
    {remove&&<button type="button" disabled={locked} aria-label={'Remove '+f.name} onClick={()=>remove(i)}>×</button>}
   </li>)}</ul>;
 }

@@ -20,7 +20,7 @@ async function main(){
  let app;
  try{
   await writeFile(fixture,'host-only',{mode:0o600,flag:'wx'});
-  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,
+  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,acceptDownloads:true,
    args:['--disable-gpu','--user-data-dir='+profile,...(process.platform==='linux'?['--password-store=gnome-libsecret']:[])],timeout:45000});
   for(const stream of [app.process().stdout,app.process().stderr]){
    let pending='';
@@ -96,11 +96,54 @@ async function main(){
   await panel.getByText('Python execution canceled.',{exact:true}).waitFor();
   const end=JSON.parse(await readFile(journal,'utf8')).records;
   assert.deepEqual(end.slice(4).map(r=>r.event),['approved','started','resource-limit','approved','started','cancelled']);
+  stage('installed-chat-attachment-python');
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  await page.getByRole('button',{name:'Add photos or files',exact:true}).click();
+  const fileChoice=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'Files',exact:true}).click();
+  await (await fileChoice).setFiles({name:'sample-local.csv',mimeType:'text/csv',
+   buffer:Buffer.from('day,count\nMonday,10\nTuesday,21\nWednesday,11\n')});
+  await page.getByRole('button',{name:'Analyze locally: sample-local.csv',exact:true}).click();
+  await panel.getByText('sample-local.csv',{exact:true}).waitFor();
+  await code.fill([
+   'import csv, io, json',
+   'rows=list(csv.DictReader(io.StringIO(omh_input)))',
+   'values=[int(row["count"]) for row in rows]',
+   'print("Total:",sum(values))',
+   'print("OMH_CHART_V1 "+json.dumps({"title":"Counts by day","labels":[r["day"] for r in rows],"values":values}))'
+  ].join('\n'));
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Cancel');
+  await panel.getByText('Python execution canceled.',{exact:true}).waitFor();
+  assert.equal(await panel.getByRole('region',{name:'Python output'}).count(),0);
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Run Python');
+  await panel.getByText('Python finished. Nothing was sent to a provider.',{exact:true}).waitFor();
+  assert.equal((await panel.getByLabel('Standard output').textContent()).trim(),'Total: 42');
+  await panel.getByRole('figure',{name:'Python bar chart'}).getByText('Counts by day',{exact:true}).waitFor();
+  const chartDownload=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Download chart PNG',exact:true}).click();
+  const chart=await chartDownload, chartFile=join(root,'chart.png');
+  assert.equal(chart.suggestedFilename(),'python-chart.png');
+  await chart.saveAs(chartFile);
+  const png=await readFile(chartFile);
+  assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16),1440);
+  assert.equal(png.readUInt32BE(20),384);
+  const outputDownload=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'Download output text',exact:true}).click();
+  const output=await outputDownload, outputFile=join(root,'summary.txt');
+  assert.equal(output.suggestedFilename(),'python-output.txt');
+  await output.saveAs(outputFile);
+  assert.equal((await readFile(outputFile,'utf8')).trim(),'Total: 42');
+  const finalAudit=await readFile(journal,'utf8');
+  assert.deepEqual(JSON.parse(finalAudit).records.slice(end.length).map(r=>r.event),['denied','approved','started','completed']);
+  assert.ok(!finalAudit.includes('sample-local.csv')&&!finalAudit.includes('Monday')&&!finalAudit.includes('omh_input'));
   stage('installed-python-verified');
   await mkdir(process.env.OMH_TEST_OUTPUT,{recursive:true});
   await writeFile(join(process.env.OMH_TEST_OUTPUT,'native-python.json'),JSON.stringify({
    commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,
-   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true,outputLimit:true,stop:true
+   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true,outputLimit:true,stop:true,localAttachment:true,chartDownload:true,textDownload:true
   })+'\n');
  }finally{
   try{await app?.close();}finally{await rm(root,{recursive:true,force:true});}

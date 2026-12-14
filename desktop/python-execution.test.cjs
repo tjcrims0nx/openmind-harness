@@ -86,3 +86,50 @@ test('total returned output is constrained across stdout and stderr',async()=>{
  assert.deepEqual(await h.broker.run(workspace,request),{status:'resource-limit'});
  assert.equal(h.trail.at(-1).event,'resource-limit');
 });
+
+test('one selected text attachment is snapshotted before consent and only audit metadata leaves the broker',async()=>{
+ const {createHash}=require('node:crypto');
+ const original=Buffer.from('month,count\n"April",4\n"May",7\n# \'quoted\' •\n');
+ const req={source:'from __future__ import annotations\nprint(omh_input)',attachment:{name:'numbers.csv',data:original.toString('base64')}};
+ const code=Buffer.from(req.source);
+ const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+ let program;
+ const h=harness({approve:async info=>{
+  assert.deepEqual(info,{bytes:code.length,digest:hash(code),attachment:{name:'numbers.csv',bytes:original.length,digest:hash(original)}});
+  req.source='print("mutated")';
+  req.attachment.data=Buffer.from('mutated data').toString('base64');
+  return true;
+ },execute:async source=>{program=source;return {stdout:'42\n',stderr:''};}});
+ assert.equal((await h.broker.run(workspace,req)).status,'ok');
+ const literals=Array.from(program.matchAll(/bytes\.fromhex\('([a-f0-9]+)'\)/g),([,hex])=>Buffer.from(hex,'hex'));
+ assert.deepEqual(literals,[code,original]);
+ assert.ok(!program.includes('numbers.csv')&&!program.includes('mutated'));
+ assert.ok(h.trail.every(item=>Object.keys(item).sort().join(',')==='event,platform,runId'));
+});
+
+test('rejects binary, invalid UTF-8, oversized, noncanonical, or path-like selection without consent',async()=>{
+ const h=harness({approve:()=>assert.fail('unexpected consent')});
+ const {MAX_ATTACHMENT_BYTES}=require('./python-execution.cjs');
+ const valid={name:'numbers.csv',data:'YQ=='};
+ assert.equal((await h.broker.run(workspace,{...request,attachment:null})).status,'invalid');
+ for(const attachment of [{...valid,name:'./a.csv'},{...valid,name:'two\u202elines'},
+   {...valid,path:'/read'}, {...valid,data:'YQ'}, {...valid,data:'YR=='},
+   {...valid,data:'AA=='},{...valid,data:'/w=='},
+   {...valid,data:Buffer.alloc(MAX_ATTACHMENT_BYTES+1,97).toString('base64')}]) {
+  assert.equal((await h.broker.run(workspace,{...request,attachment})).status,'invalid');
+ }
+ assert.deepEqual(h.trail,[]);
+ assert.equal(h.count(),0);
+});
+
+test('accepts its largest allowed program plus attachment within existing backend budget',async()=>{
+ const {MAX_ATTACHMENT_BYTES,MAX_SOURCE_BYTES}=require('./python-execution.cjs');
+ const h=harness({execute:async source=>{
+  assert.ok(Buffer.byteLength(source)<64*1024);
+  return {stdout:'',stderr:''};
+ }});
+ const result=await h.broker.run(workspace,{source:'#'.repeat(MAX_SOURCE_BYTES),attachment:{
+  name:'large-input.txt',data:Buffer.alloc(MAX_ATTACHMENT_BYTES,97).toString('base64')
+ }});
+ assert.equal(result.status,'ok');
+});

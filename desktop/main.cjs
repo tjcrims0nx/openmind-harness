@@ -53,10 +53,13 @@ function getPythonBroker(){
  if(!pythonBackend||!checkpointEncryptionAvailable())return null;
  pythonBroker=createPythonExecution({
   authorize:isWorkspaceSender,
-  approve:async({bytes,digest})=>{
+  approve:async({bytes,digest,attachment})=>{
    const prompt=await dialog.showMessageBox(windowRef,{
-    type:'question',title:'Run Python locally?',message:'Run the code shown in Settings one time?',
-    detail:'Only this reviewed script will run. It will not access saved files, credentials, or the network.\n\nCode size: '+bytes+' bytes\nSHA-256: '+digest,
+    type:'question',title:'Run Python locally?',message:attachment?'Run this reviewed script with one selected chat attachment?':'Run the code shown in Settings one time?',
+    detail:'The script will not access saved files, credentials, or the network.'+
+     '\n\nCode: '+bytes+' bytes\nSHA-256: '+digest+
+     (attachment?'\n\nText input: '+attachment.name+'\nSize: '+attachment.bytes+' bytes\nSHA-256: '+attachment.digest+
+     '\n\nThe selected text is passed to the sandbox for this run only.':''),
     buttons:['Cancel','Run Python'],defaultId:0,cancelId:0,noLink:true
    });
    return prompt.response===1;
