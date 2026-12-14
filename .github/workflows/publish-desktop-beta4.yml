@@ -1,0 +1,92 @@
+name: Publish verified Desktop Beta 4
+on:
+  push:
+    branches: [release/publish-desktop-beta4]
+    paths: ['.github/workflows/publish-desktop-beta4.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    permissions:
+      actions: read
+      attestations: read
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD_SHA: 8a8d0154ca5634a8c71ae220abbf916bf3679666
+      SOURCE_RUN: '49356533499'
+      TAG: desktop-v0.1.0-beta.4
+      PREVIOUS: desktop-v0.1.0-beta.3.2
+    steps:
+      - name: Require exact successful desktop release gate and unused version
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$BUILD_SHA" '.head_sha == $sha and .head_branch == "release/desktop-beta4-candidate" and .conclusion == "success" and .event == "push" and .path == ".github/workflows/release-verification.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs?filter=latest&per_page=100" |
+            jq -e '[.jobs[] | select(.name == "beta4-candidate-ready") | .conclusion] == ["success"]'
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIOUS" | jq -e '.draft == false and (.assets | length == 6)'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -se --arg tag "$TAG" 'flatten | all(.tag_name != $tag)'
+          gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" |
+            jq -se --arg ref "refs/tags/$TAG" 'flatten | all(.ref != $ref)'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: omh-desktop-*
+          run-id: '49356533499'
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Verify all six release assets and stage a new draft
+        run: |
+          set -euo pipefail
+          mkdir assets
+          cp verified/omh-desktop-win/SHA256SUMS.txt assets/SHA256SUMS-win.txt
+          cp verified/omh-desktop-linux/SHA256SUMS.txt assets/SHA256SUMS-linux.txt
+          cp verified/omh-desktop-win/OMH-Desktop-0.1.0-win-x64{,-portable}.exe assets/
+          cp verified/omh-desktop-linux/OMH-Desktop-0.1.0-linux-{amd64.deb,x86_64.AppImage} assets/
+          (
+            cd assets
+            sha256sum --check SHA256SUMS-{linux,win}.txt
+            test "$(find . -maxdepth 1 -type f | wc -l)" -eq 6
+            for file in *; do
+              gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-verification.yml" --source-digest "$BUILD_SHA"
+            done
+          )
+          cat > release-notes.md <<'NOTES'
+          ✅ GitHub build provenance verified · Installers unsigned.
+
+          Windows x64: NSIS installer or portable EXE. Linux x86_64: DEB or AppImage. No macOS or mobile packages in this beta.
+
+          - Analyze attached XLSX worksheets locally after explicit approval. Workbook formulas are not executed, and this workflow does not send worksheets to a model provider.
+          - Use four read-only MCP reports with administrator approval. Independent signed audit receipt verification is available as an opt-in and does not configure a production receipt store.
+          - Tested native navigation, live chat, local analysis, MCP receipt enforcement, and the in-place upgrade from Beta 3.2 on Windows and Linux virtual runners.
+
+          This is beta software. Back up important workspace files before upgrading. [Beta 3.2 remains available for rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.2).
+
+          Thanks to Blackfrost-AI for the MCP Bridge contribution.
+          NOTES
+          echo >> release-notes.md
+          printf 'Source commit: `%s` · [Verification run](https://github.com/%s/actions/runs/%s)\n' "$BUILD_SHA" "$GITHUB_REPOSITORY" "$SOURCE_RUN" >> release-notes.md
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --target "$BUILD_SHA" --title 'OpenMind Harness Desktop Beta 4' --draft --prerelease --latest=false --notes-file release-notes.md
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,targetCommitish |
+            jq -e --arg sha "$BUILD_SHA" '.isDraft and .isPrerelease and .targetCommitish == $sha and (.assets | length == 6)'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir redownload
+          for f in assets/*; do cmp "$f" "redownload/${f##*/}"; done
+      - name: Publish and verify all public downloads
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+            jq -e '.draft == false and .prerelease and (.assets | length == 6)'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$BUILD_SHA"
+          mkdir public
+          for f in assets/*; do
+            name=${f##*/}
+            curl -fLsS --retry 3 --max-time 180 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" -o "public/$name"
+            cmp "$f" "public/$name"
+          done
+          (cd public; sha256sum --check SHA256SUMS-{linux,win}.txt)
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$PREVIOUS" | jq -e '.draft == false and (.assets | length == 6)'
+          printf 'Verified public release: https://github.com/%s/releases/tag/%s\n' "$GITHUB_REPOSITORY" "$TAG" >> "$GITHUB_STEP_SUMMARY"
