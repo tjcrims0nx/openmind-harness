@@ -1,0 +1,137 @@
+name: Beta 3.3 macOS desktop installer
+on:
+  push:
+    branches: [release/desktop-beta33-macos-arm64]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Build OpenUI and the pinned MCP Bridge
+        run: |
+          test "$(uname -m)" = arm64
+          npm --prefix frontend-next ci --no-audit --no-fund
+          npm --prefix frontend-next run build
+          npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk run build
+          node --test desktop/bridge-sdk/bridge-integration.test.mjs
+      - name: Package Apple Silicon DMG
+        working-directory: desktop
+        run: |
+          npm install --no-audit --no-fund
+          node --test desktop.test.cjs
+          node make-icon.cjs
+          npx --no-install electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false
+          mkdir -p ../mac-assets
+          cp ../dist/desktop/*-arm64.dmg ../mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
+          cd ../mac-assets
+          shasum -a 256 OMH-Desktop-0.1.0-mac-arm64.dmg > SHA256SUMS-macos.txt
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: mac-assets/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta33-macos-arm64
+          path: mac-assets/*
+          if-no-files-found: error
+  installed-macos:
+    needs: package
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v4
+        with:
+          name: beta33-macos-arm64
+          path: mac-assets
+      - name: Verify exact DMG and run installed app on a separate Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          (cd mac-assets && shasum -a 256 -c SHA256SUMS-macos.txt)
+          for f in mac-assets/*; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop-beta33-macos.yml" --source-digest "$GITHUB_SHA"
+          done
+          root=$(mktemp -d)
+          mkdir -p "$root/mount" "$root/install" "$root/profile" "$root/config" "$RUNNER_TEMP/omh-mac-evidence"
+          hdiutil verify mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
+          trap 'hdiutil detach "$root/mount" >/dev/null 2>&1 || true' EXIT
+          ditto "$root/mount/OpenMind Harness.app" "$root/install/OpenMind Harness.app"
+          hdiutil detach "$root/mount"
+          trap - EXIT
+          bundle="$root/install/OpenMind Harness.app"
+          codesign --verify --deep --strict "$bundle"
+          name=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")
+          app="$bundle/Contents/MacOS/$name"
+          file "$app" | grep arm64
+          export XDG_CONFIG_HOME="$root/config" OMH_WORKSPACE="$root/workspace" OMH_STATE_DIR="$root/state" OMJB_DB_PATH="$root/evidence.db"
+          export OMJB_PYTHON=$(command -v python3)
+          python3 - "$OMJB_DB_PATH" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          PY
+          before=$(shasum -a 256 "$OMJB_DB_PATH")
+          export OMH_NATIVE_EVIDENCE_PROFILE=1
+          ELECTRON_RUN_AS_NODE=1 "$app" "$bundle/Contents/Resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+          python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f: cfg=json.load(f)
+          assert cfg['mcp']['omjb-evidence']['enabled'] is False
+          cfg['mcp']['omjb-evidence']['enabled']=True
+          with open(sys.argv[1],'w') as f: json.dump(cfg,f)
+          PY
+          export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(shasum -a 256 mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg | awk '{print $1}')
+          export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          for launch in first restart; do
+            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-mac-evidence/$launch"
+            "$app" --user-data-dir="$root/profile" --disable-gpu
+            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1]) as f: e=json.load(f)
+          assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
+          assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          assert e['installedCallCancellation'] and e['commitSha']==os.environ['GITHUB_SHA']
+          assert e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+          assert e['auditedEvidenceCalls']==5 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
+          PY
+            test "$(file -b --mime-type "$OMH_DESKTOP_SCREENSHOT_DIR/omh-settings-desktop.png")" = image/png
+          done
+          test "$(shasum -a 256 "$OMJB_DB_PATH")" = "$before"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: beta33-macos-installed-evidence
+          path: ${{ runner.temp }}/omh-mac-evidence
+          if-no-files-found: warn
