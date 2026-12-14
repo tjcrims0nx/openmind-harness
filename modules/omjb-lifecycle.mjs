@@ -108,7 +108,7 @@ export function evidenceChildEnvironment(parent=process.env,registration={},plat
 }
 
 export class EvidenceMcpClient{
- constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console,bridgeFactory=null}={}){
+ constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console,bridgeFactory=null,auditCheckpointStore}={}){
   this.configPath=configPath;
   this.ownerId=evidenceOwnerId(configPath);
   this.pidFile=pidFile??join(dirname(configPath),'omh-evidence-mcp.pid');
@@ -119,6 +119,7 @@ export class EvidenceMcpClient{
   this.rpcTimeoutMs=rpcTimeoutMs;
   this.logger=logger;
   this.bridgeFactory=bridgeFactory;
+  this.auditCheckpointStore=auditCheckpointStore;
   this.bridge=null;
   this.child=null;
   this.pending=new Map();
@@ -142,7 +143,7 @@ export class EvidenceMcpClient{
  status(){
   return {name:EVIDENCE_NAME,enabled:this.enabled,connected:this.connected,state:this.state,
    restarts:this.restarts,lastError:this.lastError,lastPingAt:this.lastPingAt,
-   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,...(this.bridge?.revision?{bridgeRevision:this.bridge.revision}: {})};
+   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,auditReceiptRequired:this.auditCheckpointStore!==undefined,...(this.bridge?.revision?{bridgeRevision:this.bridge.revision}: {})};
  }
  async start(){
   if(this.starting||this.state==='connected')return this.status();
@@ -178,7 +179,7 @@ export class EvidenceMcpClient{
  async callEvidence(name,args,{authorize,signal}={}){
   const child=this.child;
   if(!child||!this.connected||this.stopping)throw Object.assign(new Error('Evidence MCP unavailable'),{code:'EVIDENCE_UNAVAILABLE'});
-  return runAuthorizedEvidence({configPath:this.configPath,database:this.dbPath,name,args,authorize,
+  return runAuthorizedEvidence({configPath:this.configPath,database:this.dbPath,name,args,authorize,auditCheckpointStore:this.auditCheckpointStore,
    dispatch:async(tool,snapshot)=>{
     const {entry,managed}=await readEvidenceRegistration(this.configPath);
     if(!managed||entry?.enabled!==true||JSON.stringify(entry.command)!==JSON.stringify(this.entry?.command)||entry.environment?.OMJB_DB_PATH!==this.dbPath||this.child!==child||!this.connected||this.stopping)

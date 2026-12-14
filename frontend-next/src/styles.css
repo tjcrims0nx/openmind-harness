@@ -161,6 +161,12 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 .evidence-actions{display:flex;gap:8px;flex-wrap:wrap;padding:13px 19px;border-top:1px solid #30203d}
 .evidence-actions button{border:1px solid #654078;background:#30203d;color:#f5f2ff;font-size:12px;padding:9px 12px;border-radius:9px;white-space:nowrap}
 .evidence-actions button:disabled{opacity:.45;cursor:not-allowed}
+.evidence-reports{align-items:end}
+.evidence-reports label{display:grid;gap:5px;font-size:12px;color:#e9dff1}
+.evidence-reports :is(select,input){min-height:36px;max-width:100%;border:1px solid #654078;background:#20192b;color:#f5f2ff;border-radius:8px;padding:6px 8px;font:inherit}
+.evidence-reports input{width:9rem}
+.evidence-reports :is(select,input):focus-visible{outline:2px solid #c792f8;outline-offset:2px}
+
 .evidence-note{padding:0 19px 15px;color:#c7a8dc;font-size:11px;margin:0}
 .runtime-empty{padding:40px 15px;text-align:center;color:#c7a8dc;font-size:13px}
 .runtime-offline{padding:22px;border-radius:14px;border:1px solid #654078;background:#241c23;margin-bottom:20px}

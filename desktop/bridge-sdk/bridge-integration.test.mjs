@@ -130,3 +130,70 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   await rm(root,{recursive:true,force:true});
  }
 });
+
+test('real desktop evidence requires the operator-retained signed receipt when opted in',{timeout:30000},async()=>{
+ const {generateKeyPairSync}=await import('node:crypto');
+ const {chmod,rename}=await import('node:fs/promises');
+ const {openAuditJournal,createAuditCheckpoint}=await import('../../modules/bridge-audit/audit-journal.mjs');
+ const {desktopAuditCheckpointStore}=await import('../../modules/omjb-authorized.mjs');
+ const root=await mkdtemp(join(tmpdir(),'omh-signed-evidence-'));
+ const profile=join(root,'profile'),store=join(root,'independent-receipts');
+ const {mkdir}=await import('node:fs/promises');
+ const auditDir=join(profile,'omh-evidence-audit'),audit=join(auditDir,'calls.jsonl');
+ const database=join(root,'evidence.db'),configPath=join(profile,'evidence.json');
+ const receiptPath=join(store,'receipt.json'),journalId='local-tests';
+ let client,dashboard;
+ try{
+  await mkdir(auditDir,{mode:0o700,recursive:true});
+  await chmod(auditDir,0o700);
+  await mkdir(store,{mode:0o700});
+  const journal=await openAuditJournal(audit);
+  try{
+   await journal.append({id:'00000000-0000-4000-8000-000000000001',tool:'omjb_status',phase:'attempted',at:new Date().toISOString(),args_digest:journal.digestArgs({})});
+  }finally{await journal.close();}
+  const seed=await readFile(audit,'utf8');
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  const valid=createAuditCheckpoint(seed,{journalId,privateKey});
+  const env={OMH_EVIDENCE_AUDIT_CHECKPOINT_STORE:JSON.stringify({path:receiptPath,journalId,publicKey:publicKey.export({type:'spki',format:'pem'})})};
+  assert.equal(desktopAuditCheckpointStore({}),undefined);
+  assert.throws(()=>desktopAuditCheckpointStore({OMH_EVIDENCE_AUDIT_CHECKPOINT_STORE:''}),/Invalid desktop audit checkpoint/);
+  await writeFile(receiptPath,JSON.stringify(valid),{mode:0o600});
+  let python;
+  for(const path of [process.env.OMJB_PYTHON,'python3','python'].filter(Boolean)){
+   try{python=execFileSync(path,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
+  }
+  assert.ok(python,'Python with SQLite required');
+  execFileSync(python,['-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER PRIMARY KEY,finished_at REAL); CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER); CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT); INSERT INTO runs VALUES(1,1);"); c.close()',database]);
+  const serverPath=fileURLToPath(new URL('../../plugins/omjb-mcp/server.mjs',import.meta.url));
+  await writeFile(configPath,JSON.stringify({mcp:{'omjb-evidence':{type:'local',command:[process.execPath,serverPath],enabled:true,environment:{OMJB_PYTHON:python,OMJB_DB_PATH:database}}}}));
+  client=new EvidenceMcpClient({configPath,baseDelayMs:25,pingIntervalMs:100,rpcTimeoutMs:5000,logger:{error(){}},
+   bridgeFactory:connectSupervisedBridge,auditCheckpointStore:desktopAuditCheckpointStore(env)});
+  const admin='fixture-'+('b'.repeat(40));
+  dashboard=await startDashboardServer(join(root,'state'),{port:0,workspace:root,adminToken:admin,evidenceMcp:client});
+  assert.ok(client.status().connected);
+  const origin='http://127.0.0.1:'+dashboard.server.address().port;
+  const session=await fetch(origin+'/api/session').then(res=>res.json());
+  const query=()=>fetch(origin+'/api/plugins/omjb/call',{
+   method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-OMH-CSRF':session.csrf,'X-OMH-Admin-Token':admin},
+   body:JSON.stringify({tool:'omjb_status',arguments:{}})
+  });
+  const first=await query();assert.equal(first.status,200);assert.equal((await first.json()).read_only,true);
+  const accepted=await readFile(audit,'utf8');
+  assert.equal(verifyJournal(accepted).count,4);
+  await rename(receiptPath,receiptPath+'.saved');
+  const noReceipt=await query();assert.equal(noReceipt.status,503);
+  assert.equal(await noReceipt.text(),'Evidence query unavailable');
+  const other=generateKeyPairSync('ed25519');
+  await writeFile(receiptPath,JSON.stringify(createAuditCheckpoint(seed,{journalId,privateKey:other.privateKey})));
+  const wrongSigner=await query();assert.equal(wrongSigner.status,503);
+  assert.equal(await wrongSigner.text(),'Evidence query unavailable');
+  assert.equal(await readFile(audit,'utf8'),accepted);
+  await rm(receiptPath);
+  await rename(receiptPath+'.saved',receiptPath);
+  const restored=await query();assert.equal(restored.status,200);await restored.text();
+  assert.equal(verifyJournal(await readFile(audit,'utf8')).count,7);
+ }finally{
+  try{if(dashboard){dashboard.server.closeAllConnections();await new Promise(resolve=>dashboard.server.close(resolve));}await client?.stop();}
+  finally{await rm(root,{recursive:true,force:true});}
+ }
+});

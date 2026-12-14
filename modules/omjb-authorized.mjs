@@ -1,9 +1,9 @@
 // Derived from Blackfrost-AI's authorized-evidence.mjs at 92925a476328295470eb34c751102a696778e098.
 // Host adapter: preserve one supervised child and the existing journal schema,
 // including when desktop selects the pinned SDK. Apache-2.0 credit in bridge-audit/.
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createPublicKey} from 'node:crypto';
 import {mkdir,lstat,realpath,stat} from 'node:fs/promises';
-import {dirname,join,isAbsolute} from 'node:path';
+import {dirname,join,isAbsolute,relative,sep} from 'node:path';
 import {TOOL_DEFS} from '../plugins/omjb-mcp/server.mjs';
 import {openAuditJournal} from './bridge-audit/audit-journal.mjs';
 import {validateArguments} from './bridge-audit/schema.mjs';
@@ -33,7 +33,25 @@ async function withJournalTurn(path,work){
  }
 }
 
-export async function runAuthorizedEvidence({configPath,database,name,args,authorize,dispatch}){
+// Read only from the trusted desktop launch environment. Nothing from HTTP,
+// the renderer, tool calls, or the managed MCP registration opts into this.
+export function desktopAuditCheckpointStore(env){
+ const value=env.OMH_EVIDENCE_AUDIT_CHECKPOINT_STORE;
+ if(value===undefined)return undefined;
+ try{
+  if(typeof value!=='string'||value.length>8192)throw Error();
+  const cfg=JSON.parse(value);
+  if(!cfg||Object.keys(cfg).sort().join(',')!=='journalId,path,publicKey'||
+     typeof cfg.path!=='string'||!isAbsolute(cfg.path)||cfg.path.includes('\0')||
+     typeof cfg.journalId!=='string'||!/^[A-Za-z0-9._:-]{1,128}$/.test(cfg.journalId)||
+     typeof cfg.publicKey!=='string'||!cfg.publicKey.startsWith('-----BEGIN PUBLIC KEY-----'))throw Error();
+  const publicKey=createPublicKey(cfg.publicKey);
+  if(publicKey.asymmetricKeyType!=='ed25519')throw Error();
+  return Object.freeze({path:cfg.path,journalId:cfg.journalId,publicKey});
+ }catch{throw fault('EVIDENCE_UNAVAILABLE','Invalid desktop audit checkpoint store configuration');}
+}
+export async function runAuthorizedEvidence({configPath,database,name,args,authorize,dispatch,auditCheckpointStore}){
+
  if(typeof authorize!=='function'||typeof dispatch!=='function')throw fault('EVIDENCE_DENIED','Authorization required');
  if(typeof database!=='string'||!isAbsolute(database))throw fault('EVIDENCE_UNAVAILABLE','Evidence database unavailable');
  const snapshot=structuredClone(args);
@@ -61,7 +79,14 @@ export async function runAuthorizedEvidence({configPath,database,name,args,autho
  return withJournalTurn(path,async()=>{
  // Still fail closed if the exclusive journal lock cannot be acquired,
  // or the journal cannot be verified or durably written.
- const journal=await openAuditJournal(path);
+ if(auditCheckpointStore!==undefined){
+  const profile=await realpath(dirname(configPath));
+  const storeParent=await realpath(dirname(auditCheckpointStore.path));
+  const inside=relative(normalize(profile),normalize(storeParent));
+  if(!inside||(!isAbsolute(inside)&&inside!=='..'&&!inside.startsWith('..'+sep)))
+   throw fault('EVIDENCE_UNAVAILABLE','Audit receipt store must be outside the evidence profile');
+ }
+ const journal=await openAuditJournal(path,{checkpointStore:auditCheckpointStore});
  try{
   const id=randomUUID();
   const argsDigest=journal.digestArgs(snapshot);
