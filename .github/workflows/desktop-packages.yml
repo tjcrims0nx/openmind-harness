@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports, test/desktop-mcp-readonly-reports-fixture-fix]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports, test/desktop-mcp-readonly-reports-fixture-fix, fix/desktop-mcp-bridge-audit]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
