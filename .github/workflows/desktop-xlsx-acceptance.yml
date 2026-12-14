@@ -1,0 +1,16 @@
+name: Installed desktop worksheet analysis
+on:
+  push:
+    branches: [test/desktop-structured-xlsx-analysis, test/desktop-mcp-xlsx-integration]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop-packages.yml
+  native-analysis:
+    needs: desktop
+    uses: ./.github/workflows/installed-openui-chat-check.yml
+    with:
+      mode: local-python
+      verify_native_python: true
