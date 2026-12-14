@@ -173,3 +173,12 @@ The sandbox sees only read-only standard-library files, bounded streams and
 no host filesystem, network, registry or process capabilities. A Windows
 Job contains the host process itself. Native installed-app verification is
 required before any release.
+
+
+### Analyze a chat attachment locally with Python
+
+In a verified Windows/Linux desktop build with a Python sandbox, attach a text or CSV file in **Chat**. Choose **Analyze locally** next to its name to move to the workbench without sending the file to a model. Text extracted by the chat uploader from supported Office formats also works; direct access to Office binaries, PDFs and images is not supported. The workbench accepts one UTF-8 text input up to 20 KiB. Read it as the string `omh_input` (for CSV, use `csv.DictReader(io.StringIO(omh_input))`).
+
+Review the script and the selected file in the one-run native prompt. The prompt fingerprints both exact inputs. The sandbox does not receive a path or access to other attachments. Closing the workbench clears the selected input and results; chat checkpoints still do not retain attachment contents.
+
+**Download output text** saves the script’s plain text standard output. For an inline bar chart and a downloadable PNG, print a final line with the prefix `OMH_CHART_V1 ` followed by JSON containing `title`, `labels` and `values` (1–12 corresponding labels and finite numbers). No script-generated HTML, SVG, executable artifacts or filesystem mounts are accepted. The existing run, time and output limits still apply.

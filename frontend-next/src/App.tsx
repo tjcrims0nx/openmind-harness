@@ -9,7 +9,7 @@ import {FileTools,FileChips} from './FileTools';
 import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
-import {PythonAnalysis,pythonAnalysisApi} from './PythonAnalysis';
+import {PythonAnalysis,canAnalyzeAttachment,pythonAnalysisApi} from './PythonAnalysis';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -75,10 +75,11 @@ export function App(){
  const pythonAnalysis=pythonAnalysisApi();
  const [busy,setBusy]=useState(false);
  const [files,setFiles]=useState<LocalFile[]>([]);
+ const [analysisInput,setAnalysisInput]=useState<LocalFile>();
  const [fileError,setFileError]=useState('');
  const [readingFiles,setReadingFiles]=useState(false);
  const [fileSession,setFileSession]=useState(0);
- function resetFiles(){setFiles([]);setFileError('');setFileSession(n=>n+1);}
+ function resetFiles(){setAnalysisInput(undefined);setFiles([]);setFileError('');setFileSession(n=>n+1);}
  const [waitingForReply,setWaitingForReply]=useState(false);
  const latestAssistant=nativeDesign&&!waitingForReply?history.reduce((latest,message,index)=>message.role==='assistant'?index:latest,-1):-1;
  useLayoutEffect(()=>{
@@ -265,11 +266,18 @@ export function App(){
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
  }
+ function closeNativeSettings(){setAnalysisInput(undefined);setShowSettings(false);}
  function openSettings(){
+  setAnalysisInput(undefined);
   setPrivacy(desktopCheckpoint()?.privacy()??null);
   setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
  }
- function selectView(next:(typeof MENU)[number]){if(nativeDesign)setShowSettings(false);setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function analyzeAttachment(file:LocalFile){
+  if(!nativeDesign||!pythonAnalysis||busy||readingFiles||!canAnalyzeAttachment(file))return;
+  openSettings();setAnalysisInput(file);
+ }
+ const offerAnalysis=nativeDesign&&pythonAnalysis?analyzeAttachment:undefined;
+ function selectView(next:(typeof MENU)[number]){if(nativeDesign)closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  const settingsControls=<>
       <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
@@ -325,10 +333,10 @@ export function App(){
     <div className="web-settings-inner">
      <div className="web-settings-heading">
       <div><span className="eyebrow">WORKSPACE</span><h1 id="native-settings-title" ref={nativeSettingsHeading} tabIndex={-1}>Settings</h1></div>
-      <button type="button" aria-label="Close" onClick={()=>setShowSettings(false)}>Back to {view.toLowerCase()}</button>
+      <button type="button" aria-label="Close" onClick={closeNativeSettings}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
-     {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis}/>}
+     {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis} attachment={analysisInput} clearAttachment={()=>setAnalysisInput(undefined)}/>}
      <section aria-labelledby="native-workspace-title">
       <h3 id="native-workspace-title">Workspace</h3>
       <p>View local workspace information and runtime controls.</p>
@@ -339,7 +347,7 @@ export function App(){
       <p>Manage the local read-only evidence bridge in Plugins. Existing approvals still apply.</p>
       <button type="button" onClick={()=>selectView('Plugins')}>Open MCP in Plugins</button>
      </section>
-     <button type="button" className="primary" onClick={()=>setShowSettings(false)}>Done</button>
+     <button type="button" className="primary" onClick={closeNativeSettings}>Done</button>
     </div>
    </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
@@ -367,7 +375,7 @@ export function App(){
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
-       {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments}/>}
+       {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy}/>}
        {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}
      {busy&&nativeDesign&&waitingForReply&&<div className="messages">
@@ -381,7 +389,7 @@ export function App(){
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
      <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
-       {files.length>0&&<FileChips files={files} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
+       {files.length>0&&<FileChips files={files} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
        {fileError&&<p role="alert" className="attachment-error">{fileError}</p>}
        <div className={nativeDesign?'liquid-compose-input':undefined}>
         {nativeDesign&&<ChatOrb variant="black"/>}
@@ -414,7 +422,7 @@ export function App(){
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       {settingsControls}
-      <div className="dialog-actions"><button className="primary" onClick={()=>setShowSettings(false)}>Done</button></div>
+      <div className="dialog-actions"><button className="primary" onClick={closeNativeSettings}>Done</button></div>
     </section>
    </Modal>}
  </div>;
