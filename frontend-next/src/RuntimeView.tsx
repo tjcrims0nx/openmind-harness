@@ -1,9 +1,10 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DataAnalysis} from './DataAnalysis';
 import {NativeApprovals} from './NativeApprovals';
+import {boundedEvidenceId,evidenceReportRows,evidenceReports,type ReportKind} from './evidenceReports';
 
 type RecordLike=Record<string,unknown>;
-type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean};
+type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean;report?:ReportKind};
 type PendingAction={kind:'evidence';action:'enable'|'disable'|'retry'|'check';label:string;admin:boolean}|{kind:'record';action:RecordAction;label:string;admin:boolean};
 function ActionDialog({action,onDismiss,onConfirm}:{action:PendingAction;onDismiss:()=>void;onConfirm:(token:string)=>void}){
  const ref=useRef<HTMLDialogElement>(null);
@@ -100,6 +101,10 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
  const [evidenceCheckPassed,setEvidenceCheckPassed]=useState(false);
+ const [reportKind,setReportKind]=useState<ReportKind>('runs');
+ const [reportFirst,setReportFirst]=useState('10');
+ const [reportSecond,setReportSecond]=useState('');
+ const [reportResult,setReportResult]=useState<{label:string;rows:string[]}|null>(null);
  const [pendingAction,setPendingAction]=useState<PendingAction|null>(null);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
@@ -151,8 +156,10 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    const headers:Record<string,string>={'Content-Type':'application/json','X-OMH-CSRF':payload.csrf};
    if(adminToken)headers['X-OMH-Admin-Token']=adminToken;
    const response=await fetch(action.endpoint,{method:'POST',headers,body:JSON.stringify(action.body),signal:AbortSignal.timeout(12000)});
-   if(!response.ok)throw Error('Runtime action rejected (HTTP '+response.status+').');
-   await refresh();
+   if(!response.ok)throw Error(action.report&&response.status===503?'Evidence query unavailable.':
+    'Runtime action rejected (HTTP '+response.status+').');
+   if(action.report)setReportResult({label:action.label,rows:evidenceReportRows(action.report,await response.json())});
+   else await refresh();
   }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
   finally{setBusy(false);}
  };
@@ -169,6 +176,23 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   if(!local||busy||pendingAction)return;
   setActionError('');
   setPendingAction({kind:'record',action,label:action.label,admin:!!action.admin});
+ }
+ function requestEvidenceReport(){
+  if(view!=='Plugins'||!local||!state?.evidenceMcp?.connected||!state.adminActionsAvailable||busy||pendingAction)return;
+  const compare=reportKind==='compare';
+  const first=boundedEvidenceId(reportFirst,reportKind==='runs'?50:100000000);
+  const second=compare?boundedEvidenceId(reportSecond,100000000):null;
+  if(first===null||(compare&&(second===null||first===second))){
+   setActionError(compare?'Enter two different run IDs from 1 to 100000000.':
+    reportKind==='runs'?'Enter a result limit from 1 to 50.':'Enter a run ID from 1 to 100000000.');
+   return;
+  }
+  const report=evidenceReports[reportKind];
+  const detail=reportKind==='runs'?' · up to '+first:compare?' · runs '+first+' and '+second:' · run '+first;
+  const args=reportKind==='runs'?{limit:first}:compare?{baseline_id:first,candidate_id:second}:{run_id:first};
+  setReportResult(null);
+  recordAction({label:report.label+detail,endpoint:'/api/plugins/omjb/call',
+   body:{tool:report.tool,arguments:args},admin:true,report:reportKind});
  }
  function confirmAction(adminToken:string){
   const action=pendingAction;
@@ -245,6 +269,21 @@ export function RuntimeView({view,token,local,onConnect}:Props){
       :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
      <button disabled={busy||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>Check read-only evidence</button>
+    </div>}
+    {local&&evidence.connected&&state.adminActionsAvailable&&
+     <form className="evidence-actions evidence-reports" aria-label="Read-only evidence reports" onSubmit={e=>{e.preventDefault();requestEvidenceReport();}}>
+      <label>Evidence report <select value={reportKind} disabled={busy} onChange={e=>{
+       const kind=e.target.value as ReportKind;if(!Object.hasOwn(evidenceReports,kind))return;
+       setReportKind(kind);setReportFirst(kind==='runs'?'10':'');setReportSecond('');setReportResult(null);setActionError('');
+      }}>{Object.entries(evidenceReports).map(([key,report])=><option key={key} value={key}>{report.label}</option>)}</select></label>
+      <label>{reportKind==='runs'?'Result limit':reportKind==='compare'?'Baseline run ID':'Run ID'}
+       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportFirst} disabled={busy} onChange={e=>setReportFirst(e.target.value)}/></label>
+      {reportKind==='compare'&&<label>Candidate run ID
+       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportSecond} disabled={busy} onChange={e=>setReportSecond(e.target.value)}/></label>}
+      <button type="submit" disabled={busy}>Review query</button>
+     </form>}
+    {local&&evidence.connected&&reportResult&&<div role="status" aria-label="Evidence report result" className="evidence-note">
+     <strong>{reportResult.label}</strong><ul>{reportResult.rows.map((line,index)=><li key={index}>{line}</li>)}</ul>
     </div>}
     {local&&<p className="evidence-note">{evidence.auditReceiptRequired===true
      ?'A signed audit receipt is required for evidence queries. A connected bridge does not mean the receipt has been verified.'

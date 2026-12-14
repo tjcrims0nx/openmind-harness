@@ -120,6 +120,61 @@ async function check(variant,expectedStatus){
    await page.getByRole('alert').filter({hasText:'Evidence query unavailable'}).waitFor();
    assert.ok(uiAfter===after,'Blocked operator check must not append audit records');
   }
+  if(variant==='valid-restart'||variant==='missing'){
+   const reports=panel.getByRole('form',{name:'Read-only evidence reports'});
+   const select=reports.getByLabel('Evidence report');
+   const review=reports.getByRole('button',{name:'Review query',exact:true});
+   if(variant==='valid-restart'){
+    await reports.getByLabel('Result limit').fill('51');
+    await review.click();
+    await page.getByRole('alert').filter({hasText:'Enter a result limit from 1 to 50.'}).waitFor();
+    assert.equal(requests,1,'Out-of-range report must not send an evidence request');
+    await reports.getByLabel('Result limit').fill('10');
+    await review.click();
+    await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+    assert.equal(requests,1,'Cancelled report must not send an evidence request');
+   }
+   const examples=[
+    {kind:'runs',tool:'omjb_list_runs',args:{limit:10},text:'Run 2: 1 observation'},
+    {kind:'summary',tool:'omjb_run_summary',args:{run_id:1},text:'Run 1: 1 observation'},
+    {kind:'reviews',tool:'omjb_pending_reviews',args:{run_id:1},text:'Run 1: 1 pending review'},
+    {kind:'compare',tool:'omjb_compare_runs',args:{baseline_id:1,candidate_id:2},text:'Runs 1 and 2: 0 detector label changes'}
+   ];
+   let priorReport=uiAfter;
+   for(const sample of (variant==='missing'?examples.slice(0,1):examples)){
+    await select.selectOption(sample.kind);
+    if(sample.kind==='summary'||sample.kind==='reviews')await reports.getByLabel('Run ID',{exact:true}).fill('1');
+    if(sample.kind==='compare'){
+     await reports.getByLabel('Baseline run ID',{exact:true}).fill('1');
+     await reports.getByLabel('Candidate run ID',{exact:true}).fill('2');
+    }
+    const priorCount=requests;
+    await review.click();
+    const confirm=page.getByRole('dialog');
+    assert.equal(requests,priorCount,'Reviewing a report must not submit it');
+    await confirm.getByLabel('Local administrator token').fill(process.env.OMH_DASHBOARD_ADMIN_TOKEN);
+    const sent=page.waitForResponse(res=>isCall(res.request()),{timeout:15000});
+    await confirm.getByRole('button',{name:'Confirm action',exact:true}).click();
+    const result=await sent;
+    assert.equal(result.status(),expectedStatus);
+    assert.deepEqual(result.request().postDataJSON(),{tool:sample.tool,arguments:sample.args});
+    assert.equal(requests,priorCount+1);
+    const next=await readFile(audit,'utf8');
+    if(expectedStatus===200){
+     await panel.getByRole('status',{name:'Evidence report result'}).filter({hasText:sample.text}).waitFor();
+     assert.ok(next.startsWith(priorReport));
+     assert.equal(verifyAuditCheckpoint(next,{journalId,publicKey,receipt}).count,verifyJournal(priorReport).count+3);
+     const calls=next.slice(priorReport.length).trim().split('\n').map(line=>JSON.parse(line).event);
+     assert.deepEqual(calls.map(event=>event.phase),['attempted','permitted','completed']);
+     assert.ok(calls.every(event=>event.tool===sample.tool));
+    }else{
+     await page.getByRole('alert').filter({hasText:'Evidence query unavailable.'}).waitFor();
+     assert.ok(next===priorReport,'Missing receipt must block the report without an audit append');
+    }
+    priorReport=next;
+    console.log('PASS: OpenUI read-only evidence report '+sample.kind+' status='+expectedStatus);
+   }
+  }
   assert.equal(sha(await readFile(process.env.OMJB_DB_PATH)),databaseSha,'Evidence database changed during signed receipt scenario');
   console.log('PASS: OpenUI operator evidence check '+variant+' status='+expectedStatus+'; database unchanged');
   results[variant]={status:response.status,auditPrefixPreserved:after.startsWith(before),queryRecorded:expectedStatus===200,
