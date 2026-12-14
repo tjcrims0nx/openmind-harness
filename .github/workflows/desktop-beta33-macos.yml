@@ -76,6 +76,7 @@ jobs:
           done
           umask 077
           root=$(mktemp -d)
+          root=$(cd "$root" && pwd -P)
           mkdir -p "$root/mount" "$root/install" "$root/profile" "$root/config" "$RUNNER_TEMP/omh-mac-evidence"
           hdiutil verify mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
           hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
@@ -104,6 +105,7 @@ jobs:
           before=$(shasum -a 256 "$OMJB_DB_PATH")
           export OMH_NATIVE_EVIDENCE_PROFILE=1
           ELECTRON_RUN_AS_NODE=1 "$app" "$bundle/Contents/Resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+          test -s "$XDG_CONFIG_HOME/openmind-harness/evidence.json"
           python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
           import json, sys
           with open(sys.argv[1]) as f: cfg=json.load(f)
