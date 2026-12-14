@@ -175,7 +175,7 @@ public static class OmhNativeDialog
   # can be owned popups. Match either their PID or their root owner’s PID.
   $stage = 'native-find-owned-dialog'
   $dialog = Wait-ForOne { [OmhNativeDialog]::FindDialogs($AppPid, $Title) } 'dialog'
-  if ($Title -ceq 'Attach files' -and $Button -ceq 'Cancel' -and -not $Selection) {
+  if ($Title -cin @('Attach files','Open') -and $Button -ceq 'Cancel' -and -not $Selection) {
     $stage = 'native-close-file-picker'
     if (-not [OmhNativeDialog]::ClosePicker($dialog)) { throw 'Native picker did not accept close' }
     exit 0

@@ -27,6 +27,18 @@ const receipt=createAuditCheckpoint(prior,{journalId,privateKey});
 assert.ok(receipt.count>0,'First native launch must seed a real journal');
 verifyAuditCheckpoint(prior,{journalId,publicKey,receipt});
 const sha=value=>createHash('sha256').update(value).digest('hex');
+// Verify the exact verifier packaged beside the app, not just the source used
+// by this test driver. The upstream audit revision is separate from the host's
+// adapted, supervised stdio transport revision.
+const installedAuditDir=join(dirname(appPath),'resources','omh-runtime','modules','bridge-audit');
+const attribution=await readFile(join(installedAuditDir,'UPSTREAM.md'),'utf8');
+const expectedAttribution=await readFile(new URL('../modules/bridge-audit/UPSTREAM.md',import.meta.url),'utf8');
+assert.ok(attribution===expectedAttribution&&attribution.includes('Blackfrost-AI'),'Installed audit attribution does not match the release source');
+const auditRevision=attribution.match(/blob\/([0-9a-f]{40})\/src\/audit-journal\.mjs/)?.[1];
+const auditSha=attribution.match(/Journal SHA-256: `([0-9a-f]{64})`/)?.[1];
+assert.ok(auditRevision&&auditSha,'Installed audit source revision and digest are required');
+assert.equal(sha(await readFile(join(installedAuditDir,'audit-journal.mjs'))),auditSha,'Packaged audit verifier bytes do not match the pinned revision');
+console.log('PASS: packaged signed audit verifier matches the pinned Bridge component '+auditRevision);
 const results={};
 
 async function check(variant,expectedStatus){
@@ -130,7 +142,7 @@ try{
  await mkdir(output,{recursive:true});
  await writeFile(join(output,'signed-audit-acceptance.json'),JSON.stringify({
   platform:process.platform,commitSha:process.env.GITHUB_SHA,packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256,
-  nonemptySignedPrefix:true,receiptSha256:sha(await readFile(receiptPath)),results
+  auditRevision,auditVerifierSha256:auditSha,nonemptySignedPrefix:true,receiptSha256:sha(await readFile(receiptPath)),results
  },null,2)+'\n');
  console.log('PASS: installed evidence accepted valid signed prefix after restart and refused absent or invalid receipts');
 }catch(error){

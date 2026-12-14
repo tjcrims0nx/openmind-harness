@@ -83,7 +83,7 @@ async function findNativeLabel(window, label, checkFocus) {
   throw new Error('Expected action label did not appear in the native dialog');
 }
 async function linuxNativeAction(pid, title, button, selectedPath) {
-  const picker = title === 'Attach files';
+  const picker = title === 'Attach files' || title === 'Open Files';
   const confirm = title === 'Run Python locally?' ? 'Run Python' : undefined;
   assert.ok(picker || confirm, 'Unexpected native dialog');
   if (selectedPath !== undefined) {
