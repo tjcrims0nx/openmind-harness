@@ -74,6 +74,7 @@ jobs:
           for f in mac-assets/*; do
             gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop-beta33-macos.yml" --source-digest "$GITHUB_SHA"
           done
+          umask 077
           root=$(mktemp -d)
           mkdir -p "$root/mount" "$root/install" "$root/profile" "$root/config" "$RUNNER_TEMP/omh-mac-evidence"
           hdiutil verify mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg
