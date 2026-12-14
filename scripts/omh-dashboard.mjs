@@ -24,6 +24,7 @@ import {limits as fileLimits} from '../lib/chat-files.mjs';
 import {handleChat} from '../lib/omh-chat.mjs';
 import {EvidenceMcpClient,disabledEvidenceStatus,setEvidenceEnabled,evidenceConfigPath} from '../modules/omjb-lifecycle.mjs';
 import {acquireDaemonLock} from '../modules/daemon-lock.mjs';
+import {desktopAuditCheckpointStore} from '../modules/omjb-authorized.mjs';
 
 const HOST = '127.0.0.1';
 const JSON_LIMIT = 4096;
@@ -510,6 +511,7 @@ if (isMainModule(import.meta)) {
     // Only the desktop launcher selects the pinned standalone SDK bundle.
     const desktop=process.env.ELECTRON_RUN_AS_NODE==='1'&&process.env.OMH_DESKTOP_PINNED_MCP==='1';
     const evidenceMcp=desktop?new EvidenceMcpClient({
+      auditCheckpointStore:desktopAuditCheckpointStore(process.env),
       bridgeFactory:(await import(new URL('../desktop/bridge-sdk/dist/bridge.mjs',import.meta.url).href)).connectSupervisedBridge
     }):undefined;
     const {server}=await startDashboardServer(state,{port,evidenceMcp});

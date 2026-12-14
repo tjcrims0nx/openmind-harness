@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
@@ -173,6 +173,13 @@ jobs:
           if ((Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash -ne $dbHash) { throw 'Evidence database changed' }
           & $env:OMJB_PYTHON -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1].replace(chr(92),'/')+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'" $env:OMJB_DB_PATH
           if ($LASTEXITCODE -ne 0) { throw 'Evidence integrity check failed' }
+          $pw = Join-Path $env:RUNNER_TEMP 'omh-signed-audit-pw'
+          npm install --prefix $pw --no-audit --no-fund playwright-core@1.56.0
+          if ($LASTEXITCODE -ne 0) { throw 'Install signed-audit driver dependency failed' }
+          $env:NODE_PATH = Join-Path $pw 'node_modules'
+          node ../scripts/smoke-installed-signed-audit.mjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed signed audit acceptance failed' }
+          Remove-Item Env:NODE_PATH
           Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
           if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
@@ -219,6 +226,9 @@ jobs:
           echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
           export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
           export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          pw="$RUNNER_TEMP/omh-signed-audit-pw"
+          npm install --prefix "$pw" --no-audit --no-fund playwright-core@1.56.0
+          export NODE_PATH="$pw/node_modules"
           bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
           app=$1
           for launch in first restart; do
@@ -245,6 +255,7 @@ jobs:
           assert all(p>0 for p in pids) and len(set(pids))==3
           PY
           done
+          timeout 260 xvfb-run -a node ../scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
           LAUNCH_INSIDE_KEYRING
           test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
           python3 - "$OMJB_DB_PATH" <<'PY'
