@@ -20,7 +20,7 @@ async function main(){
  let app;
  try{
   await writeFile(fixture,'host-only',{mode:0o600,flag:'wx'});
-  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,
+  app=await _electron.launch({executablePath:process.env.OMH_TEST_APP,env,acceptDownloads:true,
    args:['--disable-gpu','--user-data-dir='+profile,...(process.platform==='linux'?['--password-store=gnome-libsecret']:[])],timeout:45000});
   for(const stream of [app.process().stdout,app.process().stderr]){
    let pending='';
