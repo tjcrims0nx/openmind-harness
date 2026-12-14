@@ -143,7 +143,7 @@ export class EvidenceMcpClient{
  status(){
   return {name:EVIDENCE_NAME,enabled:this.enabled,connected:this.connected,state:this.state,
    restarts:this.restarts,lastError:this.lastError,lastPingAt:this.lastPingAt,
-   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,...(this.bridge?.revision?{bridgeRevision:this.bridge.revision}: {})};
+   tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,auditReceiptRequired:this.auditCheckpointStore!==undefined,...(this.bridge?.revision?{bridgeRevision:this.bridge.revision}: {})};
  }
  async start(){
   if(this.starting||this.state==='connected')return this.status();

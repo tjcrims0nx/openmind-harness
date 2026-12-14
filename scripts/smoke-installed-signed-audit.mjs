@@ -15,7 +15,7 @@ assert.ok(isAbsolute(appPath)&&isAbsolute(output));
 assert.match(process.env.GITHUB_SHA||'',/^[a-f0-9]{40}$/);
 assert.match(process.env.OMH_DESKTOP_PACKAGE_SHA256||'',/^[a-f0-9]{64}$/);
 assert.equal(process.env.OMH_NATIVE_EVIDENCE_PROFILE,'1');
-assert.ok(process.env.XDG_CONFIG_HOME&&process.env.OMH_DASHBOARD_ADMIN_TOKEN);
+assert.ok(process.env.XDG_CONFIG_HOME&&process.env.OMH_DASHBOARD_ADMIN_TOKEN&&process.env.OMJB_DB_PATH);
 const audit=join(dirname(evidenceConfigPath()),'omh-evidence-audit','calls.jsonl');
 const journalId='ci-omh-desktop-evidence';
 const retained=await mkdtemp(join(tmpdir(),'omh-ci-signed-evidence-'));
@@ -36,6 +36,7 @@ async function check(variant,expectedStatus){
  delete env.OMH_DESKTOP_SCREENSHOT_DIR;
  delete env.ELECTRON_RUN_AS_NODE;
  const before=await readFile(audit,'utf8');
+ const databaseSha=sha(await readFile(process.env.OMJB_DB_PATH));
  const app=await _electron.launch({executablePath:appPath,args:['--disable-gpu','--user-data-dir='+join(process.env.XDG_CONFIG_HOME,'ci-signed-desktop-profile'),
   ...(process.platform==='linux'?['--password-store=gnome-libsecret']:[])],env,timeout:45000});
  try{
@@ -75,7 +76,42 @@ async function check(variant,expectedStatus){
    assert.equal(await response.text(),'Evidence query unavailable');
    assert.ok(after===before,'A denied checkpoint must not append audit records');
   }
-  results[variant]={status:response.status,auditPrefixPreserved:after.startsWith(before),queryRecorded:expectedStatus===200};
+  const menu=page.getByRole('button',{name:'Toggle navigation',exact:true});
+  if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();
+  await page.locator('#workspace-navigation').getByRole('button',{name:'Plugins',exact:true}).click();
+  const panel=page.getByRole('region',{name:'OpenMind Jailbreak Lab evidence plugin'});
+  await panel.getByText(/A signed audit receipt is required/).waitFor();
+  const check=panel.getByRole('button',{name:'Check read-only evidence',exact:true});
+  const isCall=request=>request.method()==='POST'&&new URL(request.url()).pathname==='/api/plugins/omjb/call';
+  let requests=0;
+  page.on('request',request=>{if(isCall(request))requests++;});
+  await check.click();
+  const dialog=page.getByRole('dialog',{name:'Check read-only evidence?'});
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await dialog.waitFor({state:'detached'});
+  assert.equal(requests,0,'Cancelled operator check must not send a request');
+  assert.ok(await readFile(audit,'utf8')===after,'Cancelled operator check must not append audit records');
+  await check.click();
+  await dialog.getByLabel('Local administrator token').fill(process.env.OMH_DASHBOARD_ADMIN_TOKEN);
+  const responseWait=page.waitForResponse(res=>isCall(res.request()),{timeout:15000});
+  await dialog.getByRole('button',{name:'Confirm action',exact:true}).click();
+  const uiResponse=await responseWait;
+  assert.equal(uiResponse.status(),expectedStatus);
+  assert.equal(requests,1,'Exactly one approved operator check should reach the bridge');
+  const uiAfter=await readFile(audit,'utf8');
+  if(expectedStatus===200){
+   await panel.getByRole('status').filter({hasText:'Last read-only evidence check passed.'}).waitFor();
+   assert.ok(uiAfter.startsWith(after));
+   assert.equal(verifyAuditCheckpoint(uiAfter,{journalId,publicKey,receipt}).count,verifyJournal(after).count+3);
+   assert.deepEqual(uiAfter.slice(after.length).trim().split('\n').map(l=>JSON.parse(l).event.phase),['attempted','permitted','completed']);
+  }else{
+   await page.getByRole('alert').filter({hasText:'Evidence query unavailable'}).waitFor();
+   assert.ok(uiAfter===after,'Blocked operator check must not append audit records');
+  }
+  assert.equal(sha(await readFile(process.env.OMJB_DB_PATH)),databaseSha,'Evidence database changed during signed receipt scenario');
+  console.log('PASS: OpenUI operator evidence check '+variant+' status='+expectedStatus+'; database unchanged');
+  results[variant]={status:response.status,auditPrefixPreserved:after.startsWith(before),queryRecorded:expectedStatus===200,
+   operatorCheck:true,cancelNoRequest:true,databaseUnchanged:true};
  }finally{await app.close();}
 }
 

@@ -4,7 +4,7 @@ import {NativeApprovals} from './NativeApprovals';
 
 type RecordLike=Record<string,unknown>;
 type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean};
-type PendingAction={kind:'evidence';action:'enable'|'disable'|'retry';label:string;admin:boolean}|{kind:'record';action:RecordAction;label:string;admin:boolean};
+type PendingAction={kind:'evidence';action:'enable'|'disable'|'retry'|'check';label:string;admin:boolean}|{kind:'record';action:RecordAction;label:string;admin:boolean};
 function ActionDialog({action,onDismiss,onConfirm}:{action:PendingAction;onDismiss:()=>void;onConfirm:(token:string)=>void}){
  const ref=useRef<HTMLDialogElement>(null);
  useLayoutEffect(()=>{
@@ -40,6 +40,7 @@ type EvidenceMcp={
   lastPingAt?:string|null;
   tools?:string[];
   dbPath?:string|null;
+  auditReceiptRequired?:boolean;
 };
 type RuntimeState={
   counts?: Record<string,number>;
@@ -98,6 +99,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [loading,setLoading]=useState(false);
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
+ const [evidenceCheckPassed,setEvidenceCheckPassed]=useState(false);
  const [pendingAction,setPendingAction]=useState<PendingAction|null>(null);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
@@ -111,16 +113,16 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   finally{setLoading(false);}
  },[local,token]);
  useEffect(()=>{void refresh();},[refresh]);
- const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry',adminToken:string)=>{
-  if(!local||(action==='enable'&&!adminToken))return;
+ const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry'|'check',adminToken:string)=>{
+  if(!local||((action==='enable'||action==='check')&&!adminToken))return;
   setBusy(true);setActionError('');
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
    if(!session.ok)throw Error('Local session is not available.');
    const payload=await session.json() as {csrf:string};
-   const response=await fetch('/api/plugins/omjb/'+action,{method:'POST',
+   const response=await fetch('/api/plugins/omjb/'+(action==='check'?'call':action),{method:'POST',
     headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf,...(adminToken?{'X-OMH-Admin-Token':adminToken}:{})},
-    body:'{}',signal:AbortSignal.timeout(12000)});
+    body:action==='check'?JSON.stringify({tool:'omjb_status',arguments:{}}):'{}',signal:AbortSignal.timeout(12000)});
    if(!response.ok){
     const text=await response.text().catch(()=> '');
     throw Error(response.status===403
@@ -129,7 +131,13 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      ?(text||'No native evidence registration. Run the native evidence setup before enabling.')
      :(text||'Request failed (HTTP '+response.status+')'));
    }
-   await refresh();
+   if(action==='check'){
+    const result=await response.json() as {read_only?:boolean};
+    if(result.read_only!==true)throw Error('Evidence did not confirm read-only mode.');
+    setEvidenceCheckPassed(true);
+   }else{
+    await refresh();
+   }
   }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
  },[local,refresh]);
@@ -148,10 +156,14 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
   finally{setBusy(false);}
  };
- function evidenceAction(action:'enable'|'disable'|'retry'){
+ function evidenceAction(action:'enable'|'disable'|'retry'|'check'){
   if(!local||busy||pendingAction)return;
   setActionError('');
-  setPendingAction({kind:'evidence',action,label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':'Retry evidence MCP connection',admin:action==='enable'});
+  setEvidenceCheckPassed(false);
+  setPendingAction({kind:'evidence',action,
+   label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':
+    action==='retry'?'Retry evidence MCP connection':'Check read-only evidence',
+   admin:action==='enable'||action==='check'});
  }
  function recordAction(action:RecordAction){
   if(!local||busy||pendingAction)return;
@@ -232,7 +244,12 @@ export function RuntimeView({view,token,local,onConnect}:Props){
       ?<button disabled={busy} onClick={()=>void evidenceAction('disable')}>Disable</button>
       :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
+     <button disabled={busy||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>Check read-only evidence</button>
     </div>}
+    {local&&<p className="evidence-note">{evidence.auditReceiptRequired===true
+     ?'A signed audit receipt is required for evidence queries. A connected bridge does not mean the receipt has been verified.'
+     :'This runtime does not require an external signed audit receipt.'}</p>}
+    {local&&evidenceCheckPassed&&<p role="status" className="evidence-note">Last read-only evidence check passed.</p>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
    </section>}
    <section className="runtime-list" aria-label={info.heading+' records'}>
