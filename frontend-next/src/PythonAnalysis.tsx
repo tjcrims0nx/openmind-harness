@@ -2,6 +2,8 @@ import {useEffect,useId,useRef,useState,type FormEvent} from 'react';
 import {downloadFile} from './FileTools';
 import {barChartLayout,readPythonOutput,type BarChart} from './pythonArtifacts';
 import type {LocalFile} from './chatFiles';
+const isPythonWorkbook=(name:string)=>/\.xlsx$/i.test(name);
+const pythonInputLimit=20*1024;
 
 type ExecutionResult={status:string;stdout?:string;stderr?:string};
 export type PythonAnalysisAPI={
@@ -13,7 +15,7 @@ export function pythonAnalysisApi(){
  return (window as Window&{omhDesktopPython?:PythonAnalysisAPI}).omhDesktopPython;
 }
 export function canAnalyzeAttachment(attachment:LocalFile){
- return attachment.type==='text/plain'&&attachment.size>0&&attachment.size<=20*1024&&
+ return attachment.type==='text/plain'&&attachment.size>0&&(isPythonWorkbook(attachment.name)||attachment.size<=pythonInputLimit)&&
   !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(attachment.name);
 }
 
@@ -75,6 +77,16 @@ export function PythonAnalysis({api,attachment,clearAttachment}:{api:PythonAnaly
  const [notice,setNotice]=useState('');
  const [downloadError,setDownloadError]=useState(false);
  const [result,setResult]=useState<ExecutionResult>();
+ const workbook=attachment&&isPythonWorkbook(attachment.name)?attachment:undefined;
+ const [prepared,setPrepared]=useState<{file:LocalFile;data?:string;size?:number;error?:true}>();
+ const workbookInput=prepared?.file===workbook?prepared:undefined;
+ useEffect(()=>{
+  if(!workbook)return;
+  let current=true;
+  void import('./pythonWorkbook').then(({pythonWorkbookInput})=>pythonWorkbookInput(workbook.original))
+   .then(data=>{if(current)setPrepared({file:workbook,...data});},()=>{if(current)setPrepared({file:workbook,error:true});});
+  return ()=>{current=false;};
+ },[workbook]);
  const tooLarge=new TextEncoder().encode(source).length>8192;
  useEffect(()=>{
   let mounted=true;
@@ -83,10 +95,10 @@ export function PythonAnalysis({api,attachment,clearAttachment}:{api:PythonAnaly
  },[api]);
  async function run(event:FormEvent){
   event.preventDefault();
-  if(!available||running.current||!source.trim()||tooLarge)return;
+  if(!available||running.current||!source.trim()||tooLarge||(workbook&&!workbookInput?.data))return;
   running.current=true;setPending(true);setResult(undefined);setDownloadError(false);setNotice('Waiting for your approval or the sandbox result.');
   try{
-   const next=await api.run(attachment?{source,attachment:{name:attachment.name,data:attachment.data}}:{source});
+   const next=await api.run(attachment?{source,attachment:{name:attachment.name,data:workbookInput?.data??attachment.data}}:{source});
    if(next.status==='ok'){setResult(next);setNotice('Python finished. Nothing was sent to a provider.');}
    else setNotice(statusText(next.status));
   }catch{setNotice(statusText('unavailable'));}
@@ -97,13 +109,16 @@ export function PythonAnalysis({api,attachment,clearAttachment}:{api:PythonAnaly
   <h2>Local Python analysis</h2>
   <p>Approve each run. Only the text attachment you select in chat is passed to Python. It cannot access other files, saved chats, keys, or the network. Code and results aren’t added to the chat.</p>
   {attachment?<div>
-   <p>Selected input: <strong>{attachment.name}</strong> ({attachment.size} UTF-8 bytes). Read it in the script as <code>omh_input</code>.</p>
+   <p>Selected input: <strong>{attachment.name}</strong> ({workbook?(workbookInput?.size??'—'):attachment.size} UTF-8 bytes). Read it in the script as <code>omh_input</code>.</p>
+   {workbook&&<p>Read worksheet names and cell addresses with <code>json.loads(omh_input)['sheets']</code>. Cached values are text; formulas aren’t run.</p>}
+   {workbook&&!workbookInput&&<p role="status">Preparing worksheet data locally…</p>}
+   {workbookInput?.error&&<p role="alert">Cannot prepare this workbook. Reattach a supported .xlsx with worksheet data under 20 KiB.</p>}
    <button type="button" disabled={pending} onClick={clearAttachment}>Remove analysis input</button>
-  </div>:<p>To analyze a file, attach it in chat and choose <strong>Analyze locally</strong> next to its name. Supports text and extracted Office text up to 20 KiB. You don’t have to send a message.</p>}
+  </div>:<p>To analyze a file, attach it in chat and choose <strong>Analyze locally</strong> next to its name. Supports text, extracted Office text, and structured XLSX values up to 20 KiB. You don’t have to send a message.</p>}
   {available===true?<form aria-label="Run isolated Python" onSubmit={event=>void run(event)}>
    <label htmlFor="omh-python-source">Python code</label>
    <textarea id="omh-python-source" spellCheck={false} rows={7} maxLength={8192} value={source} readOnly={pending} onChange={event=>setSource(event.target.value)}/>
-   <button type="submit" disabled={pending||!source.trim()||tooLarge}>Review and run Python</button>
+   <button type="submit" disabled={pending||!source.trim()||tooLarge||Boolean(workbook&&!workbookInput?.data)}>Review and run Python</button>
    {pending&&<button type="button" onClick={()=>void api.stop().catch(()=>false)}>Stop</button>}
   </form>:<p>{available===null?'Checking sandbox availability…':'A verified Python sandbox isn’t available on this installation.'}</p>}
   <details><summary>How to make a chart</summary>

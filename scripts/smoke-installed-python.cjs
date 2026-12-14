@@ -4,6 +4,7 @@ const {mkdtemp,mkdir,rm,writeFile,readFile}=require('node:fs/promises');
 const {join,isAbsolute}=require('node:path');
 const {tmpdir}=require('node:os');
 const {_electron}=require('playwright-core');
+const {storedZip}=require('./installed-attachment-formats.cjs');
 const {nativeAction}=require('./native-python-consent.cjs');
 const stage=name=>console.log('OMH_INSTALLED_PYTHON_STAGE='+name);
 async function main(){
@@ -139,11 +140,58 @@ async function main(){
   const finalAudit=await readFile(journal,'utf8');
   assert.deepEqual(JSON.parse(finalAudit).records.slice(end.length).map(r=>r.event),['denied','approved','started','completed']);
   assert.ok(!finalAudit.includes('sample-local.csv')&&!finalAudit.includes('Monday')&&!finalAudit.includes('omh_input'));
+  stage('installed-local-worksheet-python');
+  await page.route('**/api/chat',async route=>{
+   if(route.request().method()==='POST'){providerPosts++;await route.abort();}
+   else await route.continue();
+  });
+  let providerPosts=0;
+  await page.getByRole('button',{name:'Close',exact:true}).click();
+  const xlsxName='workbook-local.xlsx';
+  const sheetNS='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const relNS='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const book=storedZip([
+   ['[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>'],
+   ['_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+relNS+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+   ['xl/workbook.xml','<workbook xmlns="'+sheetNS+'" xmlns:r="'+relNS+'"><sheets><sheet name="Values" sheetId="1" r:id="rId7"/><sheet name="Second" sheetId="2" r:id="rId2"/></sheets></workbook>'],
+   ['xl/_rels/workbook.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="'+relNS+'/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="'+relNS+'/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="'+relNS+'/sharedStrings" Target="sharedStrings.xml"/></Relationships>'],
+   ['xl/sharedStrings.xml','<sst xmlns="'+sheetNS+'" count="1" uniqueCount="1"><si><r><t>quoted, </t></r><r><t>&quot;note&quot;&#10;next line</t></r></si></sst>'],
+   ['xl/worksheets/sheet1.xml','<worksheet xmlns="'+sheetNS+'"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1"><v>19</v></c></row><row r="3"><c r="C3"><f>SUM(C1,4)</f><v>23</v></c><c r="D3"><f>1+1</f></c></row></sheetData></worksheet>'],
+   ['xl/worksheets/sheet2.xml','<worksheet xmlns="'+sheetNS+'"><sheetData><row r="2"><c r="B2" t="inlineStr"><is><t>another sheet</t></is></c></row></sheetData></worksheet>']
+  ]);
+  await page.getByRole('button',{name:'Add photos or files',exact:true}).click();
+  const workbookChooser=page.waitForEvent('filechooser');
+  await page.getByRole('button',{name:'Files',exact:true}).click();
+  await (await workbookChooser).setFiles({name:xlsxName,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:book});
+  await page.getByRole('button',{name:'Analyze locally: '+xlsxName,exact:true}).click();
+  await panel.getByText(xlsxName,{exact:true}).waitFor();
+  await code.fill([
+   'import json',
+   'first, second = json.loads(omh_input)["sheets"]',
+   'assert first["name"] == "Values" and second["name"] == "Second"',
+   'a, b = first["cells"], second["cells"]',
+   'assert a["A1"] == "quoted, \\"note\\"\\nnext line"',
+   'assert "B1" not in a and "C2" not in a and "D3" not in a',
+   'assert b == {"B2": "another sheet"}',
+   'print("Worksheet total:", int(a["C1"])+int(a["C3"]))'
+  ].join('\n'));
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Cancel');
+  await panel.getByText('Python execution canceled.',{exact:true}).waitFor();
+  assert.equal(await panel.getByRole('region',{name:'Python output'}).count(),0);
+  await run.click();
+  await nativeAction(app,'Run Python locally?','Run Python');
+  await panel.getByText('Python finished. Nothing was sent to a provider.',{exact:true}).waitFor();
+  assert.equal((await panel.getByLabel('Standard output').textContent()).trim(),'Worksheet total: 42');
+  assert.equal(providerPosts,0);
+  const worksheetAudit=await readFile(journal,'utf8');
+  assert.deepEqual(JSON.parse(worksheetAudit).records.slice(JSON.parse(finalAudit).records.length).map(r=>r.event),['denied','approved','started','completed']);
+  assert.ok(!worksheetAudit.includes(xlsxName)&&!worksheetAudit.includes('another sheet')&&!worksheetAudit.includes('Worksheet total'));
   stage('installed-python-verified');
   await mkdir(process.env.OMH_TEST_OUTPUT,{recursive:true});
   await writeFile(join(process.env.OMH_TEST_OUTPUT,'native-python.json'),JSON.stringify({
    commit:process.env.OMH_TEST_COMMIT,installerSha256:process.env.OMH_TEST_PACKAGE_SHA256,
-   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true,outputLimit:true,stop:true,localAttachment:true,chartDownload:true,textDownload:true
+   nativeDeny:true,nativeApprove:true,result:true,sandboxFileDenial:true,auditMetadataOnly:true,outputLimit:true,stop:true,localAttachment:true,localWorkbook:true,chartDownload:true,textDownload:true
   })+'\n');
  }finally{
   try{await app?.close();}finally{await rm(root,{recursive:true,force:true});}
