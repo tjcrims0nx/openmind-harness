@@ -3,7 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry]
+    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-native-chat-file-picker]
     paths:
       - 'desktop/**'
       - 'dashboard/**'
@@ -179,6 +179,8 @@ jobs:
           $env:NODE_PATH = Join-Path $pw 'node_modules'
           node ../scripts/smoke-installed-signed-audit.mjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
           if ($LASTEXITCODE -ne 0) { throw 'Installed signed audit acceptance failed' }
+          node ../scripts/smoke-installed-native-chat-picker.cjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed native chat picker acceptance failed' }
           Remove-Item Env:NODE_PATH
           Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
@@ -196,7 +198,7 @@ jobs:
           set -euo pipefail
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
-          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${packages[0]}"
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 xdotool x11-apps x11-utils imagemagick tesseract-ocr "${packages[0]}"
           app=$(readlink -f /usr/bin/openmind-harness-desktop)
           test -x "$app"
           fixture=$(mktemp -d)
@@ -256,6 +258,7 @@ jobs:
           PY
           done
           timeout 260 xvfb-run -a node ../scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
+          timeout 160 xvfb-run -a node ../scripts/smoke-installed-native-chat-picker.cjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
           LAUNCH_INSIDE_KEYRING
           test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
           python3 - "$OMJB_DB_PATH" <<'PY'
