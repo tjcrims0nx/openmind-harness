@@ -1,0 +1,74 @@
+name: Append verified Apple Silicon DMG to Beta 3.3
+on:
+  push:
+    branches: [release/add-beta33-macos]
+    paths: ['.github/workflows/append-beta33-macos.yml']
+permissions:
+  contents: read
+concurrency:
+  group: append-beta33-macos
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: desktop-v0.1.0-beta.3.3
+      MAC_SHA: ae34d228bff1ff53be0b9d4d04150cefe47b09fc
+      MAC_RUN: '49437282983'
+      WIN_LINUX_SHA: 258d3788482105fa4c48e6a7522bf31bd3f3a312
+    steps:
+      - name: Require exact successful build and installed acceptance
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MAC_RUN" |
+            jq -e --arg sha "$MAC_SHA" '.head_sha == $sha and .head_branch == "release/desktop-beta33-macos-arm64" and .conclusion == "success" and .event == "push" and .path == ".github/workflows/desktop-beta33-macos.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MAC_RUN/jobs?filter=latest&per_page=100" |
+            jq -e '([.jobs[] | select(.name == "package") | .conclusion] == ["success"]) and ([.jobs[] | select(.name == "installed-macos") | .conclusion] == ["success"])'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$WIN_LINUX_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > before.json
+          jq -e '.draft == false and .prerelease and ([.assets[].name] | sort) == (["OMH-Desktop-0.1.0-win-x64.exe","OMH-Desktop-0.1.0-win-x64-portable.exe","OMH-Desktop-0.1.0-linux-amd64.deb","OMH-Desktop-0.1.0-linux-x86_64.AppImage","SHA256SUMS-win.txt","SHA256SUMS-linux.txt"] | sort)' before.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: beta33-macos-arm64
+          run-id: '49437282983'
+          github-token: ${{ github.token }}
+          path: mac-assets
+      - name: Verify exact Mac release subjects
+        run: |
+          set -euo pipefail
+          cd mac-assets
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 2
+          test -f OMH-Desktop-0.1.0-mac-arm64.dmg
+          test -f SHA256SUMS-macos.txt
+          grep -Ex '[0-9a-f]{64}  OMH-Desktop-0.1.0-mac-arm64.dmg' SHA256SUMS-macos.txt
+          sha256sum --check SHA256SUMS-macos.txt
+          for f in *; do
+            gh attestation verify "$f" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/desktop-beta33-macos.yml" --source-digest "$MAC_SHA"
+          done
+      - name: Append verified assets without replacing existing files
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" mac-assets/OMH-Desktop-0.1.0-mac-arm64.dmg mac-assets/SHA256SUMS-macos.txt --repo "$GITHUB_REPOSITORY"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > after.json
+          jq -e --slurpfile before before.json '
+            .id == $before[0].id and .draft == false and .prerelease and (.assets | length == 8)
+            and (([.assets[] | select(.name != "OMH-Desktop-0.1.0-mac-arm64.dmg" and .name != "SHA256SUMS-macos.txt") | {id,name,size,digest}] | sort_by(.name)) == ([$before[0].assets[] | {id,name,size,digest}] | sort_by(.name)))
+          ' after.json
+          mkdir public
+          for f in mac-assets/*; do
+            name=${f##*/}
+            curl -fLsS --retry 3 --max-time 180 "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name" -o "public/$name"
+            cmp "$f" "public/$name"
+          done
+          (cd public && sha256sum --check SHA256SUMS-macos.txt)
+          jq -r '.body' before.json | sed 's/No macOS or mobile packages in this beta./Apple Silicon macOS: DMG. No Intel Mac or mobile packages in this beta./;s/Installers unsigned./Windows and Linux installers unsigned; macOS ad-hoc signed, not notarized./' > notes.md
+          printf '\n### Apple Silicon macOS\n\nVerified DMG installation, launch, restart and MCP acceptance on GitHub-hosted Mac runners. Not Apple-notarized. Intel Macs are not supported by this asset. Optional independent production audit storage remains disabled.\n\nMac source commit: `%s` · [Verification run](https://github.com/%s/actions/runs/%s).\n' "$MAC_SHA" "$GITHUB_REPOSITORY" "$MAC_RUN" >> notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --prerelease --latest=false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$WIN_LINUX_SHA"
+          echo "Verified public Mac downloads appended to $TAG" >> "$GITHUB_STEP_SUMMARY"
