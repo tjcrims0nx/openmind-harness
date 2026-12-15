@@ -3,7 +3,7 @@
 <p align="center"><strong>AI chat, files, and local tools in one desktop workspace.</strong></p>
 
 <p align="center">
-  <a href="#downloads"><strong>Download Beta 3.2</strong></a> ·
+  <a href="#downloads"><strong>Download Beta 3.3</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#docs-and-links">Docs</a> ·
   <a href="https://github.com/tjcrims0nx/openmind-harness/issues">Report a bug</a>
@@ -13,37 +13,49 @@
   <img src="docs/images/omh-readme-hero.webp" width="100%" alt="OpenMind Harness wordmark with neon blue and purple lighting, a planet, and an MCP chip">
 </p>
 
-<p align="center"><sub>Desktop Beta 3.2 · Windows x64 and Linux x86_64</sub></p>
+<p align="center"><sub>Desktop Beta 3.3 · Windows x64 · Linux x86_64 · macOS Apple Silicon (ARM64)</sub></p>
 
 > [!WARNING]
-> **Desktop beta.** Bugs, occasional crashes, and changes between builds are possible. Platform and model support can vary. Installers are unsigned. Back up your workspace and app profile before upgrading, and don’t keep your only copy of important work in the beta. When [reporting a bug](https://github.com/tjcrims0nx/openmind-harness/issues), include your OS, beta version, and steps to reproduce. Leave out API keys and private files.
+> **Desktop beta.** Bugs, occasional crashes, and changes between builds are possible. Platform and model support can vary. Windows and Linux installers are unsigned; the macOS app is ad-hoc signed and not Apple-notarized. Back up your workspace and app profile before upgrading, and don’t keep your only copy of important work in the beta. When [reporting a bug](https://github.com/tjcrims0nx/openmind-harness/issues), include your OS, beta version, and steps to reproduce. Leave out API keys and private files.
 
 ## Downloads
 
 | Platform | Installer | Portable | SHA-256 |
 | --- | --- | --- | --- |
-| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/SHA256SUMS-win.txt) |
-| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.2/SHA256SUMS-linux.txt) |
+| Windows x64 | [Windows installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/OMH-Desktop-0.1.0-win-x64.exe) | [Portable EXE](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/OMH-Desktop-0.1.0-win-x64-portable.exe) | [Windows manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/SHA256SUMS-win.txt) |
+| Linux amd64 | [Debian / Ubuntu package](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/OMH-Desktop-0.1.0-linux-amd64.deb) | [AppImage](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/OMH-Desktop-0.1.0-linux-x86_64.AppImage) | [Linux manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/SHA256SUMS-linux.txt) |
+| macOS Apple Silicon (ARM64) | [DMG installer](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/OMH-Desktop-0.1.0-mac-arm64.dmg) | — | [macOS manifest](https://github.com/tjcrims0nx/openmind-harness/releases/download/desktop-v0.1.0-beta.3.3/SHA256SUMS-macos.txt) |
 
-✅ GitHub build provenance verified · Installers unsigned.
+✅ GitHub build provenance verified · Windows/Linux installers unsigned · macOS ad-hoc signed, not notarized.
 
-[Beta 3.2 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.2) · [Beta 3.1 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
+Intel Macs are not supported by this release.
+
+[Beta 3.3 release notes](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.3) · [Beta 3.2 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.2) · [Beta 3.1 rollback](https://github.com/tjcrims0nx/openmind-harness/releases/tag/desktop-v0.1.0-beta.3.1) · [Earlier desktop releases](https://github.com/tjcrims0nx/openmind-harness/releases)
 
 <details>
 <summary><strong>Verify your download</strong></summary>
 
-Compare your file’s SHA-256 with its entry in the matching manifest above. Use `Get-FileHash -Algorithm SHA256 YOUR_FILE` in PowerShell or `sha256sum YOUR_FILE` on Linux. Don’t run the installer if the hashes differ.
+Compare your file’s SHA-256 with its entry in the matching manifest above. Use `Get-FileHash -Algorithm SHA256 YOUR_FILE` in PowerShell `sha256sum YOUR_FILE` on Linux, or `shasum -a 256 YOUR_FILE` on macOS. Don’t run the installer if the hashes differ.
 
-With GitHub CLI, verify the installer and its platform’s manifest against the same source commit:
+With GitHub CLI, verify the installer and its platform’s manifest against the source commit for your platform (Windows/Linux below):
 
 ```sh
 gh attestation verify YOUR_FILE \
   --repo tjcrims0nx/openmind-harness \
   --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/release-verification.yml \
-  --source-digest 70fff9950fabb6b22643771bb5a40d8f478a6e55
+  --source-digest 258d3788482105fa4c48e6a7522bf31bd3f3a312
 ```
 
-Build provenance ties these files to CI. The installers do not have a publisher signature. See the [Beta 3.2 verification run](https://github.com/tjcrims0nx/openmind-harness/actions/runs/49007491725).
+For macOS, use the separately verified Apple Silicon source commit and workflow:
+
+```sh
+gh attestation verify YOUR_FILE \
+  --repo tjcrims0nx/openmind-harness \
+  --signer-workflow tjcrims0nx/openmind-harness/.github/workflows/desktop-beta33-macos.yml \
+  --source-digest ae34d228bff1ff53be0b9d4d04150cefe47b09fc
+```
+
+Build provenance ties these files to CI; it is not a publisher signature or Apple notarization. See the [Windows/Linux verification run](https://github.com/tjcrims0nx/openmind-harness/actions/runs/49387264194), [macOS installed-app verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/49437282983), and [macOS publication verification](https://github.com/tjcrims0nx/openmind-harness/actions/runs/49459931816).
 
 </details>
 
@@ -71,11 +83,11 @@ Build provenance ties these files to CI. The installers do not have a publisher 
 
 ## Quick start
 
-1. **Verify and install.** Run the Windows installer, or install the DEB on Debian/Ubuntu with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`. The Windows portable EXE needs no installation. Make the Linux AppImage executable before opening it.
+1. **Verify and install.** Run the Windows installer, or install the DEB on Debian/Ubuntu with `sudo apt install ./OMH-Desktop-0.1.0-linux-amd64.deb`. The Windows portable EXE needs no installation. Make the Linux AppImage executable before opening it. On Apple Silicon Macs, open the verified DMG and copy OpenMind Harness to Applications; macOS may warn that the app is not notarized.
 2. **Set up a provider.** Set the provider key in the desktop process environment, or start Ollama and set `OMH_OLLAMA_MODEL` to an installed model. The app does not bundle a model or Ollama. [Provider setup](desktop/README.md#chat-model-setup)
 3. **Open Chat and choose your model.** No ChatGPT sign-in is required. Chat and draft saving is off by default. You can enable encrypted saving in Settings.
 
-When upgrading, quit Harness first and keep your existing profile and workspace. The Beta 3.2 checks covered fresh installs; an in-place upgrade from Beta 3.1 was not verified.
+When upgrading, quit Harness first and keep your existing profile and workspace. Beta 3.3 was verified on Windows and Linux, including an in-place upgrade from Beta 3.2. The Apple Silicon DMG passed installed-app launch and restart acceptance; macOS in-place upgrades have not been verified here.
 
 ## Files and local Python
 
@@ -116,12 +128,12 @@ Beta 3.2’s live attachment checks used Gemini on Windows and Linux. Other prov
 
 The Electron desktop app runs a single OpenUI workspace on a loopback-only runtime. OpenCode is not required, and the retired `/classic` route is not served.
 
-The optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/README.md) works with an existing local evidence database. It stays disabled until authorized and exposes five read-only tools that return bounded, redacted summaries and record audited calls. It does not grant shell access, write evidence, or run Lab tests. [Runtime and MCP docs](docs/omh-runtime.md)
+The optional [OpenMind Jailbreak Lab evidence plugin](plugins/omjb-mcp/README.md) works with an existing local evidence database. It stays disabled until authorized and exposes five read-only tools that return bounded, redacted summaries and record audited calls. It does not grant shell access, write evidence, or run Lab tests. Optional independent production audit storage is disabled by default; it is not required for the read-only tools. [Runtime and MCP docs](docs/omh-runtime.md)
 
 <details>
 <summary><strong>Mobile previews</strong></summary>
 
-These previews are separate from the Windows and Linux desktop release.
+These previews are separate from the Windows, Linux and macOS desktop release.
 
 - **iOS / iPadOS:** [Unsigned IPA](https://github.com/tjcrims0nx/openmind-harness/releases/tag/v0.1.0-beta.1#assets). Requires your own signing to sideload.
 - **Android 8+:** [OMH-Droid alpha APK and emulator screenshots](https://github.com/tjcrims0nx/OMH-Droid/releases/tag/v0.1.0-alpha.1). This is a debug-signed preview.
