@@ -1,0 +1,21 @@
+/* Surface feedback tracks actual selection and focus. The reading surface stays quiet. */
+.native-design .stage::before,.native-design .stage::after{animation:none}
+.native-design .sidebar nav button.selected{
+ box-shadow:inset 2px 0 #bc8be9;
+ background:linear-gradient(100deg,#402a50aa,#241d30 66%);
+}
+.native-design .sidebar nav button:not(.selected):hover {background:#251d30;color:#eee3fa}
+.native-design .status .connected{box-shadow:0 0 0 2px #85dde51c}
+.native-design .web-settings section:focus-within {border-top-color:#8d68aa}
+.native-design .suggestions button:is(:hover,:focus-visible) .suggestion-arrow {translate:1px -1px}
+@media(prefers-reduced-motion:no-preference) {
+ .native-design .sidebar nav button {transition:background-color .16s,color .16s,box-shadow .18s}
+ .native-design .suggestion-arrow,.native-design .web-settings section{transition:translate .18s,border-color .2s}
+ .native-design .web-settings-heading {animation:omh-panel-enter 220ms ease-out both}
+}
+@keyframes omh-panel-enter {from {opacity:.65;transform:translateY(3px)} to {opacity:1;transform:none}}
+@media(forced-colors:active) {
+ .native-design .sidebar nav button.selected{outline:1px solid Highlight;outline-offset:-2px}
+}
+
+.native-design .empty-state .hero-logo{animation:none}

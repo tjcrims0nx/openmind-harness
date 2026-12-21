@@ -45,3 +45,25 @@ The dashboard streams reply text. OpenUI renders Markdown and supported OpenUI L
 For chat without a hosted API key, run Ollama on the dashboard machine, pull a local model (for example `ollama pull qwen3:4b`), and set `OMH_OLLAMA_MODEL=qwen3:4b` in the dashboard process environment. Select **Ollama (local)** and try “Show a table comparing three sorting algorithms.” The runtime connects to Ollama on loopback port 11434. Model downloads, memory requirements and model licenses vary. Hosted providers retain their own pricing.
 
 Release portable packages include the built frontend. For a source build, run `npm install && npm run build` in `frontend-next` first, then `node scripts/package-portable.mjs linux --with-openui` from the repository root. There is no classic dashboard; `/classic` returns 404.
+
+## Workspace visuals
+
+The native desktop chat welcome screen has a first-party **Violet Field**:
+a local WebGL contour shader over two violet washes, with a 20 px fading
+dot grid. Its light follows a fine pointer inside that scene (12 px horizontal,
+9 px vertical max) and responds to keyboard focus. It settles after the
+entrance and redraws only on input or resize, capped to 24 fps and 960 × 600
+pixels. An SVG contour fallback survives missing/lost graphics contexts. Only the empty
+conversation mounts the field. Its four-second entrance settles to a static
+frame; reduced motion gets the final frame immediately. High contrast and
+forced colors omit the decorative layer. A separate **Chrome Edge** component adds a short, static
+silver reflection to the composer itself. Neither component imports the other
+or changes the chat orbs, which still reflect real provider state. Neither
+adds network requests, a graphics dependency, model tools, or permissions.
+
+These are local equivalents to the visual treatments in the
+[23rd registry](https://www.23rd.dev/docs/getting-started), not copies of its
+React items. Its published terms refer to a license per item; no such notice was
+found for Shader Gradient, Shader Metal, or Live Orb at upstream commit
+`0f6902a2375d7ba66b2de33905cfd6ce662fa192`. The licensed OMH chrome renderer
+and all existing attributions are unchanged.

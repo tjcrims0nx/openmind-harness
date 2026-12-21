@@ -1,0 +1,59 @@
+/* Fallback and compositing for the locally bundled Violet Field shader. */
+.native-design .empty-state {
+ position:relative;
+ isolation:isolate;
+}
+
+.violet-field {
+ position:absolute;
+ z-index:-1;
+ inset:0;
+ overflow:hidden;
+ pointer-events:none;
+ user-select:none;
+ border-radius:18px;
+}
+.violet-field::before,.violet-field::after {
+ content:"";
+ position:absolute;
+ pointer-events:none;
+}
+.violet-field::before {
+ inset:-6%;
+ background:
+  radial-gradient(ellipse 46% 36% at 30% 62%,rgb(113 58 160 / .29),transparent),
+  radial-gradient(ellipse 44% 42% at 72% 38%,rgb(69 34 97 / .51),transparent);
+}
+.violet-field::after {
+ inset:0;
+ background:radial-gradient(circle,var(--preview-accent) .75px,transparent 1px) center / 20px 20px;
+ opacity:.17;
+ mask-image:radial-gradient(ellipse 50% 53% at 50% 52%,#000 18%,transparent 94%);
+}
+
+@media(prefers-reduced-motion:no-preference) {
+ .violet-field::before {
+  animation:omh-field-arrival 4s cubic-bezier(.22,.64,.28,1) both;
+ }
+}
+@keyframes omh-field-arrival {
+ from {transform:translate(-2%,1%) scale(.97);opacity:.6}
+ to {transform:translate(0,0) scale(1);opacity:1}
+}
+@media(forced-colors:active), (prefers-contrast:more) {
+ .violet-field {display:none}
+}
+
+.violet-field::before {translate:var(--field-x,0px) var(--field-y,0px)}
+.field-render,.field-contours {
+ position:absolute;inset:0;width:100%;height:100%;pointer-events:none;
+}
+.field-render{visibility:hidden}
+.field-contours {
+ color:#bc95f1;opacity:.5;stroke-width:1.5px;
+ translate:var(--field-x,0px) var(--field-y,0px);
+ mask-image:linear-gradient(90deg,#000,rgba(0,0,0,.25) 42%,rgba(0,0,0,.25) 58%,#000);
+}
+.violet-field[data-renderer="webgl"] .field-render {visibility:visible}
+.violet-field[data-renderer="webgl"] .field-contours {visibility:hidden}
+.empty-state:focus-within .field-contours {opacity:.72}
