@@ -9,8 +9,6 @@ import {FileTools,FileChips} from './FileTools';
 import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
-import {VioletField} from './VioletField';
-import {ChromeEdge} from './ChromeEdge';
 import {PythonAnalysis,canAnalyzeAttachment,pythonAnalysisApi} from './PythonAnalysis';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
@@ -367,7 +365,6 @@ export function App(){
      followReply.current=log.scrollHeight-log.clientHeight-log.scrollTop<=8;
     }} role="log" aria-live="polite" aria-label="Conversation">
      {history.length===0?<div className="empty-state">
-       {nativeDesign&&<VioletField/>}
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
        <p>Start a conversation with your chosen AI model.</p>
@@ -392,7 +389,6 @@ export function App(){
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
      <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
-       {nativeDesign&&<ChromeEdge/>}
        {files.length>0&&<FileChips files={files} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
        {fileError&&<p role="alert" className="attachment-error">{fileError}</p>}
        <div className={nativeDesign?'liquid-compose-input':undefined}>

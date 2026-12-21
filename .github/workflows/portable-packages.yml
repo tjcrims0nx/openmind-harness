@@ -3,8 +3,6 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
-    # This branch runs the artifact-free frontend workflow only.
-    branches-ignore: ['test/reactive-violet-field-20261220']
     paths:
       - 'frontend-next/**'
       - 'modules/**'

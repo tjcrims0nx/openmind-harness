@@ -2,7 +2,7 @@ name: OMH OpenUI frontend candidate
 on:
   workflow_call:
   push:
-    branches: [main, test/reactive-violet-field-20261220]
+    branches: [main]
     paths:
       - 'frontend-next/**'
       - '.github/workflows/openui-frontend.yml'
@@ -33,7 +33,6 @@ jobs:
         run: |
           node -e "const fs=require('fs');const html=fs.readFileSync('dist/index.html','utf8');if(!html.includes('assets/'))process.exit(1);if(!fs.existsSync('dist/app-icon.webp'))process.exit(1);"
       - name: Upload unpromoted UI candidate
-        if: github.ref != 'refs/heads/test/reactive-violet-field-20261220'
         uses: actions/upload-artifact@v4
         with:
           name: omh-openui-frontend-candidate
@@ -77,19 +76,7 @@ jobs:
         run: python scripts/smoke-openui.py
       - name: Verify a component renders before provider completion
         run: python scripts/smoke-stream.py
-      - name: Verify the reactive desktop surfaces on the dashboard
-        if: github.ref == 'refs/heads/test/reactive-violet-field-20261220'
-        run: python scripts/smoke-workspace-materials.py
-      - name: Run desktop regression tests including archive and runtime packaging rules
-        if: github.ref == 'refs/heads/test/reactive-violet-field-20261220'
-        working-directory: .
-        run: |
-          npm ci --prefix desktop/bridge-sdk --ignore-scripts --no-audit --no-fund
-          npm run --prefix desktop/bridge-sdk build
-          npm install --prefix "$RUNNER_TEMP/omh-desktop-testdeps" --ignore-scripts --no-audit --no-fund @electron/asar@3.4.1
-          NODE_PATH="$RUNNER_TEMP/omh-desktop-testdeps/node_modules" node --test desktop/desktop.test.cjs
       - name: Upload real browser screenshots
-        if: github.ref != 'refs/heads/test/reactive-violet-field-20261220'
         uses: actions/upload-artifact@v4
         with:
           name: omh-openui-browser-screenshots
