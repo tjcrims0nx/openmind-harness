@@ -100,6 +100,8 @@ export function App(){
  const [settingsNotice,setSettingsNotice]=useState('');
  const publicSettings=publicByok&&showSettings;
  const webSettingsHeading=useRef<HTMLHeadingElement>(null);
+ const settingsTrigger=useRef<HTMLButtonElement>(null);
+ const previousChatScroll=useRef<number|null>(null);
  useEffect(()=>{if(publicSettings)webSettingsHeading.current?.focus();},[publicSettings]);
  const [menu,setMenu]=useState(false);
  const [view,setView]=useState<(typeof MENU)[number]>('Chat');
@@ -184,8 +186,11 @@ export function App(){
  },[refreshProviders]);
  useLayoutEffect(()=>{
   const log=thread.current;
-  if(log && followReply.current)log.scrollTop=log.scrollHeight;
- },[history,busy,view,waitingForReply]);
+  if(!log)return;
+  if(followReply.current)log.scrollTop=log.scrollHeight;
+  else if(previousChatScroll.current!==null)log.scrollTop=previousChatScroll.current;
+  previousChatScroll.current=null;
+ },[history,busy,view,waitingForReply,publicSettings]);
  useEffect(()=>()=>abort.current?.abort(),[]);
 
  async function submit(event:FormEvent){
@@ -293,6 +298,7 @@ export function App(){
  }
  function openSettings(){
   if(publicByok){
+   if(!publicSettings)previousChatScroll.current=thread.current?.scrollTop??null;
    setTokenDraft('');
    setKeyProvider(current=>byokProvider||current||providers.find(p=>p.id!==sharedGemini)?.id||'');
    setSettingsNotice('');
@@ -323,13 +329,13 @@ export function App(){
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{publicSettings?'Settings':view}</span>
    </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
-   <button onClick={openSettings} aria-current={publicSettings?'page':undefined} className="settings-button settings-gear" aria-label="Settings" title="Settings">{publicByok?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
+   <button ref={settingsTrigger} onClick={openSettings} aria-current={publicSettings?'page':undefined} className="settings-button settings-gear" aria-label="Settings" title="Settings">{publicByok?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
    {!publicByok&&<button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button" disabled={busy}>Connect</button>}</div></header>
    {publicSettings?<main className="web-settings" aria-labelledby="web-settings-title">
     <div className="web-settings-inner">
      <div className="web-settings-heading">
       <div><span className="eyebrow">WORKSPACE</span><h1 id="web-settings-title" tabIndex={-1} ref={webSettingsHeading}>Settings</h1></div>
-      <button type="button" onClick={closePublicSettings}>Back to chat</button>
+      <button type="button" onClick={()=>{closePublicSettings();settingsTrigger.current?.focus({preventScroll:true});}}>Back to chat</button>
      </div>
      <section aria-labelledby="web-provider-title">
       <h2 id="web-provider-title">Providers</h2>
