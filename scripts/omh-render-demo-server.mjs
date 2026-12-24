@@ -4,6 +4,7 @@ import {readFile, readdir} from 'node:fs/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {configs} from '../lib/provider-config.mjs';
+import {parseCustomOrigins} from '../lib/custom-provider.mjs';
 import {checkMessages, handleChat, listChatProviders, verifyWebAccess} from '../lib/omh-chat.mjs';
 
 const dist = fileURLToPath(new URL('../frontend-next/dist/', import.meta.url));
@@ -87,6 +88,10 @@ async function loadAssets(root){
 export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,now=Date.now}={}){
  const origin=publicOrigin(env);
  const byok=env.OMH_PUBLIC_BYOK==='1';
+ // These two existing providers document browser-compatible SDK clients.
+ // Extra exact origins require administrator approval, not visitor-supplied egress.
+ const browserProviders=configs.filter(c=>['openai','groq'].includes(c.id)).map(c=>new URL(c.url).origin);
+ const customOrigins=byok?[...new Set([...browserProviders,...parseCustomOrigins(env.OMH_PUBLIC_CUSTOM_ORIGINS)])]:[];
  const supported=configs.filter(config=>config.key&&config.url.startsWith('https://'));
  const publicGemini=byok&&env.OMH_PUBLIC_GEMINI==='1';
  const publicModel=env.OMH_CHAT_GEMINI_MODEL??'gemini-3.5-flash-lite';
@@ -125,7 +130,8 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','same-origin');
   res.setHeader('X-Frame-Options','DENY');
-  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'"+(customOrigins.length?" "+customOrigins.join(" "):"")+"; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+  if(byok)res.setHeader('Permissions-Policy','local-network-access=(), local-network=(), loopback-network=()');
   try{
    if(req.url==='/healthz'&&req.method==='GET')return reply(res,200,{ok:true});
    if(req.url!=='/api/chat'){
@@ -146,7 +152,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    if((sentOrigin!==undefined&&sentOrigin!==origin)||(req.method==='POST'&&sentOrigin===undefined&&!hasSameOriginReferer(req,origin))){
     return reply(res,403,{error:'Origin not allowed'});
    }
-   if(req.method==='GET')return reply(res,200,{providers});
+   if(req.method==='GET')return reply(res,200,byok?{providers,customOrigins}:{providers});
    if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json'||
       req.headers.accept!=='application/x-ndjson')return reply(res,415,{error:'JSON input and streaming output required'});
    if(active+reading>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});

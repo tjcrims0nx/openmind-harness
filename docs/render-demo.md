@@ -51,3 +51,46 @@ Render Free goes to sleep during inactivity, so allow time for the first load.
 [Render Web Services](https://render.com/docs/web-services) ·
 [Environment variables](https://render.com/docs/configure-environment-variables) ·
 [Free limits](https://render.com/docs/free)
+
+### Public preview: custom endpoint (OpenAI-compatible text chat)
+
+In the `render-byok` guest app, open Settings → **Custom endpoint**. Enter
+the provider's HTTPS API base URL or full `/chat/completions` URL, a model ID
+supported by that API, and a limited-scope personal Bearer key. Review the
+normalized destination and authorize it, then use the endpoint. The app
+only sends a model request when you press Send.
+
+The browser connects directly and does not send the key or chat to the Render
+server. The target must support the web preview's origin under CORS, including
+the Authorization and Content-Type headers. A failed direct connection does
+not silently fall back to a proxy. The key is held in the tab only, and clears
+on reload, when switching away from the custom provider, or when Forgotten. Custom endpoints currently support text only and
+bounded non-streaming chat completions; the named providers retain their
+existing chat and attachment features.
+
+OpenAI (`https://api.openai.com`) and Groq (`https://api.groq.com`) are the
+default approved custom API origins. Use the provider's documented API base
+URL (for Groq, `https://api.groq.com/openai/v1`). Browser access and the
+selected model/key must still be supported by the provider.
+
+An administrator may supply additional individually vetted public HTTPS
+origins in the environment variable `OMH_PUBLIC_CUSTOM_ORIGINS`, separated by
+commas (up to ten); never include a key, path, port, wildcard or private host.
+This changes the preview's exact Content Security Policy allowlist at startup,
+not a server-side fetch/proxy allowlist. Verify the provider domain and browser
+CORS support before approving. Redirects, IP literals, obvious intranet
+hostnames, HTTP, embedded credentials, and query/fragment URLs are rejected.
+The preview requests no local-network permissions.
+
+Local verification (no provider account/key or paid inference required):
+
+```sh
+node --test modules/custom-provider.test.mjs modules/omh-render-demo.test.mjs modules/chat-files.test.mjs
+npm --prefix frontend-next run build -- --mode render-byok
+python frontend-next/scripts/smoke-render-custom-provider.py
+```
+
+The browser smoke uses inert intercepted HTTPS fixtures only and verifies a
+controlled connection failure and redirect rejection; it does not establish
+real-provider availability or CORS support. Client-side hostname validation
+is not DNS address verification; administrators must vet any additional origin.

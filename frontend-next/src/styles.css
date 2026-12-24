@@ -533,3 +533,8 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 @media(prefers-reduced-motion:no-preference){
  .orb-black .composer-orb-fallback::after{animation:composer-orb-tide 3.8s linear infinite}
 }
+
+.public-preview .custom-provider-consent{display:flex;align-items:flex-start;gap:9px;line-height:1.5;overflow-wrap:anywhere}
+.public-preview .custom-provider-consent input{width:auto;flex:0 0 auto;accent-color:#a870ec;margin-top:.35em}
+
+.public-preview .custom-provider-dialog p{overflow-wrap:anywhere}

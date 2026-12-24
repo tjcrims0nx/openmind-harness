@@ -9,6 +9,7 @@ import {ChatOrb} from './ComposerOrb';
 import {FileTools,FileChips} from './FileTools';
 import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
+import {customEndpoint,validCustomModel,validBearer,sendCustomChat,type CustomProviderConfig} from '../../lib/custom-provider.mjs';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -30,6 +31,7 @@ function restoreDesktopChat():DesktopSnapshot|null{
 type Provider={id:string;label:string;model:string;available:boolean};
 const publicByok = import.meta.env.MODE === 'render-byok';
 const sharedGemini = 'hosted-gemini';
+const customId='custom-compatible';
 const renderDemo = import.meta.env.MODE === 'render-demo' || publicByok;
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
@@ -71,6 +73,15 @@ export function App(){
  const [tokenDraft,setTokenDraft]=useState('');
  const [keyProvider,setKeyProvider]=useState('');
  const [byokProvider,setByokProvider]=useState('');
+ const [approvedOrigins,setApprovedOrigins]=useState<string[]>([]);
+ const [customConfig,setCustomConfig]=useState<CustomProviderConfig|null>(null);
+ const [endpointDraft,setEndpointDraft]=useState('');
+ const [modelDraft,setModelDraft]=useState('');
+ const [customConsent,setCustomConsent]=useState(false);
+ const [customKeyDraft,setCustomKeyDraft]=useState('');
+ const [showCustomEditor,setShowCustomEditor]=useState(false);
+ let configuredEndpoint='';
+ try{configuredEndpoint=customEndpoint(endpointDraft,approvedOrigins);}catch{/* UI shows validation state. */}
  const [providers,setProviders]=useState<Provider[]>([]);
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
@@ -122,7 +133,9 @@ export function App(){
  const thread=useRef<HTMLElement>(null);
  const followReply=useRef(true);
  const abort=useRef<AbortController|null>(null);
- const selected=providers.find(p=>p.id===providerId&&(publicByok?(p.id===sharedGemini?p.available:p.id===byokProvider&&Boolean(token)):p.available));
+ const customReady=publicByok&&customConfig!==null&&approvedOrigins.includes(new URL(customConfig.endpoint).origin);
+ const isCustom=publicByok&&providerId===customId;
+ const selected=isCustom?(customReady?{id:customId,label:'Custom (OpenAI-compatible)',model:customConfig!.model,available:true}:undefined):providers.find(p=>p.id===providerId&&(publicByok?(p.id===sharedGemini?p.available:p.id===byokProvider&&Boolean(token)):p.available));
 
  const api=useCallback(async (method:'GET'|'POST',body?:unknown,signal?:AbortSignal,update?:(text:string)=>void)=>{
   const headers:Record<string,string>={};
@@ -160,6 +173,7 @@ export function App(){
    const list=data.providers as Provider[];
    setProviders(list);
    if(publicByok){
+    setApprovedOrigins(Array.isArray(data.customOrigins)?data.customOrigins.filter((v):v is string=>typeof v==='string'):[]);
     const keyOptions=list.filter(p=>p.id!==sharedGemini);
     const hosted=list.find(p=>p.id===sharedGemini&&p.available);
     setKeyProvider(current=>keyOptions.some(p=>p.id===current)?current:keyOptions[0]?.id??'');
@@ -174,7 +188,7 @@ export function App(){
   }catch(error){
    if(lookup.signal.aborted)return;
    // Suspend sending until discovery succeeds. Keep the selection for a retry.
-   setProviders([]);
+   setProviders([]);setApprovedOrigins([]);
    const message=error instanceof Error?error.message:'Connection failed';
    setNotice(message);
    if(!local)setShowConnect(true);
@@ -197,6 +211,7 @@ export function App(){
   event.preventDefault();
   const content=draft.trim();
   if((!content&&!files.length)||!selected||busy||readingFiles)return;
+  if(isCustom&&files.length){setFileError('Remove attachments before sending text to a custom endpoint.');return;}
   followReply.current=true;
   const requestedProvider=selected.id;
   let held=files.reduce((n,f)=>n+Math.max(f.original.size,f.size),0),heldCount=files.length;
@@ -220,7 +235,8 @@ export function App(){
   const controller=new AbortController();abort.current=controller;
   let partialText='';
   try{
-   const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
+   const request=chatRequest(requestedProvider,input.filter(message=>!message.incomplete));
+   const result=isCustom&&customConfig?await sendCustomChat(customConfig,request.messages,approvedOrigins,controller.signal):await api('POST',request,controller.signal,text=>{
     partialText=text;
     if(publicByok&&text.trim())setWaitingForReply(false);
     setHistory([...input,{role:'assistant' as const,content:text}]);
@@ -248,6 +264,7 @@ export function App(){
   const nextToken=tokenDraft.trim();
   if(publicByok){
    if(!keyProvider||!/^[!-~]{8,512}$/.test(nextToken))return;
+   setCustomConfig(null);
    if(byokProvider!==keyProvider||token!==nextToken){setHistory([]);setDraft('');resetFiles();}
    setByokProvider(keyProvider);
    setProviderId(keyProvider);
@@ -267,6 +284,19 @@ export function App(){
   setShowConnect(false);
  }
 
+ function openCustomEditor(){
+  setEndpointDraft(customConfig?.endpoint??'');setModelDraft(customConfig?.model??'');setCustomKeyDraft('');
+  setCustomConsent(false);setShowCustomEditor(true);
+ }
+ function closeCustomEditor(){setCustomKeyDraft('');setCustomConsent(false);setShowCustomEditor(false);}
+ function applyCustom(event:FormEvent){
+  event.preventDefault();
+  if(busy||!configuredEndpoint||!validCustomModel(modelDraft.trim())||!validBearer(customKeyDraft.trim())||!customConsent)return;
+  setHistory([]);setDraft('');resetFiles();
+  setToken('');setByokProvider('');setCustomConfig({endpoint:configuredEndpoint,model:modelDraft.trim(),key:customKeyDraft.trim()});setProviderId(customId);
+  closeCustomEditor();setNotice('Custom provider set for this tab.');setSettingsNotice('Custom provider selected. No request sent yet.');
+ }
+
  function applyPrivacy(action:PrivacyAction,id:string|null=null){
   const api=desktopCheckpoint();
   if(!api||!privacy||busy)return false;
@@ -282,6 +312,7 @@ export function App(){
  }
  function changeProvider(id:string){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
+  if(isCustom&&id!==customId){setCustomConfig(null);setCustomKeyDraft('');setCustomConsent(false);}
   setProviderId(id);setHistory([]);setDraft('');resetFiles();setNotice('New conversation.');
  }
  function newChat(){
@@ -292,7 +323,7 @@ export function App(){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
  }
  function closePublicSettings(){
-  setTokenDraft('');
+  setTokenDraft('');setCustomConsent(false);
   setConfirmClearChat(false);
   setShowSettings(false);
  }
@@ -345,21 +376,22 @@ export function App(){
         <button type="button" disabled={busy} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>Use shared Gemini</button>)}
       <form className="web-provider-form" aria-label="Personal provider" onSubmit={event=>{event.preventDefault();if(!busy)connectWorkspace();}}>
        <label htmlFor="web-key-provider">Provider</label>
-       <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');setSettingsNotice('');}}>
+       <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');setCustomConsent(false);setSettingsNotice('');}}>
         {providers.filter(p=>p.id!==sharedGemini).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
        </select>
        <label htmlFor="web-provider-key">Provider API key</label>
        <input id="web-provider-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
         maxLength={512} disabled={busy} value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste your provider key"/>
        <div className="web-setting-actions">
-        <button className="primary" type="submit" disabled={busy||!keyProvider||!/^[!-~]{8,512}$/.test(tokenDraft.trim())}>Use provider</button>
-        {token&&<button type="button" disabled={busy} onClick={()=>{
-         if(providerId===byokProvider)changeProvider(providers.some(p=>p.id===sharedGemini&&p.available)?sharedGemini:'');
-         setToken('');setTokenDraft('');setByokProvider('');setSettingsNotice('Personal provider key removed.');
+        <button className="primary" type="submit" disabled={busy||!keyProvider||!validBearer(tokenDraft.trim())}>Use provider</button>
+        {(token||customConfig)&&<button type="button" disabled={busy} onClick={()=>{
+         if(providerId===byokProvider||isCustom)changeProvider(providers.some(p=>p.id===sharedGemini&&p.available)?sharedGemini:'');
+         setToken('');setTokenDraft('');setByokProvider('');setCustomConfig(null);setCustomConsent(false);setSettingsNotice('Personal provider key removed.');
         }}>Forget personal key</button>}
        </div>
       </form>
-      <p className="web-provider-feedback" role="status">{settingsNotice||(token?'Personal provider key is set for this tab.':'')}</p>
+      <button type="button" disabled={busy} onClick={openCustomEditor}>Custom endpoint</button>
+      <p className="web-provider-feedback" role="status">{settingsNotice||((token||customConfig)?'Personal provider key is set for this tab.':'')}</p>
      </section>
      <section aria-labelledby="web-workspace-title">
       <h2 id="web-workspace-title">Workspace</h2>
@@ -382,6 +414,7 @@ export function App(){
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
         {providers.map(p=><option key={p.id} value={p.id} disabled={publicByok?p.id!==sharedGemini&&p.id!==byokProvider:!p.available}>{publicByok&&p.id===sharedGemini?'Gemini · shared':p.label}{!publicByok&&!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
+        {publicByok&&customConfig&&<option value={customId} disabled={!customReady}>Custom · {customConfig.model}</option>}
        </select>
        <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
      </div>
@@ -422,16 +455,36 @@ export function App(){
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><div className="file-actions">{publicByok&&<FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/>}<span role={publicByok?'status':undefined}>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
+       <div className="compose-row"><div className="file-actions">{publicByok&&!isCustom&&<FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/>}<span role={publicByok?'status':undefined}>{publicByok?(selected?.id===sharedGemini?'Shared Gemini':selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!selected||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
-     <div className="privacy-note">{publicByok?'Your key stays in this tab and is sent through the server only for your request. It is not saved. Files are sent only when you send a message. Attachment limit: 1 MiB per conversation request.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
+     <div className="privacy-note">{isCustom?'Text only: your chat and Bearer key are sent directly to '+(customConfig?new URL(customConfig.endpoint).origin:'your configured provider')+' when you Send. The key is not saved.':publicByok?'Your key stays in this tab and is sent through the server only for your request. It is not saved. Files are sent only when you send a message. Attachment limit: 1 MiB per conversation request.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
+  {publicByok&&showCustomEditor&&<Modal title="custom-title" onDismiss={closeCustomEditor}>
+   <form className="connect-dialog custom-provider-dialog" onSubmit={applyCustom} aria-labelledby="custom-title">
+    <button type="button" className="close-dialog" aria-label="Close" onClick={closeCustomEditor}>×</button>
+    <h2 id="custom-title">Custom endpoint</h2>
+    <p>OpenAI-compatible text chat. Use a limited-scope personal key. {approvedOrigins.length?'Approved API origins: '+approvedOrigins.join(', '):'This preview has no approved custom API origins yet. Your endpoint requires host approval.'}</p>
+    <label htmlFor="custom-endpoint">HTTPS endpoint URL</label>
+    <input id="custom-endpoint" type="url" inputMode="url" autoComplete="off" maxLength={500} disabled={busy} value={endpointDraft} onChange={e=>{setEndpointDraft(e.target.value);setCustomConsent(false);}} placeholder="https://provider.example.com/v1"/>
+    <label htmlFor="custom-model">Model ID</label>
+    <input id="custom-model" autoComplete="off" spellCheck={false} maxLength={160} disabled={busy} value={modelDraft} onChange={e=>{setModelDraft(e.target.value);setCustomConsent(false);}} placeholder="Provider model ID"/>
+    <label htmlFor="custom-key">Bearer API key</label>
+    <input id="custom-key" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={512} disabled={busy} value={customKeyDraft} onChange={e=>{setCustomKeyDraft(e.target.value);setCustomConsent(false);}} placeholder="Paste your provider key"/>
+    {endpointDraft&&!configuredEndpoint&&<p role="status">Enter an approved public HTTPS origin and canonical API path.</p>}
+    {configuredEndpoint&&<p>Send requests directly to {configuredEndpoint}. Your provider must allow browser access (CORS).</p>}
+    <label htmlFor="custom-consent" className="custom-provider-consent"><input id="custom-consent" type="checkbox" disabled={busy||!configuredEndpoint} checked={customConsent} onChange={e=>setCustomConsent(e.target.checked)}/> I authorize sending chat text and my Bearer key directly to this endpoint only when I press Send. Provider charges may apply.</label>
+    <div className="dialog-actions">
+     <button type="button" onClick={closeCustomEditor}>Cancel</button>
+     <button className="primary" type="submit" disabled={busy||!configuredEndpoint||!validCustomModel(modelDraft.trim())||!validBearer(customKeyDraft.trim())||!customConsent}>Use endpoint</button>
+    </div>
+   </form>
+  </Modal>}
   {showConnect&&!publicByok&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
     <section className="connect-dialog">
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowConnect(false)}>×</button>

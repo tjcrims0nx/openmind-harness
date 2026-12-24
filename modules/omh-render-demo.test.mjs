@@ -249,3 +249,20 @@ test('Render forwards approved TXT, PDF and PNG attachments only to the chosen p
  assert.deepEqual(parts.filter(p=>p.inlineData).map(p=>p.inlineData),files.slice(1).map(f=>({mimeType:f.type,data:f.data})));
  assert.equal((await get('/api/python')).status,404);
 });
+
+test('public custom provider advertises exact trusted origins without server relay',async t=>{
+ const env={OMH_PUBLIC_BYOK:'1',OMH_DEMO_ORIGIN:origin,OMH_PUBLIC_CUSTOM_ORIGINS:'https://api.fixture.net'};
+ const {get,post,calls}=await fixture(t,{env});
+ const shell=await get('/');
+ assert.equal(shell.status,200);
+ const csp=shell.headers.get('content-security-policy');
+ assert.ok(csp.includes("connect-src 'self' https://api.openai.com https://api.groq.com https://api.fixture.net;"));
+ assert.ok(!csp.includes('connect-src https:'));
+ assert.ok(shell.headers.get('permissions-policy').includes('local-network=()'));
+ const discovery=await get();
+ const {customOrigins}=await discovery.json();
+ assert.deepEqual(customOrigins,['https://api.openai.com','https://api.groq.com','https://api.fixture.net']);
+ const response=await post({provider:'custom-compatible',messages:[{role:'user',content:'hello'}],endpoint:'https://api.fixture.net/v1/chat/completions'});
+ assert.notEqual(response.status,200);
+ assert.equal(calls(),0);
+});
