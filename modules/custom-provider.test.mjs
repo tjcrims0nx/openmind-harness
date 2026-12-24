@@ -55,3 +55,11 @@ test('plain AbortController supports older browsers; Stop forwards cancellation 
  await assert.rejects(sendCustomChat(config,messages,origins,controller.signal,async()=>{count++;throw Error('Unexpected request');}),/Reply stopped/);
  assert.equal(count,1);
 });
+
+test('Anthropic picker accepts only exact official HTTPS Messages URL and documented model IDs', async()=>{
+ const {anthropicEndpoint,ANTHROPIC_ENDPOINT,validAnthropicModel}=await import('../lib/custom-provider.mjs');
+ for(const url of ['https://api.anthropic.com','https://api.anthropic.com/v1','https://api.anthropic.com/v1/messages'])assert.equal(anthropicEndpoint(url),ANTHROPIC_ENDPOINT);
+ for(const url of ['https://api.fixture.net/v1/messages','http://api.anthropic.com/v1/messages','https://api.anthropic.com:443/v1/messages','https://user@api.anthropic.com/v1/messages','https://api.anthropic.com/v1/messages?x=y','https://api.anthropic.com/v1/models','https://api.anthropic.com/other','https://127.0.0.1/v1/messages'])assert.throws(()=>anthropicEndpoint(url),undefined,url);
+ for(const model of ['claude-haiku-4-5','claude-sonnet-4-6','claude-opus-4-6'])assert.equal(validAnthropicModel(model),true);
+ for(const model of ['claude-other','fixture/text','',null,{},'claude-haiku-4-5:extra'])assert.equal(validAnthropicModel(model),false);
+});

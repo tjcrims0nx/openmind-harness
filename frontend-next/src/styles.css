@@ -538,3 +538,5 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 .public-preview .custom-provider-consent input{width:auto;flex:0 0 auto;accent-color:#a870ec;margin-top:.35em}
 
 .public-preview .custom-provider-dialog p{overflow-wrap:anywhere}
+
+.public-preview .custom-provider-dialog select{min-width:0;width:100%;font-size:16px;background:#100b16;color:#f5f2ff;border:1px solid #654078;border-radius:9px;padding:10px}

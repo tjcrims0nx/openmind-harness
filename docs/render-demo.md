@@ -94,3 +94,41 @@ The browser smoke uses inert intercepted HTTPS fixtures only and verifies a
 controlled connection failure and redirect rejection; it does not establish
 real-provider availability or CORS support. Client-side hostname validation
 is not DNS address verification; administrators must vet any additional origin.
+
+### Custom endpoint protocols
+
+The **Custom endpoint** window also supports **Anthropic · Messages (via
+Render)**. Choose the protocol before entering a key. Unlike OpenAI-compatible
+browser-direct requests, this selector uses the existing, fixed Anthropic
+Messages adapter: your personal API key and chat text are sent over HTTPS to
+Render for the request and forwarded only to
+`https://api.anthropic.com/v1/messages`. Harness does not store the key. You
+must expressly approve the selected destination and transmission before sending
+a message. No browser-access override header, external URL relay, credential
+fallback or provider spoofing is used. The approved direct-browser CSP origins
+remain unchanged.
+
+Choose one of the documented active legacy Claude API model IDs:
+`claude-haiku-4-5`, `claude-sonnet-4-6`, or `claude-opus-4-6`. Availability
+and billing are determined by your own Claude API account. The selector
+canonicalizes only the exact official Messages endpoint or equivalent
+official base URL; other hosts, paths, and models are rejected.
+
+The existing named Anthropic provider continues using its original default
+model and the original Messages format, and existing OpenAI-compatible
+custom providers continue direct, bounded text chat. Switching protocols clears
+the unsubmitted key and consent; changing the active provider clears the
+previous custom credential and conversation context. Reload also clears them.
+
+Official references:
+[Messages API guide](https://platform.claude.com/docs/en/build-with-claude/working-with-messages),
+[Anthropic TypeScript SDK browser security information](https://github.com/anthropics/anthropic-sdk-typescript),
+[Haiku 4.5](https://platform.claude.com/docs/en/models/haiku-4-5/overview),
+[Sonnet 4.6](https://platform.claude.com/docs/en/models/sonnet-4-6/overview),
+[Opus 4.6](https://platform.claude.com/docs/en/models/opus-4-6/overview).
+
+Verify locally using the same Render-mode build and
+`python frontend-next/scripts/smoke-render-protocol-selector.py`.
+This test contacts only a loopback Render server whose official Anthropic
+upstream transport is an inert injectable fixture; it does not contact
+Anthropic or establish live account/model availability.

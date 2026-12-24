@@ -266,3 +266,45 @@ test('public custom provider advertises exact trusted origins without server rel
  assert.notEqual(response.status,200);
  assert.equal(calls(),0);
 });
+
+test('Anthropic Messages selector uses only existing fixed route, official request format and isolated personal key',async t=>{
+ const seen=[];
+ const env={OMH_PUBLIC_BYOK:'1',OMH_DEMO_ORIGIN:origin,ANTHROPIC_API_KEY:'never-use-host-key'};
+ const fetcher=async(url,init)=>{
+  seen.push({url,headers:init.headers,body:JSON.parse(init.body),redirect:init.redirect});
+  const event=value=>'data: '+JSON.stringify(value)+'\n\n';
+  return new Response(event({type:'content_block_delta',index:0,delta:{type:'text_delta',text:'Fixture reply'}})+event({type:'message_stop'}),{headers:{'Content-Type':'text/event-stream'}});
+ };
+ const {get,post}=await fixture(t,{env,fetcher});
+ const discovery=await (await get()).json();
+ assert.deepEqual(discovery.customAnthropicModels,['claude-haiku-4-5','claude-sonnet-4-6','claude-opus-4-6']);
+ assert.deepEqual(discovery.customOrigins,['https://api.openai.com','https://api.groq.com']);
+ const body={provider:'custom-anthropic-messages',model:'claude-sonnet-4-6',messages:[{role:'user',content:'Hello'}]};
+ const headers={Authorization:'Bearer inert-personal-key'};
+ for(const invalid of [
+  {...body,endpoint:'https://api.fixture.net/v1/messages'},
+  {...body,headers:{'x-api-key':'bad'}},
+  {...body,model:'claude-other'},
+  {...body,model:null},
+  {...body,messages:[{role:'user',content:'Hello',attachments:[]}]},
+  {...body,provider:'anthropic'},
+ ])assert.equal((await post(invalid,headers)).status,400);
+ assert.equal((await post(body,{Authorization:undefined})).status,401);
+ assert.equal((await post(body,{...headers,Origin:'https://other.example'})).status,403);
+ assert.equal(seen.length,0);
+ const response=await post(body,headers);
+ assert.equal(response.status,200);
+ assert.match(response.headers.get('content-type'),/application\/x-ndjson/);
+ const events=(await response.text()).trim().split('\n').map(JSON.parse);
+ assert.deepEqual(events,[{delta:'Fixture reply'},{done:true,model:'claude-sonnet-4-6'}]);
+ assert.deepEqual(seen[0],{url:'https://api.anthropic.com/v1/messages',headers:{'Content-Type':'application/json','x-api-key':'inert-personal-key','anthropic-version':'2023-06-01'},redirect:'error',body:{model:'claude-sonnet-4-6',max_tokens:1024,messages:[{role:'user',content:'Hello'}],stream:true,system:'Answer in Markdown. Do not include remote images.'}});
+ // Named Anthropic stays on the original configured default, not custom choices or previous keys.
+ const named=await post({provider:'anthropic',messages:[{role:'user',content:'Second'}]},{Authorization:'Bearer inert-second-key'});
+ assert.equal(named.status,200);
+ assert.deepEqual((await named.text()).trim().split('\n').map(JSON.parse).at(-1),{done:true,model:'claude-haiku-4-5'});
+ assert.equal(seen.length,2);
+ assert.equal(seen[1].url,'https://api.anthropic.com/v1/messages');
+ assert.equal(seen[1].headers['x-api-key'],'inert-second-key');
+ assert.equal(seen[1].body.model,'claude-haiku-4-5');
+ assert.ok(!JSON.stringify(discovery).includes('key'));
+});

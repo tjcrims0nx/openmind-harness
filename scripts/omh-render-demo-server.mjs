@@ -4,7 +4,7 @@ import {readFile, readdir} from 'node:fs/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {configs} from '../lib/provider-config.mjs';
-import {parseCustomOrigins} from '../lib/custom-provider.mjs';
+import {parseCustomOrigins,ANTHROPIC_PROVIDER,ANTHROPIC_MODELS,validAnthropicModel} from '../lib/custom-provider.mjs';
 import {checkMessages, handleChat, listChatProviders, verifyWebAccess} from '../lib/omh-chat.mjs';
 
 const dist = fileURLToPath(new URL('../frontend-next/dist/', import.meta.url));
@@ -152,7 +152,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    if((sentOrigin!==undefined&&sentOrigin!==origin)||(req.method==='POST'&&sentOrigin===undefined&&!hasSameOriginReferer(req,origin))){
     return reply(res,403,{error:'Origin not allowed'});
    }
-   if(req.method==='GET')return reply(res,200,byok?{providers,customOrigins}:{providers});
+   if(req.method==='GET')return reply(res,200,byok?{providers,customOrigins,customAnthropicModels:ANTHROPIC_MODELS}:{providers});
    if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json'||
       req.headers.accept!=='application/x-ndjson')return reply(res,415,{error:'JSON input and streaming output required'});
    if(active+reading>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
@@ -161,12 +161,14 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    try{body=await readBody(req,byok?limits.requestBytes:MAX_TEXT_BODY);}
    finally{reading--;}
    if(res.destroyed)return;
+   const customAnthropic=byok&&body?.provider===ANTHROPIC_PROVIDER;
    if(!body||typeof body!=='object'||Array.isArray(body)||
-      Object.keys(body).length!==2||(!byok&&(body.provider!=='gemini'||(Array.isArray(body.messages)&&body.messages.some(message=>message?.attachments))))||!checkMessages(body.messages)){
+      (customAnthropic?(Object.keys(body).length!==3||!validAnthropicModel(body.model)||!Array.isArray(body.messages)||body.messages.some(message=>message&&Object.hasOwn(message,'attachments'))):Object.keys(body).length!==2)||
+      (!byok&&(body.provider!=='gemini'||(Array.isArray(body.messages)&&body.messages.some(message=>message?.attachments))))||!checkMessages(body.messages)){
     return reply(res,400,{error:'Invalid demo chat request'});
    }
    let requestEnv=chatEnv;
-   let provider=body.provider;
+   let provider=customAnthropic?'anthropic':body.provider;
    const shared=byok&&provider==='hosted-gemini';
    if(shared){
     if(!publicGeminiEnv)return reply(res,503,{error:'Shared Gemini is not enabled'});
@@ -175,12 +177,12 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
     requestEnv=publicGeminiEnv;
     provider='gemini';
    }else if(byok){
-    const config=supported.find(candidate=>candidate.id===body.provider);
+    const config=supported.find(candidate=>candidate.id===provider);
     if(!config)return reply(res,400,{error:'Select a supported hosted provider'});
     const credential=/^Bearer ([!-~]{8,512})$/.exec(req.headers.authorization??'')?.[1];
     if(!credential)return reply(res,401,{error:'Enter your own provider API key'});
     // Do not inherit the host environment, shared secrets, or desktop overrides.
-    requestEnv=Object.freeze({[config.key]:credential});
+    requestEnv=Object.freeze({[config.key]:credential,...(customAnthropic?{[config.modelKey]:body.model}:{})});
    }
    if(active>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
    const current=Math.floor(now()/86400000);
