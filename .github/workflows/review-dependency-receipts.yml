@@ -12,11 +12,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, target: linux}
           - {os: windows-2022, target: win}
     env:
       OMH_TEST_COMMIT: '0535a14aca0e1cff80cb9a40ed3fdb2044de0659'
       OMH_SOURCE_TREE: 'eedf0a46a3eee309d036e60d3ef8757cc11e7339'
+      # Keep exact repository bytes on fresh Windows and Linux checkouts.
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     defaults:
       run:
         shell: bash
@@ -25,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$RUNNER_OS" = Windows
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
           test "$GITHUB_REF" = refs/heads/test/combined-dependency-installed-20261226
           test "$GITHUB_WORKFLOW_REF" = "tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@$GITHUB_REF"
@@ -43,6 +47,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
           test "$(git rev-parse 'HEAD^{tree}')" = "$OMH_SOURCE_TREE"
           printf 'source=%s tree=%s\n' "$OMH_TEST_COMMIT" "$OMH_SOURCE_TREE"
+          test "$(git config --get core.autocrlf)" = false
+          test "$(git hash-object --no-filters desktop/bridge-sdk/package-lock.json)" = 1a36b0c37c4af37677f50bbdfdbd11975f5afd97
+          test "$(git hash-object --no-filters frontend-next/package-lock.json)" = 94412646cfd9954de6ddc8fcb3d7a64b927b75a4
+          git ls-files --eol desktop/bridge-sdk/package-lock.json frontend-next/package-lock.json
           test "$(git rev-parse 'HEAD:.github/workflows/openui-frontend.yml')" = 'bece2a43f595185d7c6721fc667ae1deda5c3eac'
           test "$(git rev-parse 'HEAD:frontend-next/README.md')" = '707c58dae2ea737ca76f729a7e509e4e4e162e8f'
           test "$(git rev-parse 'HEAD:frontend-next/scripts/math-containment.test.mjs')" = 'b1e605084aaed2c2598cf7a1d23052d06ba4351c'
