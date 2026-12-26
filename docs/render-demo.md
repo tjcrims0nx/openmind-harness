@@ -52,6 +52,22 @@ Render Free goes to sleep during inactivity, so allow time for the first load.
 [Environment variables](https://render.com/docs/configure-environment-variables) ·
 [Free limits](https://render.com/docs/free)
 
+### Public preview: copy a reply
+
+In the guest preview, **Copy reply** appears beneath completed assistant
+messages. It copies the complete original reply to the device clipboard through
+the browser's secure-context Clipboard API, including Markdown and fenced
+code. The UI reports success or explains how to copy manually if clipboard
+access fails. It does not copy a user message, a reply that is still streaming,
+or an incomplete reply. There are no reply or fenced-code download buttons
+under generated responses. Sent-file attachments retain their own downloads.
+
+Local, offline browser verification (no real model calls or provider keys):
+```sh
+npm --prefix frontend-next run build -- --mode render-byok
+python frontend-next/scripts/smoke-render-copy-reply.py
+```
+
 ### Public preview: custom endpoint (OpenAI-compatible text chat)
 
 In the `render-byok` guest app, open Settings → **Custom endpoint**. Enter
