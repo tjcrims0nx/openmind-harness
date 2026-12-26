@@ -1,137 +1,160 @@
-name: Candidate dependency receipts (manual)
+name: Installed Harness - reviewed combined candidate
 'on':
   workflow_dispatch: {}
 permissions:
   contents: read
-
 jobs:
-  katex_browser_receipt:
-    name: KaTeX 113 / pinned Chromium receipt
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - name: Require this repository and manual main dispatch
+  installed:
+    name: Installed chat fixture / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, target: linux}
+          - {os: windows-2022, target: win}
+    env:
+      OMH_TEST_COMMIT: '0535a14aca0e1cff80cb9a40ed3fdb2044de0659'
+      OMH_SOURCE_TREE: 'eedf0a46a3eee309d036e60d3ef8757cc11e7339'
+    defaults:
+      run:
         shell: bash
+    steps:
+      - name: Require this exact manual test-branch run
         run: |
           set -euo pipefail
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@refs/heads/main'
-          printf 'workflow commit: %s; run: %s.%s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-
-      - name: Check out the reviewed candidate only
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          test "$GITHUB_REF" = refs/heads/test/combined-dependency-installed-20261226
+          test "$GITHUB_WORKFLOW_REF" = "tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@$GITHUB_REF"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          printf 'workflow=%s run=%s.%s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: tjcrims0nx/openmind-harness
-          ref: 622fec54c7bc9c3f34a0ec7aa57db480b06879bb
+          ref: '${{ env.OMH_TEST_COMMIT }}'
           fetch-depth: 1
           persist-credentials: false
           submodules: false
           lfs: false
-
-      - name: Select Node without dependency caching
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '22'
-          package-manager-cache: false
-
-      - name: Select Python without dependency caching
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-
-      - name: Verify candidate source and lock
-        shell: bash
-        working-directory: frontend-next
+      - name: Verify source identity
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '622fec54c7bc9c3f34a0ec7aa57db480b06879bb'
-          test "$(git hash-object package.json)" = de439a224415398bfeb27ea7a2cd35dc7622dad0
-          test "$(git hash-object package-lock.json)" = 94412646cfd9954de6ddc8fcb3d7a64b927b75a4
-          test "$(git hash-object scripts/math-containment.test.mjs)" = b1e605084aaed2c2598cf7a1d23052d06ba4351c
-          printf '%s  %s\n' 643e4d7a3d490c5220621938f73250af582183a3e473d20fed4409a3dfd4fa47 package-lock.json 23fad3521ca1791acb28ad00760d68d72b26fa29aac7bf3365a3bc0460379d94 scripts/smoke-math.py | sha256sum --check --strict
-          node --version; npm --version; python --version; git rev-parse HEAD
-
-      - name: Clean install, containment tests, production frontend build
-        shell: bash
-        working-directory: frontend-next
-        run: |
-          set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund
-          node --test scripts/math-containment.test.mjs
-          npm run --ignore-scripts build
-          test -s dist/index.html
-          printf 'production dist manifest SHA-256: '
-          find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum
-
-      - name: Official Playwright and Chromium, fixture-only browser receipt
-        shell: bash
-        working-directory: frontend-next
-        run: |
-          set -euo pipefail
-          python -m venv "$RUNNER_TEMP/omh-playwright"
-          PY="$RUNNER_TEMP/omh-playwright/bin/python"
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/omh-playwright-browsers"
-          "$PY" -m pip --isolated install --no-cache-dir --disable-pip-version-check --index-url https://pypi.org/simple --only-binary=:all: 'playwright==1.56.0'
-          "$PY" -c "import importlib.metadata as m; v=m.version('playwright'); print('Playwright', v); raise SystemExit(v != '1.56.0')"
-          "$PY" -m playwright install --with-deps chromium
-          "$PY" scripts/smoke-math.py
-          git diff --exit-code HEAD -- .
-
-  hono_sdk_receipt:
-    name: Hono 114 / SDK fixture and bundle receipt
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - name: Require this repository and manual main dispatch
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
-          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
-          test "$GITHUB_REF" = refs/heads/main
-          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@refs/heads/main'
-          printf 'workflow commit: %s; run: %s.%s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-
-      - name: Check out the reviewed candidate only
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tjcrims0nx/openmind-harness
-          ref: 073a6254d4b507672edb14b1b47231aae04f2b44
-          fetch-depth: 1
-          persist-credentials: false
-          submodules: false
-          lfs: false
-
-      - name: Select Node without dependency caching
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          test "$(git rev-parse HEAD)" = "$OMH_TEST_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$OMH_SOURCE_TREE"
+          printf 'source=%s tree=%s\n' "$OMH_TEST_COMMIT" "$OMH_SOURCE_TREE"
+          test "$(git rev-parse 'HEAD:.github/workflows/openui-frontend.yml')" = 'bece2a43f595185d7c6721fc667ae1deda5c3eac'
+          test "$(git rev-parse 'HEAD:frontend-next/README.md')" = '707c58dae2ea737ca76f729a7e509e4e4e162e8f'
+          test "$(git rev-parse 'HEAD:frontend-next/scripts/math-containment.test.mjs')" = 'b1e605084aaed2c2598cf7a1d23052d06ba4351c'
+          test "$(git rev-parse 'HEAD:frontend-next/scripts/smoke-math.py')" = '1e0b3d8fc82234316a7baec13ffc8739d0764835'
+          test "$(git rev-parse 'HEAD:frontend-next/src/rehype-tex-source.mjs')" = '36c50afcd8c3f629c1583939914ebb0c952e0034'
+          test "$(git rev-parse 'HEAD:frontend-next/vite.config.ts')" = '7202c1144cfda002126e33b01134eaebab230fc2'
+          test "$(git rev-parse 'HEAD:desktop/bridge-sdk/hono-sdk-smoke.test.mjs')" = '195548acd0d84c27bda28b286ba70e43b077813a'
+          test "$(git rev-parse 'HEAD:desktop/bridge-sdk/package-lock.json')" = '1a36b0c37c4af37677f50bbdfdbd11975f5afd97'
+          test "$(git rev-parse 'HEAD:desktop/bridge-sdk/package.json')" = 'c0427953d4da91185f2cd665df8f3f8cef52bcce'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: '24'
           package-manager-cache: false
-
-      - name: Verify candidate source and lock
-        shell: bash
-        working-directory: desktop/bridge-sdk
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - name: Build and check both reviewed dependencies
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = '073a6254d4b507672edb14b1b47231aae04f2b44'
-          test "$(git hash-object package.json)" = c0427953d4da91185f2cd665df8f3f8cef52bcce
-          test "$(git hash-object package-lock.json)" = 1a36b0c37c4af37677f50bbdfdbd11975f5afd97
-          test "$(git hash-object hono-sdk-smoke.test.mjs)" = 195548acd0d84c27bda28b286ba70e43b077813a
-          test "$(git hash-object build.mjs)" = bad6ea3b7f3c86855a7a2ba8219a25ad8f21fb1c
-          node --version; npm --version; git rev-parse HEAD; sha256sum package-lock.json
-
-      - name: Clean install, in-memory fixtures, ordinary bundle and parse check
-        shell: bash
-        working-directory: desktop/bridge-sdk
+          (cd desktop/bridge-sdk; npm ci --ignore-scripts --no-audit --no-fund; OMH_SMOKE_GRAPH=candidate node --test hono-sdk-smoke.test.mjs; node build.mjs; node --check dist/bridge.mjs; test -s dist/bridge.mjs; test -s dist/THIRD-PARTY-NOTICES.txt)
+          (cd frontend-next; npm ci --ignore-scripts --no-audit --no-fund; node --test scripts/math-containment.test.mjs; npm run --ignore-scripts build; test -s dist/index.html)
+          git diff --exit-code HEAD -- frontend-next desktop/bridge-sdk
+      - name: Install desktop builder and fixture driver
         run: |
           set -euo pipefail
-          npm ci --ignore-scripts --no-audit --no-fund
-          OMH_SMOKE_GRAPH=candidate node --test hono-sdk-smoke.test.mjs
-          node build.mjs
-          test -s dist/bridge.mjs
-          test -s dist/THIRD-PARTY-NOTICES.txt
-          node --check dist/bridge.mjs
-          sha256sum dist/bridge.mjs dist/THIRD-PARTY-NOTICES.txt
-          git diff --exit-code HEAD -- .
+          npm --prefix desktop install --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+      - name: Stage standard Windows WASI package resources
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/stage-windows-python-wasi.ps1
+      - name: Build standard packages without publishing and verify output
+        working-directory: desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          OMH_EXPECT_WINDOWS_WASI: ${{ matrix.target == 'win' && '1' || '0' }}
+        run: |
+          set -euo pipefail
+          npm run dist:${{ matrix.target }}
+          node verify-packages.cjs ${{ matrix.target }}
+      - name: Install verified DEB
+        if: runner.os == 'Linux'
+        working-directory: dist/desktop
+        run: |
+          set -euo pipefail; shopt -s nullglob
+          sha256sum --check --strict SHA256SUMS.txt
+          pkg=(OMH-Desktop-*-linux-amd64.deb); test "${#pkg[@]}" -eq 1
+          bash "$GITHUB_WORKSPACE/scripts/ci-ubuntu-install.sh" xvfb xauth gnome-keyring dbus-x11 "./${pkg[0]}"
+          app=$(readlink -f /usr/bin/openmind-harness-desktop); test -x "$app"
+          echo "OMH_TEST_APP=$app" >> "$GITHUB_ENV"
+          echo "OMH_TEST_PACKAGE_SHA256=$(sha256sum "${pkg[0]}" | cut -d' ' -f1)" >> "$GITHUB_ENV"
+      - name: Install verified NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: dist/desktop
+        run: |
+          $p=@(Get-ChildItem OMH-Desktop-*-win-x64.exe)
+          if ($p.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $sha=(Get-FileHash $p[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not ((Get-Content SHA256SUMS.txt) -contains "$sha  $($p[0].Name)")) { throw 'Installer digest mismatch' }
+          $dst=Join-Path $env:RUNNER_TEMP 'omh-test-installed'
+          if (Test-Path $dst) { throw 'Test install directory already exists' }
+          $setup=Start-Process $p[0].FullName -ArgumentList "/S /D=$dst" -Wait -PassThru
+          $app=Join-Path $dst 'OpenMind Harness.exe'
+          if ($setup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $app -PathType Leaf)) { throw 'Install failed' }
+          "OMH_TEST_APP=$app" >> $env:GITHUB_ENV
+          "OMH_TEST_PACKAGE_SHA256=$sha" >> $env:GITHUB_ENV
+      - name: Verify actual installed frontend and bridge bytes
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const f=require('node:fs'),p=require('node:path'),c=require('node:crypto'),a=require('node:assert/strict');
+          const rt=p.join(p.dirname(process.env.OMH_TEST_APP),'resources','omh-runtime');
+          const digest=n=>c.createHash('sha256').update(f.readFileSync(n)).digest('hex');
+          function manifest(root){const out=Object.create(null);function walk(dir){for(const e of f.readdirSync(dir,{withFileTypes:true})){const n=p.join(dir,e.name);if(e.isDirectory())walk(n);else {a.ok(e.isFile());out[p.relative(root,n).split(p.sep).join('/')]=digest(n)}}}walk(root);return out}
+          const ui='frontend-next/dist',want=manifest(ui),got=manifest(p.join(rt,ui));a.ok(want['index.html']);a.deepEqual(got,want);
+          const bd='desktop/bridge-sdk/dist',installed=manifest(p.join(rt,bd));a.deepEqual(Object.keys(installed).sort(),['THIRD-PARTY-NOTICES.txt','bridge.mjs']);for(const n of Object.keys(installed))a.equal(installed[n],digest(p.join(bd,n)));
+          console.log('Installed UI files matched:',Object.keys(want).length,'bridge SHA-256:',installed['bridge.mjs'],'notices SHA-256:',installed['THIRD-PARTY-NOTICES.txt']);
+          NODE
+      - name: Exercise unmodified installed app and validate sanitized receipt
+        env:
+          OMH_TEST_CHAT_MODE: fixture
+          OMH_TEST_VERIFY_PRODUCTION_ARCHIVE: '1'
+          OMH_TEST_WINDOWS_RECOVERY_OVERLAP: '0'
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-installed-chat
+        run: |
+          set -euo pipefail
+          test -z "${OPENAI_API_KEY:-}"
+          test -z "${GEMINI_API_KEY:-}"
+          node --check scripts/smoke-installed-openui-chat.cjs
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- bash -c 'set -eo pipefail; printf "%s" "$(openssl rand -hex 32)" | gnome-keyring-daemon --unlock >/dev/null; xvfb-run -a node scripts/smoke-installed-openui-chat.cjs'
+          else
+            node scripts/smoke-installed-openui-chat.cjs
+          fi
+          node <<'NODE'
+          const fs=require('node:fs'),p=require('node:path'),a=require('node:assert/strict');const env=process.env,r=JSON.parse(fs.readFileSync(p.join(env.OMH_TEST_OUTPUT,'result.json'),'utf8'));
+          a.equal(r.mode,'fixture');a.equal(r.attempt,1);a.equal(r.platform,process.platform);a.equal(r.controlledProvider,'ollama');a.equal(r.commit,env.OMH_TEST_COMMIT);a.match(r.installerSha256,/^[a-f0-9]{64}$/);a.equal(r.installerSha256,env.OMH_TEST_PACKAGE_SHA256);
+          const checks=['controlledReplyRendered','upstreamCancellationObserved','rendererReloadRestoredChatAndDraft','fullProcessRestart','durableConversationPersistence','incrementalStreaming','cancellation','credentialAbsentFromUiAndCheckpoint','providerMetadataIsolation','checkpointCiphertextInspected','productionArchiveHasNoRecoveryBarrier'];if(process.platform==='win32')checks.push('duplicateProfileKeyPreserved');for(const k of checks)a.equal(r[k],true,k);
+          a.equal(r.duplicateDuringStartupRecovery,undefined);a.equal(r.liveProvider,undefined);
+          const privacy=['unreadableFilePreservedAndRecovered','defaultOffAfterRestart','explicitOptIn','individualDeletionAfterRestart','deleteAllAfterRestart','disableAfterRestart','providerConfigurationPreserved'];for(const k of privacy)a.equal(r.privacyControls[k],true,k);
+          const line='PASS '+process.platform+': source '+r.commit+'; installer SHA-256 '+r.installerSha256+'; real installed app, controlled loopback chat; '+checks.length+' chat/archive and '+privacy.length+' privacy assertions.';console.log(line);fs.appendFileSync(env.GITHUB_STEP_SUMMARY,line+'\n');
+          NODE
+      - name: Uninstall Windows test package
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dst=Join-Path $env:RUNNER_TEMP 'omh-test-installed'
+          $un=Join-Path $dst 'Uninstall OpenMind Harness.exe'
+          if (Test-Path -LiteralPath $un) {
+            $r=Start-Process $un -ArgumentList '/S' -Wait -PassThru
+            if ($r.ExitCode -ne 0 -or (Test-Path (Join-Path $dst 'OpenMind Harness.exe'))) {throw 'Uninstall failed'}
+          } elseif (Test-Path (Join-Path $dst 'OpenMind Harness.exe')) {throw 'Installed app missing uninstaller'}
