@@ -45,3 +45,12 @@ The dashboard streams reply text. OpenUI renders Markdown and supported OpenUI L
 For chat without a hosted API key, run Ollama on the dashboard machine, pull a local model (for example `ollama pull qwen3:4b`), and set `OMH_OLLAMA_MODEL=qwen3:4b` in the dashboard process environment. Select **Ollama (local)** and try “Show a table comparing three sorting algorithms.” The runtime connects to Ollama on loopback port 11434. Model downloads, memory requirements and model licenses vary. Hosted providers retain their own pricing.
 
 Release portable packages include the built frontend. For a source build, run `npm install && npm run build` in `frontend-next` first, then `node scripts/package-portable.mjs linux --with-openui` from the repository root. There is no classic dashboard; `/classic` returns 404.
+
+### Optional equation rendering
+
+Structured reply equations are displayed as readable TeX source, inline or in a
+block. Regular Markdown, GFM tables and code fences still use the existing
+renderers. The production build rejects browser chunks containing KaTeX
+JavaScript. This is containment for this frontend artifact only: KaTeX is still
+installed transitively and the dependency alert is **not fixed**. Restore
+typesetting only once all owning packages support a patched KaTeX version.
