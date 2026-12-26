@@ -1,0 +1,137 @@
+name: Candidate dependency receipts (manual)
+'on':
+  workflow_dispatch: {}
+permissions:
+  contents: read
+
+jobs:
+  katex_browser_receipt:
+    name: KaTeX 113 / pinned Chromium receipt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Require this repository and manual main dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@refs/heads/main'
+          printf 'workflow commit: %s; run: %s.%s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
+      - name: Check out the reviewed candidate only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 622fec54c7bc9c3f34a0ec7aa57db480b06879bb
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select Node without dependency caching
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Select Python without dependency caching
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Verify candidate source and lock
+        shell: bash
+        working-directory: frontend-next
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '622fec54c7bc9c3f34a0ec7aa57db480b06879bb'
+          test "$(git hash-object package.json)" = de439a224415398bfeb27ea7a2cd35dc7622dad0
+          test "$(git hash-object package-lock.json)" = 94412646cfd9954de6ddc8fcb3d7a64b927b75a4
+          test "$(git hash-object scripts/math-containment.test.mjs)" = b1e605084aaed2c2598cf7a1d23052d06ba4351c
+          printf '%s  %s\n' 643e4d7a3d490c5220621938f73250af582183a3e473d20fed4409a3dfd4fa47 package-lock.json 23fad3521ca1791acb28ad00760d68d72b26fa29aac7bf3365a3bc0460379d94 scripts/smoke-math.py | sha256sum --check --strict
+          node --version; npm --version; python --version; git rev-parse HEAD
+
+      - name: Clean install, containment tests, production frontend build
+        shell: bash
+        working-directory: frontend-next
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --test scripts/math-containment.test.mjs
+          npm run --ignore-scripts build
+          test -s dist/index.html
+          printf 'production dist manifest SHA-256: '
+          find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum
+
+      - name: Official Playwright and Chromium, fixture-only browser receipt
+        shell: bash
+        working-directory: frontend-next
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/omh-playwright"
+          PY="$RUNNER_TEMP/omh-playwright/bin/python"
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/omh-playwright-browsers"
+          "$PY" -m pip --isolated install --no-cache-dir --disable-pip-version-check --index-url https://pypi.org/simple --only-binary=:all: 'playwright==1.56.0'
+          "$PY" -c "import importlib.metadata as m; v=m.version('playwright'); print('Playwright', v); raise SystemExit(v != '1.56.0')"
+          "$PY" -m playwright install --with-deps chromium
+          "$PY" scripts/smoke-math.py
+          git diff --exit-code HEAD -- .
+
+  hono_sdk_receipt:
+    name: Hono 114 / SDK fixture and bundle receipt
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Require this repository and manual main dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/review-dependency-receipts.yml@refs/heads/main'
+          printf 'workflow commit: %s; run: %s.%s\n' "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
+      - name: Check out the reviewed candidate only
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tjcrims0nx/openmind-harness
+          ref: 073a6254d4b507672edb14b1b47231aae04f2b44
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          lfs: false
+
+      - name: Select Node without dependency caching
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Verify candidate source and lock
+        shell: bash
+        working-directory: desktop/bridge-sdk
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '073a6254d4b507672edb14b1b47231aae04f2b44'
+          test "$(git hash-object package.json)" = c0427953d4da91185f2cd665df8f3f8cef52bcce
+          test "$(git hash-object package-lock.json)" = 1a36b0c37c4af37677f50bbdfdbd11975f5afd97
+          test "$(git hash-object hono-sdk-smoke.test.mjs)" = 195548acd0d84c27bda28b286ba70e43b077813a
+          test "$(git hash-object build.mjs)" = bad6ea3b7f3c86855a7a2ba8219a25ad8f21fb1c
+          node --version; npm --version; git rev-parse HEAD; sha256sum package-lock.json
+
+      - name: Clean install, in-memory fixtures, ordinary bundle and parse check
+        shell: bash
+        working-directory: desktop/bridge-sdk
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          OMH_SMOKE_GRAPH=candidate node --test hono-sdk-smoke.test.mjs
+          node build.mjs
+          test -s dist/bridge.mjs
+          test -s dist/THIRD-PARTY-NOTICES.txt
+          node --check dist/bridge.mjs
+          sha256sum dist/bridge.mjs dist/THIRD-PARTY-NOTICES.txt
+          git diff --exit-code HEAD -- .
