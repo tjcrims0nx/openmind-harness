@@ -27,6 +27,8 @@ jobs:
           node-version: '22'
       - name: Install candidate UI dependencies
         run: npm install --no-audit --no-fund
+      - name: Test equation rendering fallback
+        run: node --test scripts/math-containment.test.mjs
       - name: Validate TypeScript and build frontend
         run: npm run build
       - name: Verify branded assets and chat shell
