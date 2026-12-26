@@ -78,6 +78,8 @@ jobs:
         run: python scripts/smoke-openui.py
       - name: Verify a component renders before provider completion
         run: python scripts/smoke-stream.py
+      - name: Verify mounted equation fallback in the catalog
+        run: python scripts/smoke-math.py
       - name: Upload real browser screenshots
         uses: actions/upload-artifact@v4
         with:
