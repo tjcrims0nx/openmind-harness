@@ -262,7 +262,24 @@ async function main(attempt) {
     assert.equal(await page.locator('.message.user p').innerText(), prompt);
     const reply = await page.locator('.message.assistant > .message-body').innerText();
     assert.match(reply, /\bORBIT\b/i);
-    await page.getByRole('button', {name:'Download reply', exact:true}).waitFor({state:'visible'});
+    const footer = page.locator('.message.assistant .reply-copy-footer');
+    const copy = footer.getByRole('button', {name:'Copy reply', exact:true});
+    await copy.waitFor({state:'visible'});
+    assert.equal(await footer.getByRole('button').count(), 1, 'A model reply footer must be Copy-only');
+    // Overwrite and paste only the disposable fixture response, never a live reply.
+    if (controlled) {
+      assert.equal(await page.evaluate(async()=>(await navigator.permissions.query({name:'clipboard-read'})).state),
+        'denied', 'The Copy action must not grant Clipboard read permission');
+      await copy.click();
+      await page.locator('.message.assistant').getByText('Copied.', {exact:true}).waitFor({timeout:5000});
+      const editor = page.locator('#message');
+      assert.equal(await editor.inputValue(), '');
+      await editor.focus();
+      await page.keyboard.press(process.platform==='darwin'?'Meta+V':'Control+V');
+      await page.waitForFunction(expected=>document.querySelector('#message')?.value===expected,
+        'ORBIT continues into a complete reply.', {timeout:5000});
+      await editor.fill('');
+    }
     mark('stream-grew');
     assert.ok(reply.length > partial.length, 'No incremental rendered stream observed');
     mark('cancel-submit');

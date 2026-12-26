@@ -117,6 +117,79 @@ test('camera IPC is registered but refuses an unauthorized sender',async t=>{
  assert.equal(await request({senderFrame:{},sender:{}}),false);
 });
 
+test('sanitized clipboard write is limited to the current local workspace and does not grant read access',()=>{
+ const vm=require('node:vm');
+ // Evaluate the actual permission policy functions without launching Electron.
+ // The installed-app fixture separately proves the real click and native paste.
+ const begin=main.indexOf('function clipboardWriteAllowed(');
+ const end=main.indexOf("ipcMain.on('omh:chat-checkpoint:read'",begin);
+ const handlerBegin=main.indexOf(' windowRef.webContents.session.setPermissionRequestHandler(');
+ const handlerEnd=main.indexOf(" windowRef.webContents.on('did-start-navigation'",handlerBegin);
+ assert.ok(begin>=0&&end>begin&&handlerBegin>=0&&handlerEnd>handlerBegin);
+ const origin='http://127.0.0.1:49152',workspace=origin+'/';
+ const callbacks={};
+ let currentURL=workspace;
+ const frame={url:workspace,parent:null,detached:false};
+ const contents={getURL:()=>currentURL,isDestroyed:()=>false,mainFrame:frame,session:{
+  setPermissionRequestHandler:fn=>{callbacks.request=fn;},
+  setPermissionCheckHandler:fn=>{callbacks.check=fn;}
+ }};
+ const target={isDestroyed:()=>false,webContents:contents};
+ const cameraGrant={unchanged:true};
+ const context=vm.createContext({windowRef:target,runtime:{},dashboardURL:origin,quitting:false,
+  cameraGrant,cameraAllowed:(wc,url)=>wc===contents&&url===workspace});
+ vm.runInContext(main.slice(begin,end)+main.slice(handlerBegin,handlerEnd),context);
+ const write='clipboard-sanitized-write';
+ const details={isMainFrame:true,requestingUrl:workspace};
+ function request(wc=contents,permission=write,info=details){
+  let result;
+  callbacks.request(wc,permission,allow=>{assert.equal(result,undefined);result=allow;},info);
+  assert.equal(typeof result,'boolean');
+  return result;
+ }
+ const check=(wc=contents,permission=write,where=origin,info=details)=>callbacks.check(wc,permission,where,info);
+ assert.equal(request(),true);
+ assert.equal(check(),true);
+ assert.equal(context.cameraGrant,cameraGrant,'Copy must not consume a camera grant');
+ // Clipboard reads, broad clipboard access, and every other existing default-deny permission.
+ for(const permission of ['clipboard-read','deprecated-sync-clipboard-read','clipboard','notifications','filesystem']){
+  assert.equal(request(contents,permission),false);
+  assert.equal(check(contents,permission),false);
+ }
+ // Foreign content, null content, same-origin subframes and wrong requesting URLs.
+ for(const wc of [null,{...contents}]){
+  assert.equal(request(wc),false);
+  assert.equal(check(wc),false);
+ }
+ for(const info of [
+  {...details,isMainFrame:false},
+  {...details,requestingUrl:'https://example.invalid/'},
+  {...details,requestingUrl:'http://127.0.0.1:49153/'},
+  {...details,requestingUrl:workspace+'recovery'},
+  {isMainFrame:true},
+  {}
+ ]){
+  assert.equal(request(contents,write,info),false);
+  assert.equal(check(contents,write,origin,info),false);
+ }
+ assert.equal(check(contents,write,'http://127.0.0.1:49153'),false);
+ assert.equal(check(contents,write,'https://example.invalid'),false);
+ // A stale browser window, detached/subframe document, navigation or stopped runtime cannot write.
+ frame.parent={};assert.equal(request(),false);assert.equal(check(),false);frame.parent=null;
+ frame.detached=true;assert.equal(request(),false);assert.equal(check(),false);frame.detached=false;
+ frame.url=workspace+'other';assert.equal(request(),false);assert.equal(check(),false);frame.url=workspace;
+ currentURL=workspace+'other';assert.equal(request(),false);assert.equal(check(),false);currentURL=workspace;
+ context.runtime=null;assert.equal(request(),false);assert.equal(check(),false);context.runtime={};
+ context.quitting=true;assert.equal(request(),false);assert.equal(check(),false);context.quitting=false;
+ context.dashboardURL=undefined;assert.equal(request(),false);assert.equal(check(),false);context.dashboardURL=origin;
+ context.windowRef=null;assert.equal(request(),false);assert.equal(check(),false);context.windowRef=target;
+ // The pre-existing camera-only path is intact and consumes its own grant.
+ assert.equal(request(contents,'media',{...details,mediaTypes:['audio']}),false);
+ assert.equal(check(contents,'media',origin,{...details,mediaType:'audio'}),false);
+ assert.equal(request(contents,'media',{...details,mediaTypes:['video']}),true);
+ assert.equal(context.cameraGrant,null);
+});
+
 test('startup retries temporary decryption failure before loading the saved conversation',async t=>{
  const active={providerId:'ollama',draft:'saved draft',history:[]};
  const saved=JSON.stringify({version:2,consent:true,activeId:require('node:crypto').randomUUID(),active,archived:[]});

@@ -25,12 +25,13 @@ def run(page,width):
       "traces":[{"type":"task.completed","at":"2026-11-23T16:00:00Z"}],
       "evidenceMcp":{"name":"OpenMind Jailbreak Lab","enabled":True,"connected":True,"state":"connected","restarts":0,"lastError":None,"lastPingAt":"2026-11-23T21:00:00Z","tools":["omjb_status","omjb_list_runs","omjb_run_summary","omjb_pending_reviews","omjb_compare_runs"],"dbPath":"/tmp/evidence.db","pid":1234}
     }
+    reply_text="**Hello** from OMH! 🌌\n\n```python\nprint('星')\n```"
     def handle_chat(route):
         request=route.request
         if request.method=="GET":
             route.fulfill(status=200,content_type="application/json",body='{"providers":[{"id":"openai","label":"OpenAI","model":"test-model","available":true},{"id":"anthropic","label":"Anthropic","model":"test-other","available":false}]}')
         else:
-            route.fulfill(status=200,content_type="application/json",body='{"provider":"openai","model":"test-model","text":"**Hello** from OMH!"}')
+            route.fulfill(status=200,json={"provider":"openai","model":"test-model","text":reply_text})
     page.route("**/api/chat",handle_chat)
     page.route("**/api/state",lambda route:route.fulfill(status=200,json=async_state))
     page.route("**/api/session",lambda route:route.fulfill(status=200,json={"csrf":"mock-session-token"}))
@@ -97,13 +98,81 @@ def run(page,width):
     page.locator("#message").fill("Say hello")
     page.get_by_role("button",name="Send ↑").click()
     reply = page.locator(".message.assistant > .message-body")
-    expect(reply).to_have_text("Hello from OMH!")
-    download = page.get_by_role("button", name="Download reply", exact=True)
-    expect(download).to_be_visible()
-    with page.expect_download() as saved:
-        download.click()
-    assert saved.value.suggested_filename == "reply.md"
-    assert Path(saved.value.path()).read_text(encoding="utf-8") == "**Hello** from OMH!"
+    expect(reply).to_contain_text("Hello from OMH! 🌌")
+    expect(reply).to_contain_text("print('星')")
+    assistant = page.locator(".message.assistant")
+    footer = assistant.locator(".reply-copy-footer")
+    copy = footer.get_by_role("button", name="Copy reply", exact=True)
+    status = footer.locator(".reply-copy-status")
+    expect(copy).to_be_visible()
+    expect(footer.get_by_role("button")).to_have_count(1)
+    expect(assistant.get_by_role("button", name="Download reply", exact=True)).to_have_count(0)
+    expect(assistant.get_by_role("button", name="Download output-1.py", exact=True)).to_have_count(0)
+    downloads=[]
+    page.on("download",lambda item:downloads.append(item.suggested_filename))
+    # Use an ordinary click and a native paste in this disposable fixture browser.
+    # No clipboard-read permission or app fallback is granted.
+    page.bring_to_front()
+    copy.click()
+    expect(status).to_have_text("Copied.")
+    editor=page.locator("#message")
+    expect(editor).to_have_value("")
+    editor.focus()
+    page.keyboard.press("Control+V")
+    expect(editor).to_have_value(reply_text)
+    editor.fill("")
+    assert downloads==[],"Copy emitted an unexpected download"
+
+    # Seed different synthetic text so an erroneous write of the reply on a
+    # denied click cannot pass by leaving the earlier reply on the clipboard.
+    sentinel="clipboard-denied fixture sentinel"
+    editor.fill(sentinel)
+    editor.focus()
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Control+C")
+    editor.fill("")
+    editor.focus()
+    page.keyboard.press("Control+V")
+    expect(editor).to_have_value(sentinel)
+    editor.fill("")
+
+    # A programmatically invoked button is not a user gesture and cannot copy.
+    copy.evaluate("button=>button.click()")
+    expect(status).to_have_text("Couldn't copy. Select and copy the reply manually.")
+    editor.focus()
+    page.keyboard.press("Control+V")
+    expect(editor).to_have_value(sentinel)
+    editor.fill("")
+
+    copy.click()
+    expect(status).to_have_text("Copied.")
+    editor.fill(sentinel)
+    editor.focus()
+    page.keyboard.press("Control+A")
+    page.keyboard.press("Control+C")
+    editor.fill("")
+    # Force only Chromium clipboard-write denial within this browser context.
+    # The same real button must report failure, not pretend to copy.
+    cdp=page.context.new_cdp_session(page)
+    context_id=cdp.send("Target.getTargetInfo")["targetInfo"]["browserContextId"]
+    cdp.send("Browser.setPermission",{
+        "permission":{"name":"clipboard-write"},"setting":"denied",
+        "origin":page.evaluate("location.origin"),"browserContextId":context_id})
+    try:
+        copy.click()
+        expect(status).to_have_text("Couldn't copy. Select and copy the reply manually.")
+        assert downloads==[],"Denied copy emitted an unexpected download"
+        editor.focus()
+        page.keyboard.press("Control+V")
+        expect(editor).to_have_value(sentinel)  # a denied click cannot replace the sentinel
+        editor.fill("")
+    finally:
+        cdp.send("Browser.resetPermissions",{"browserContextId":context_id})
+        cdp.detach()
+
+    # Fenced code remains part of copied Markdown, not a separate download.
+    expect(footer.get_by_role("button")).to_have_count(1)
+    assert downloads==[],"Reply footer emitted an unexpected download"
     assert "mock-session-token" not in page.locator("body").inner_text()
     page.get_by_role("button",name="+ New").click()
     expect(page.get_by_role("heading",name="What can I help you build?")).to_be_visible()

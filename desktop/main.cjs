@@ -326,6 +326,19 @@ function cameraAllowed(contents,origin){
   !cameraGrant.frame.detached&&cameraGrant.frame.processId===contents.mainFrame.processId&&cameraGrant.frame.routingId===contents.mainFrame.routingId&&
   contents.getURL()===dashboardURL+'/'&&(origin===dashboardURL||origin===dashboardURL+'/'));
 }
+// Only the exact active local workspace's main frame may receive Chromium's
+// sanitized clipboard-write capability. Clipboard reads and all other origins,
+// frames, recovery documents and content types remain on the default deny path.
+function clipboardWriteAllowed(contents,details,origin){
+ const target=windowRef;
+ if(quitting||!runtime||!dashboardURL||!target||target.isDestroyed()||
+    !contents||contents!==target.webContents||contents.isDestroyed())return false;
+ const frame=contents.mainFrame;
+ const workspace=dashboardURL+'/';
+ return Boolean(frame&&!frame.detached&&frame.parent===null&&frame.url===workspace&&
+  contents.getURL()===workspace&&details?.isMainFrame===true&&details.requestingUrl===workspace&&
+  (origin===dashboardURL||origin===workspace));
+}
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
@@ -1025,12 +1038,17 @@ function createWindow({recovery=false}={}){
  });
  windowRef.webContents.on('will-attach-webview',event=>event.preventDefault());
  windowRef.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
+  if(permission==='clipboard-sanitized-write'){
+   callback(clipboardWriteAllowed(contents,details,dashboardURL));
+   return;
+  }
   const allow=permission==='media'&&details.isMainFrame===true&&details.mediaTypes?.length===1&&
    details.mediaTypes[0]==='video'&&cameraAllowed(contents,details.requestingUrl);
   if(allow)cameraGrant=null;
   callback(Boolean(allow));
  });
  windowRef.webContents.session.setPermissionCheckHandler((contents,permission,origin,details)=>
+  permission==='clipboard-sanitized-write'?clipboardWriteAllowed(contents,details,origin):
   permission==='media'&&details.isMainFrame===true&&details.mediaType==='video'&&cameraAllowed(contents,origin));
  windowRef.webContents.on('did-start-navigation',(_event,_url,inPlace,mainFrame)=>{if(mainFrame&&!inPlace)cameraGrant=null;});
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
