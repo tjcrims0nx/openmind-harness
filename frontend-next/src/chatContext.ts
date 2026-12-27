@@ -2,7 +2,7 @@ import {limits,type LocalFile} from './chatFiles';
 export type ChatMessage = {role:'user'|'assistant'; content:string;attachments?:LocalFile[]};
 
 // The dashboard API bounds both message characters and the encoded JSON body.
-export function chatRequest(provider:string, transcript:ChatMessage[]) {
+export function chatRequest(provider:string, transcript:ChatMessage[],model?:string) {
  const maxMessage = 8000;
  const omission = '\n[… middle omitted …]\n';
  const messages = transcript.slice(-16).map(message=>{
@@ -15,7 +15,7 @@ export function chatRequest(provider:string, transcript:ChatMessage[]) {
  const encoder=new TextEncoder();
  while(messages.length){
   const files=messages.flatMap(m=>m.attachments??[]);
-  const body={provider,messages:messages.map(({role,content,attachments})=>({
+  const body={provider,...(model!==undefined?{model}:{}),messages:messages.map(({role,content,attachments})=>({
    role,content,...(attachments?.length?{attachments:attachments.map(({name,type,data})=>({name,type,data}))}:{})
   }))};
   if(messages[0].role==='user' &&

@@ -182,3 +182,15 @@ In a verified Windows/Linux desktop build with a Python sandbox, attach a text o
 Review the script and the selected file in the one-run native prompt. The prompt fingerprints both exact inputs. The sandbox does not receive a path or access to other attachments. Closing the workbench clears the selected input and results; chat checkpoints still do not retain attachment contents.
 
 **Download output text** saves the script’s plain text standard output. For an inline bar chart and a downloadable PNG, print a final line with the prefix `OMH_CHART_V1 ` followed by JSON containing `title`, `labels` and `values` (1–12 corresponding labels and finite numbers). No script-generated HTML, SVG, executable artifacts or filesystem mounts are accepted. The existing run, time and output limits still apply.
+
+### Provider models
+Select a provider, then its model in Chat, or use Settings → Providers. The configured model is preselected. To permit other models on the runtime's credentials, set the provider’s existing model variable with the suffix `_ALLOWLIST` to a comma-separated list of exact IDs, with no spaces (for example `OMH_CHAT_GEMINI_MODEL_ALLOWLIST`). At most 32 additional IDs are accepted. A bad explicit default disables the provider instead of silently selecting another model. Per-provider menu choices stay in this window, not in saved conversations.
+
+**Discover models** checks the existing credential at its fixed provider origin, only when you press it. It reports the intersection of the provider list and locally approved IDs; listing does not guarantee entitlement or availability at send time. Nothing switches automatically after a catalog error. Unsupported providers continue using runtime configuration. No API key or arbitrary destination can be supplied by the browser.
+
+
+**Personal provider connection (native desktop).** In Settings → Providers choose a provider and enter your own key plus its canonical HTTPS chat URI or corresponding API base. Confirm the destination in the native dialog. Keys stay in this desktop session only and are forgotten on reload, quit or **Forget**. Select the personal connection explicitly in Chat. Type a model ID or use **Discover** to list models returned for your key; choosing a model does not send a chat. Unsupported lists still permit manual entry. Listed IDs do not prove entitlement or current service availability.
+
+Ten remote provider routes support personal keys. The native adapter resolves entries against the existing provider-specific routes: arbitrary destinations, redirects, credential sharing between providers, and personal Ollama/network overrides are not supported. No personal credential is sent to the local dashboard or a managed web server. Managed credentials remain server-side and retain their existing model policy; sending in personal mode never falls back to them.
+
+Personal connections do not automatically retry billable chat requests or switch models. HTTP 503 usually means the provider is temporarily unavailable; retry the same model later. HTTP 429 can also reflect exhausted quota. Neither status alone proves the key was rejected.

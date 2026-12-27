@@ -230,6 +230,35 @@ function isWorkspaceSender(event){
   sender.routingId===main.routingId&&sender.parent===null&&
   sender.url===dashboardURL+'/'&&main.url===dashboardURL+'/');
 }
+let personalState=null;
+function clearPersonal(){
+ const old=personalState;personalState=null;old?.session?.expire();
+}
+for(const op of ['info','configure','discover','send','forget','stop']){
+ ipcMain.handle('omh:personal:'+op,async(event,...args)=>{
+  if(!isWorkspaceSender(event)||args.length!==(op==='info'?0:1))throw Error('Workspace access denied.');
+  const target=windowRef,frame=event.senderFrame;
+  if(!personalState)personalState={session:null};
+  const lease=personalState;
+  const m=await import(pathToFileURL(join(runtimeFolder(),'lib','personal-provider-session.mjs')).href);
+  const current=()=>personalState===lease&&windowRef===target&&isWorkspaceSender(event);
+  if(!current())throw Error('Workspace access denied.');
+  if(op==='info')return m.personalProviderInfo();
+  if(!lease.session)lease.session=m.createPersonalSession({
+   isCurrent:current,
+   confirm:async({label,endpoint})=>{
+    if(!current()||!target.isFocused())return false;
+    const result=await dialog.showMessageBox(target,{type:'question',title:'Use personal provider',
+     message:'Use your personal '+label+' key in this window?',
+     detail:'Destination: '+endpoint+'\nDiscover sends your key to this provider. Send shares the conversation and selected attachments with it. Provider charges may apply. The key is forgotten on reload or quit.',
+     buttons:['Cancel','Use personal key'],defaultId:0,cancelId:0,noLink:true});
+    return result.response===1&&current();
+   },
+   emit:value=>{if(current())frame.send('omh:personal:delta',value);}
+  });
+  return lease.session[op](args[0]);
+ });
+}
 function validatedChatCheckpoint(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||
     Object.keys(value).sort().join(',')!=='draft,history,providerId'||
@@ -326,6 +355,19 @@ function cameraAllowed(contents,origin){
   !cameraGrant.frame.detached&&cameraGrant.frame.processId===contents.mainFrame.processId&&cameraGrant.frame.routingId===contents.mainFrame.routingId&&
   contents.getURL()===dashboardURL+'/'&&(origin===dashboardURL||origin===dashboardURL+'/'));
 }
+// Only the exact active local workspace's main frame may receive Chromium's
+// sanitized clipboard-write capability. Clipboard reads and all other origins,
+// frames, recovery documents and content types remain on the default deny path.
+function clipboardWriteAllowed(contents,details,origin){
+ const target=windowRef;
+ if(quitting||!runtime||!dashboardURL||!target||target.isDestroyed()||
+    !contents||contents!==target.webContents||contents.isDestroyed())return false;
+ const frame=contents.mainFrame;
+ const workspace=dashboardURL+'/';
+ return Boolean(frame&&!frame.detached&&frame.parent===null&&frame.url===workspace&&
+  contents.getURL()===workspace&&details?.isMainFrame===true&&details.requestingUrl===workspace&&
+  (origin===dashboardURL||origin===workspace));
+}
 ipcMain.on('omh:chat-checkpoint:read',event=>{
  event.returnValue=isWorkspaceSender(event)?chatCheckpoint:null;
 });
@@ -397,6 +439,7 @@ function startRuntime(){
   // stale loopback port can be reused by an unrelated local process.
   runtime=null;
   dashboardURL=undefined;
+  clearPersonal();
   output.close();
   if(quitting)return;
   if(!ready){showFailure(message);return;}
@@ -434,6 +477,7 @@ function recoverRenderer(contents,details,source){
 // Only the current workspace can initiate recovery, and only once per exit.
 app.on('render-process-gone',(_event,contents,details)=>recoverRenderer(contents,details,'app'));
 function createWindow({recovery=false}={}){
+ clearPersonal();
  windowRef=new BrowserWindow({
   width:1320,height:870,minWidth:390,minHeight:390,
   backgroundColor:'#06051a',title:'OpenMind Harness',
@@ -449,7 +493,7 @@ function createWindow({recovery=false}={}){
  const target=windowRef;
  const crashedContents=target.webContents;
  target.webContents.on('render-process-gone',(_event,details)=>{
-  if(windowRef===target){pythonBroker?.invalidate();}
+  if(windowRef===target){clearPersonal();pythonBroker?.invalidate();}
   recoverRenderer(crashedContents,details,'webContents');
  });
  target.webContents.on('did-fail-load',(_event,code,_description,url,isMainFrame)=>{
@@ -1014,7 +1058,7 @@ function createWindow({recovery=false}={}){
   });
  }
  target.webContents.on('did-start-navigation',details=>{
-  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument){pythonBroker?.invalidate();}
+  if(windowRef===target&&details.isMainFrame&&!details.isSameDocument){clearPersonal();pythonBroker?.invalidate();}
  });
  windowRef.webContents.setWindowOpenHandler(()=>({action:'deny'}));
  windowRef.webContents.on('will-navigate',(event,url)=>{
@@ -1025,14 +1069,19 @@ function createWindow({recovery=false}={}){
  });
  windowRef.webContents.on('will-attach-webview',event=>event.preventDefault());
  windowRef.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>{
+  if(permission==='clipboard-sanitized-write'){
+   callback(clipboardWriteAllowed(contents,details,dashboardURL));
+   return;
+  }
   const allow=permission==='media'&&details.isMainFrame===true&&details.mediaTypes?.length===1&&
    details.mediaTypes[0]==='video'&&cameraAllowed(contents,details.requestingUrl);
   if(allow)cameraGrant=null;
   callback(Boolean(allow));
  });
  windowRef.webContents.session.setPermissionCheckHandler((contents,permission,origin,details)=>
+  permission==='clipboard-sanitized-write'?clipboardWriteAllowed(contents,details,origin):
   permission==='media'&&details.isMainFrame===true&&details.mediaType==='video'&&cameraAllowed(contents,origin));
- windowRef.webContents.on('did-start-navigation',(_event,_url,inPlace,mainFrame)=>{if(mainFrame&&!inPlace)cameraGrant=null;});
+ windowRef.webContents.on('did-start-navigation',(_event,_url,inPlace,mainFrame)=>{if(mainFrame&&!inPlace){clearPersonal();cameraGrant=null;}});
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
  if(recovery){
@@ -1040,7 +1089,7 @@ function createWindow({recovery=false}={}){
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
  )));
- target.on('closed',()=>{if(windowRef===target){pythonBroker?.invalidate();windowRef=null;}});
+ target.on('closed',()=>{if(windowRef===target){clearPersonal();pythonBroker?.invalidate();windowRef=null;}});
 }
 function menu(){
  const template=[
@@ -1061,6 +1110,7 @@ let runtimeShutdown;
 function shutdownRuntime(){
  quitting=true;
  dashboardURL=undefined;
+ clearPersonal();
  if(runtimeShutdown)return runtimeShutdown;
  const child=runtime;
  if(!child)return Promise.resolve(true);
@@ -1097,7 +1147,7 @@ function shutdownRuntime(){
  return runtimeShutdown;
 }
 function stopRuntime(event){
- if(!runtime){quitting=true;dashboardURL=undefined;return;}
+ if(!runtime){quitting=true;dashboardURL=undefined;clearPersonal();return;}
  event.preventDefault();
  if(quitting)return;
  void shutdownRuntime().then(ok=>{

@@ -1,5 +1,7 @@
 """Exercise the user-facing file picker, ZIP inspection and provider submission."""
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from playwright.sync_api import expect
@@ -37,6 +39,17 @@ def exercise_files(page, evidence, provider):
     page.screenshot(path=evidence / "zip-inspection.png")
     dialog.get_by_role("button", name="Attach selected").click()
     expect(page.get_by_role("button", name="Remove selected.md")).to_be_visible()
+    # A separately attached local file keeps its download action and exact bytes.
+    selected_file = page.get_by_role("list", name="Ready to send").get_by_role("button", name="selected.md", exact=True)
+    expect(selected_file).to_have_attribute("title", "Download selected.md")
+    with page.expect_download() as saved:
+        selected_file.click()
+    assert saved.value.suggested_filename == "selected.md"
+    # save_as also works with the installed app's CDP connection.
+    with TemporaryDirectory() as directory:
+        downloaded = Path(directory) / "selected.md"
+        saved.value.save_as(downloaded)
+        assert downloaded.read_bytes() == b"inside the ZIP"
     docx = {"name":"memo.docx","mimeType":"application/octet-stream","buffer":archive({
         "word/document.xml":'<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>Word selection</w:t></w:r></w:p></w:body></w:document>'})}
     xlsx = {"name":"amounts.xlsx","mimeType":"application/octet-stream","buffer":archive({
@@ -52,7 +65,7 @@ def exercise_files(page, evidence, provider):
     provider.release.set()
     page.get_by_role("button", name="Send ↑").click()
     expect(page.locator(".message.assistant")).to_contain_text("First chunk finished", timeout=25000)
-    expect(page.get_by_role("button", name="Download reply")).to_be_visible()
+    expect(page.get_by_role("button", name="Copy reply", exact=True)).to_be_visible()
     page.get_by_role("button", name="+ New").click()
     expect(page.get_by_role("list", name="Sent files")).to_have_count(0)
     provider.release.clear()

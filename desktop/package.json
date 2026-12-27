@@ -101,7 +101,9 @@
           "chat-file-limits.json",
           "chat-stream.mjs",
           "omh-chat.mjs",
-          "provider-config.mjs"
+          "provider-config.mjs",
+          "provider-models.mjs",
+          "personal-provider-session.mjs"
         ]
       }
     ],

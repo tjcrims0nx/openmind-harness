@@ -19,9 +19,9 @@ test('provider metadata exposes no secrets or endpoints',()=>{
  for(const c of result)assert.deepEqual(Object.keys(c).sort(),['available','id','label','model']);
  assert.ok(!JSON.stringify(result).includes(env.OPENAI_API_KEY));
 });
-test('model configuration rejects URL injection and keeps existing fallback',()=>{
+test('model configuration fails closed for an invalid explicit model',()=>{
  const c=configs.find(c=>c.id==='gemini');
- assert.equal(safeModel({OMH_CHAT_GEMINI_MODEL:'https://evil.invalid/?x'},c),c.fallback);
+ assert.equal(safeModel({OMH_CHAT_GEMINI_MODEL:'https://evil.invalid/?x'},c),undefined);
  assert.equal(configured({},c),false);
  assert.equal(configured({GEMINI_API_KEY:''},c),false);
  assert.equal(configured({GEMINI_API_KEY:'test'},c),true);

@@ -10,6 +10,8 @@ import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
 import {PythonAnalysis,canAnalyzeAttachment,pythonAnalysisApi} from './PythonAnalysis';
+import {PersonalProviderSettings,personalProvidersApi,type PersonalProvider,type PersonalSession} from './PersonalProviderSettings';
+import {personalId,validPersonalModel,personalFailure} from './personalProviderValidation';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
@@ -28,7 +30,7 @@ function restoreDesktopChat():DesktopSnapshot|null{
  try{return desktopCheckpoint()?.read()??null;}catch{return null;}
 }
 
-type Provider={id:string;label:string;model:string;available:boolean};
+type Provider={id:string;label:string;model:string;available:boolean;models?:string[];discovery?:boolean};
 const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
@@ -69,6 +71,20 @@ export function App(){
  const [token,setToken]=useState('');
  const [tokenDraft,setTokenDraft]=useState('');
  const [providers,setProviders]=useState<Provider[]>([]);
+ const [models,setModels]=useState<Record<string,string>>({});
+ const personalApi=nativeDesign?personalProvidersApi():undefined;
+ const [personalProviders,setPersonalProviders]=useState<PersonalProvider[]>([]);
+ const [personalSessions,setPersonalSessions]=useState<Record<string,PersonalSession>>({});
+ const [personalWork,setPersonalWork]=useState(false);
+ const personalPending=useRef(false);
+ useEffect(()=>{
+  if(!personalApi)return;
+  let active=true;
+  void personalApi.info().then(list=>{if(active)setPersonalProviders(list);}).catch(()=>{if(active)setPersonalProviders([]);});
+  return ()=>{active=false;};
+ },[personalApi]);
+ const [catalog,setCatalog]=useState<Record<string,{models?:string[];note:string;loading?:boolean}>>({});
+ const catalogWork=useRef(new Map<string,AbortController>());
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
@@ -117,7 +133,54 @@ export function App(){
  const thread=useRef<HTMLElement>(null);
  const followReply=useRef(true);
  const abort=useRef<AbortController|null>(null);
- const selected=providers.find(p=>p.id===providerId&&p.available);
+ const personalSelected=personalProviders.find(p=>personalId(p.id)===providerId);
+ const personalSession=personalSelected?personalSessions[personalSelected.id]:undefined;
+ const managedSelected=providerId.startsWith('personal:')?undefined:providers.find(p=>p.id===providerId&&p.available);
+ const selected=personalSelected?{id:providerId,label:personalSelected.label+' · Personal',model:personalSession?.model??'',available:!!personalSession}:managedSelected;
+ const selectedModel=personalSelected?(personalSession?.model??''):managedSelected?(models[managedSelected.id]??managedSelected.model):'';
+ const modelReady=!personalWork && (personalSelected?!!personalSession&&validPersonalModel(selectedModel,personalSelected.id):!!managedSelected&&!!selectedModel&&(!managedSelected.models||managedSelected.models.includes(selectedModel)));
+ async function configurePersonal(provider:string,endpoint:string,key:string){
+  if(!personalApi||busy||personalPending.current)return false;
+  personalPending.current=true;setPersonalWork(true);
+  try{
+   const connection=await personalApi.configure({provider,endpoint,key});
+   if(typeof connection?.handle!=='string'||!connection.handle)return false;
+   setPersonalSessions(s=>({...s,[provider]:{handle:connection.handle,model:'',models:[]}}));
+   setNotice('Personal key connected. Select a model in Settings.');
+   return true;
+  }catch{return false;}
+  finally{personalPending.current=false;setPersonalWork(false);}
+ }
+ async function discoverPersonal(provider:string){
+  const session=personalSessions[provider];
+  if(!personalApi||!session||busy||personalPending.current)return;
+  personalPending.current=true;setPersonalWork(true);
+  try{
+   const result=await personalApi.discover({provider,handle:session.handle});
+   if(!Array.isArray(result.models)||result.models.some(id=>typeof id!=='string'||!validPersonalModel(id,provider)))throw Error();
+   const listed=[...new Set(result.models)];
+   setPersonalSessions(s=>s[provider]?.handle===session.handle?{...s,[provider]:{...s[provider],models:listed,partial:result.partial,note:listed.length?'Listed by provider'+(result.partial?' (partial list).':'.')+' Select a listed model or enter another exact ID.':'No models listed. Your selection is unchanged.'}}:s);
+  }catch(error){setPersonalSessions(s=>s[provider]?.handle===session.handle?{...s,[provider]:{...s[provider],models:[],note:personalFailure(error,true)}}:s);}
+  finally{personalPending.current=false;setPersonalWork(false);}
+ }
+ async function forgetPersonal(provider:string){
+  const session=personalSessions[provider];
+  if(!personalApi||!session||busy||personalPending.current)return false;
+  personalPending.current=true;setPersonalWork(true);
+  // Suspend sending before requesting removal. Never fall back to runtime credentials.
+  let forgotten=false;
+  try{forgotten=await personalApi.forget({provider,handle:session.handle});return forgotten;}
+  catch{return false;}
+  finally{
+   setPersonalSessions(s=>{const next={...s};delete next[provider];return next;});
+   if(providerId===personalId(provider))setNotice(forgotten?'Personal key forgotten. Reconnect in Settings to continue.':'Personal connection suspended. Restart the app before reconnecting.');
+   personalPending.current=false;setPersonalWork(false);
+  }
+ }
+ function choosePersonalModel(provider:string,model:string){
+  if(busy||personalPending.current)return;
+  setPersonalSessions(s=>s[provider]?{...s,[provider]:{...s[provider],model}}:s);
+ }
 
  const api=useCallback(async (method:'GET'|'POST',body?:unknown,signal?:AbortSignal,update?:(text:string)=>void)=>{
   const headers:Record<string,string>={};
@@ -128,7 +191,7 @@ export function App(){
   }
   if(method==='POST'){
    headers['Content-Type']='application/json';
-   if((body as ReturnType<typeof chatRequest>)?.messages.some(m=>'attachments' in m))headers['X-OMH-Attachments']='1';
+   if((body as ReturnType<typeof chatRequest>)?.messages?.some(m=>'attachments' in m))headers['X-OMH-Attachments']='1';
    if(local){
     const session=await fetch('/api/session',{signal});
     if(!session.ok)throw new Error('Local session is not available.');
@@ -144,8 +207,31 @@ export function App(){
   return data;
  },[local,token]);
 
+ // Only a user gesture reaches the upstream model list. Opening Settings is local.
+ async function discoverModels(p:Provider){
+  if(!local||!p.available||!p.discovery)return;
+  catalogWork.current.get(p.id)?.abort();
+  const ctl=new AbortController();catalogWork.current.set(p.id,ctl);
+  setCatalog(s=>({...s,[p.id]:{loading:true,note:'Checking this provider…'}}));
+  try{
+   const data=await api('POST',{operation:'discover-models',provider:p.id},ctl.signal);
+   if(ctl.signal.aborted)return;
+   if(!Array.isArray(data.models)||data.models.some(id=>typeof id!=='string'||!p.models?.includes(id)))throw Error();
+   const ids=data.models as string[];
+   setCatalog(s=>({...s,[p.id]:{models:ids,note:ids.length?
+     'Listed by provider: '+ids.join(', ')+(data.partial?' (partial list).':'.'):
+     'No approved models appeared in the returned list. Your selection is unchanged.'}}));
+  }catch(err){if(!ctl.signal.aborted)setCatalog(s=>({...s,[p.id]:{note:err instanceof Error&&err.message.endsWith('Your selection has not changed.')?err.message:'Model list unavailable. Your selection is unchanged.'}}));}
+  finally{if(catalogWork.current.get(p.id)===ctl)catalogWork.current.delete(p.id);}
+ }
+ function chooseModel(p:Provider,id:string){
+  if(busy||!p.models?.includes(id))return;
+  setModels(s=>({...s,[p.id]:id}));
+ }
  const providerLookup=useRef<AbortController|null>(null);
  const refreshProviders=useCallback(async()=>{
+  for(const ctl of catalogWork.current.values())ctl.abort();
+  catalogWork.current.clear();setCatalog({});
   providerLookup.current?.abort();
   const lookup=new AbortController();
   providerLookup.current=lookup;
@@ -156,8 +242,8 @@ export function App(){
    const list=data.providers as Provider[];
    setProviders(list);
    const first=list.find(p=>p.available);
-   setProviderId(current=>list.some(p=>p.id===current&&p.available)?current:'');
-   setNotice(first?'Providers ready. Select the model you want to use.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
+   setProviderId(current=>current.startsWith('personal:')||list.some(p=>p.id===current&&p.available)?current:'');
+   setNotice(personalApi?'Select a personal or runtime-managed provider in Settings.':first?'Providers ready. Select the model you want to use.':'Set OMH_OLLAMA_MODEL for local chat, or configure a provider API key.');
    if(first)setShowConnect(false);
   }catch(error){
    if(lookup.signal.aborted)return;
@@ -167,10 +253,10 @@ export function App(){
    setNotice(message);
    if(!local)setShowConnect(true);
   }
- },[api,local]);
+ },[api,local,personalApi]);
  useEffect(()=>{
   void refreshProviders();
-  return ()=>providerLookup.current?.abort();
+  return ()=>{providerLookup.current?.abort();for(const ctl of catalogWork.current.values())ctl.abort();};
  },[refreshProviders]);
  useLayoutEffect(()=>{
   const log=thread.current;
@@ -181,7 +267,7 @@ export function App(){
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
-  if((!content&&!files.length)||!selected||busy||readingFiles)return;
+  if((!content&&!files.length)||!selected||!modelReady||busy||readingFiles||personalPending.current)return;
   followReply.current=true;
   const requestedProvider=selected.id;
   // Retain file contents in bounded conversation memory. Disk checkpoints keep names only.
@@ -206,14 +292,32 @@ export function App(){
   const controller=new AbortController();abort.current=controller;
   let partialText='';
   try{
-   const result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete)),controller.signal,text=>{
+   const update=(text:string)=>{
+    if(controller.signal.aborted)return;
     partialText=text;
     if(nativeDesign&&text.trim())setWaitingForReply(false);
     setHistory([...input,{role:'assistant' as const,content:text}]);
-   });
+   };
+   let result:Record<string,unknown>;
+   if(personalSelected){
+    if(!personalApi||!personalSession)throw Error('Personal connection expired. Reconnect in Settings.');
+    const request=chatRequest(personalSelected.id,input.filter(message=>!message.incomplete),selectedModel);
+    const connection={provider:personalSelected.id,handle:personalSession.handle};
+    const off=personalApi.onDelta(event=>{if(event.handle===connection.handle)update(event.text);});
+    const stop=()=>{void personalApi.stop(connection).catch(()=>{});};
+    controller.signal.addEventListener('abort',stop,{once:true});
+    try{
+     controller.signal.throwIfAborted();
+     result=await personalApi.send({...connection,model:selectedModel,messages:request.messages});
+     controller.signal.throwIfAborted();
+    }finally{controller.signal.removeEventListener('abort',stop);off();}
+    if(result.model!==selectedModel)throw Error('Personal reply model could not be verified.');
+   }else{
+    result=await api('POST',chatRequest(requestedProvider,input.filter(message=>!message.incomplete),local&&managedSelected?.models?selectedModel:undefined),controller.signal,update);
+   }
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
    setHistory([...input,{role:'assistant' as const,content:result.text}]);
-   setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
+   setNotice('Response from '+selected.label+' · '+(personalSelected?'Requested model: ':'')+(typeof result.model==='string'?result.model:selectedModel));
   }catch(error){
    if(partialText && !controller.signal.aborted){
     setHistory([...prior,{...user,incomplete:true},
@@ -222,7 +326,7 @@ export function App(){
     setHistory(history);
    }
    setDraft(current=>current || content);setFiles(files);
-   setNotice(controller.signal.aborted?'Reply stopped.':error instanceof Error?error.message:'Request failed.');
+   setNotice(controller.signal.aborted?'Reply stopped.':personalSelected?personalFailure(error):error instanceof Error?error.message:'Request failed.');
   }finally{setBusy(false);if(nativeDesign)setWaitingForReply(false);abort.current=null;}
  }
 
@@ -256,8 +360,10 @@ export function App(){
   }catch{setPrivacyError(true);return false;}
  }
  function changeProvider(id:string){
-  if(privacy?.enabled&&!applyPrivacy('new'))return;
-  resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');
+  if(personalPending.current)return false;
+  if(id===providerId)return true;
+  if(privacy?.enabled&&!applyPrivacy('new'))return false;
+  resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');return true;
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
@@ -266,7 +372,7 @@ export function App(){
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
  }
- function closeNativeSettings(){setAnalysisInput(undefined);setShowSettings(false);}
+ function closeNativeSettings(){if(personalPending.current)return;setAnalysisInput(undefined);setShowSettings(false);}
  function openSettings(){
   setAnalysisInput(undefined);
   setPrivacy(desktopCheckpoint()?.privacy()??null);
@@ -277,10 +383,10 @@ export function App(){
   openSettings();setAnalysisInput(file);
  }
  const offerAnalysis=nativeDesign&&pythonAnalysis?analyzeAttachment:undefined;
- function selectView(next:(typeof MENU)[number]){if(nativeDesign)closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function selectView(next:(typeof MENU)[number]){if(personalPending.current)return;if(nativeDesign)closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
  const settingsControls=<>
-      <p>Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.</p>
+      <p>{personalApi?'Choose your own session API key, or use a runtime-managed connection. Runtime keys remain private and unchanged.':'Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.'}</p>
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
        <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
@@ -302,8 +408,18 @@ export function App(){
        {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
       </section>}
       <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
-      {providers.length===0?<p>No providers loaded yet. Connect to load your configured models.</p>:<ul className="settings-providers">
-        {providers.map(p=><li key={p.id}><strong>{p.label}</strong><span>{p.model}</span><em>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Needs API key'}</em></li>)}
+      {personalApi&&<PersonalProviderSettings providers={personalProviders} sessions={personalSessions} busy={busy||personalWork} selected={providerId}
+       onConfigure={configurePersonal} onDiscover={discoverPersonal} onForget={forgetPersonal} onModel={choosePersonalModel} onChoose={id=>{if(changeProvider(personalId(id))){setView('Chat');closeNativeSettings();}}}/>}
+      {personalApi&&<><h4>Runtime-managed providers</h4><p>These keys are configured outside the app. Personal keys cannot replace them.</p><button type="button" disabled={busy||personalWork} onClick={()=>void refreshProviders()}>Refresh runtime providers</button></>}
+      {providers.length===0?<p>No runtime providers loaded yet.</p>:<ul className="provider-model-settings">
+        {providers.map(p=><li key={p.id}><strong>{p.label}</strong>{local&&p.models?.length?
+          <label>Model for {p.label}<select value={models[p.id]??p.model} disabled={busy||!p.available} onChange={e=>chooseModel(p,e.target.value)}>
+           {models[p.id]&&!p.models.includes(models[p.id])&&<option value={models[p.id]} disabled>Selection no longer approved</option>}
+           {p.models.map(id=><option key={id} value={id}>{id}{id===p.model?' (configured)':''}</option>)}</select></label>:
+          <small>Model: {p.model||'Not configured'}</small>}
+         <small>{p.available?'Configured':p.id==='ollama'?'Set OMH_OLLAMA_MODEL':'Check runtime key and model configuration'}</small>
+         {local&&p.discovery&&p.available?<button type="button" disabled={busy||catalog[p.id]?.loading} onClick={()=>void discoverModels(p)}>Discover models for {p.label}</button>:null}
+         <small role="status">{catalog[p.id]?.note??(local&&p.discovery&&p.available?'Checks approved models with this provider. No chat is sent.':'Using runtime configuration.')}</small></li>)}
       </ul>}
       </section>
       {!local&&<><h3>Access token</h3><p>{token?'A dashboard access token is set for this tab.':'No dashboard access token set for this tab.'}</p>
@@ -326,14 +442,14 @@ export function App(){
     <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"><path d="M4 7h16M4 12h16M4 17h16"/></svg>:'☰'}</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{nativeSettings?'Settings':view}</span>
-   </div><div className="header-right"><span className="status"><span className={'small-dot'+(selected?' connected':'')}/>{selected?'Model ready':'Not connected'}</span>
+   </div><div className="header-right"><span className="status"><span className={'small-dot'+(modelReady?' connected':'')}/>{modelReady?'Model ready':'Not connected'}</span>
    <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings" aria-current={nativeSettings?'page':undefined}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
-   <button onClick={()=>{setShowConnect(true);setTokenDraft('');}} className="settings-button">Connect</button></div></header>
+   <button onClick={()=>{if(personalApi)openSettings();else{setShowConnect(true);setTokenDraft('');}}} className="settings-button">{personalApi?'Providers':'Connect'}</button></div></header>
    {nativeSettings?<main className="web-settings native-settings" aria-labelledby="native-settings-title">
     <div className="web-settings-inner">
      <div className="web-settings-heading">
       <div><span className="eyebrow">WORKSPACE</span><h1 id="native-settings-title" ref={nativeSettingsHeading} tabIndex={-1}>Settings</h1></div>
-      <button type="button" aria-label="Close" onClick={closeNativeSettings}>Back to {view.toLowerCase()}</button>
+      <button type="button" aria-label="Close" disabled={personalWork} onClick={closeNativeSettings}>Back to {view.toLowerCase()}</button>
      </div>
      {settingsControls}
      {pythonAnalysis&&<PythonAnalysis api={pythonAnalysis} attachment={analysisInput} clearAttachment={()=>setAnalysisInput(undefined)}/>}
@@ -347,17 +463,26 @@ export function App(){
       <p>Manage the local read-only evidence bridge in Plugins. Existing approvals still apply.</p>
       <button type="button" onClick={()=>selectView('Plugins')}>Open MCP in Plugins</button>
      </section>
-     <button type="button" className="primary" onClick={closeNativeSettings}>Done</button>
+     <button type="button" className="primary" disabled={personalWork} onClick={closeNativeSettings}>Done</button>
     </div>
    </main>:view==='Chat'?<main className="chat-layout">
     <div className="chat-top">
      <div>{!nativeDesign&&<span className="eyebrow">UNIVERSAL AI WORKSPACE</span>}<h1>Chat</h1></div>
-     <div className="model-controls"><label className={nativeDesign?'sr-only':undefined} htmlFor="chat-provider">Model</label>
-       <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
+     <div className="model-controls"><label className={nativeDesign?'sr-only':undefined} htmlFor="chat-provider">Provider</label>
+       <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy||personalWork}>
         <option value="">Choose a provider</option>
-        {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
+        {providers.map(p=><option key={p.id} value={p.id} disabled={!p.available}>{p.label}{personalApi?' · Runtime':''}{!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
+        {personalProviders.map(p=><option key={personalId(p.id)} value={personalId(p.id)} disabled={!personalSessions[p.id]}>{p.label} · Personal{!personalSessions[p.id]?' · Settings':''}</option>)}
+        {providerId.startsWith('personal:')&&!personalSelected&&<option value={providerId} disabled>Personal connection unavailable · Settings</option>}
        </select>
-       <button onClick={newChat} disabled={busy} title="New chat">+ New</button>
+       {local&&managedSelected?.models?.length?<label className="chat-model-label">Model<select id="chat-model" value={selectedModel} disabled={busy||personalWork} onChange={e=>chooseModel(managedSelected,e.target.value)}>
+        {!modelReady&&<option value={selectedModel} disabled>Select an approved model</option>}
+        {managedSelected.models.map(id=><option key={id} value={id}>{id}</option>)}</select></label>:null}
+       {personalSelected&&personalSession&&<label className="chat-model-label">Model<select id="chat-model" value={selectedModel} disabled={busy||personalWork} onChange={e=>choosePersonalModel(personalSelected.id,e.target.value)}>
+        {!personalSession.models.includes(selectedModel)&&<option value={selectedModel}>{validPersonalModel(selectedModel,personalSelected.id)?selectedModel:'Choose model in Settings'}</option>}
+        {personalSession.models.map(id=><option key={id} value={id}>{id}</option>)}
+       </select></label>}
+       <button onClick={newChat} disabled={busy||personalWork} title="New chat">+ New</button>
      </div>
     </div>
     <section className="conversation" ref={thread} onScroll={event=>{
@@ -396,11 +521,11 @@ export function App(){
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/><span>{nativeDesign?(selected?.label??'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
+       <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/><span>{nativeDesign?(selected?[selected.label,selectedModel].join(' · '):'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!selected||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
+       <button type="submit" disabled={!modelReady||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
-     <div className="privacy-note">Keys stay on your server. Messages are sent only to the provider you select.</div>
+     <div className="privacy-note">{personalApi?'Personal keys are session-only. Runtime keys remain private. Messages are sent only to your selected provider.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>

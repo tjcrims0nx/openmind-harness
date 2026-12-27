@@ -201,7 +201,7 @@ export async function createDashboardServer(state,{discoveryToken=process.env.OM
        json(data){response.setHeader('Content-Type','application/json; charset=utf-8');response.end(JSON.stringify(data));return this;}
       };
       return handleChat({method:request.method,headers:request.headers,body},adapter,{
-       streamResponse:response,systemPrompt,env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
+       desktopModels:true,streamResponse:response,systemPrompt,env:chatEnv,fetcher:chatFetcher,endpoints:chatEndpoints,accessCheck:()=>({ok:true,status:200})
       });
     }
     if(request.method==='POST'&&request.url==='/api/analysis'){
