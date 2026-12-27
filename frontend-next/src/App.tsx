@@ -4,6 +4,8 @@ import {Renderer} from '@openuidev/react-lang';
 import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
+import {modelReceipt} from '../../lib/render-models.mjs';
+import {ProviderModels} from './ProviderModels';
 import {RuntimeView} from './RuntimeView';
 import {ChatOrb} from './ComposerOrb';
 import {FileTools,FileChips} from './FileTools';
@@ -73,12 +75,17 @@ export function App(){
  const [token,setToken]=useState('');
  const [tokenDraft,setTokenDraft]=useState('');
  const [keyProvider,setKeyProvider]=useState('');
+ const [modelOptions,setModelOptions]=useState<Record<string,{ids:string[];discover:boolean}>>({});
+ const [namedDraft,setNamedDraft]=useState('');
+ const [activeModel,setActiveModel]=useState('');
+ const sharedAutoSelected=useRef(false);
  const [byokProvider,setByokProvider]=useState('');
  const [approvedOrigins,setApprovedOrigins]=useState<string[]>([]);
  const [customConfig,setCustomConfig]=useState<(CustomProviderConfig&{protocol:CustomProtocol})|null>(null);
  const [protocolDraft,setProtocolDraft]=useState<CustomProtocol>('openai');
  const [anthropicModels,setAnthropicModels]=useState<string[]>([]);
  const [endpointDraft,setEndpointDraft]=useState('');
+ const discoveredCustom=useRef(false);
  const [modelDraft,setModelDraft]=useState('');
  const [customConsent,setCustomConsent]=useState(false);
  const [customKeyDraft,setCustomKeyDraft]=useState('');
@@ -138,6 +145,10 @@ export function App(){
  const followReply=useRef(true);
  const abort=useRef<AbortController|null>(null);
  const customReady=publicByok&&customConfig!==null&&(customConfig.protocol==='anthropic'?customConfig.endpoint===ANTHROPIC_ENDPOINT&&anthropicModels.includes(customConfig.model):approvedOrigins.includes(new URL(customConfig.endpoint).origin));
+ const draftProvider=providers.find(p=>p.id===keyProvider);
+ const allowedDraft=modelOptions[keyProvider]?.ids??(draftProvider?[draftProvider.model]:[]);
+ const draftChoice=namedDraft||draftProvider?.model||'';
+ const editingKey=tokenDraft.trim()||(keyProvider===byokProvider?token:'');
  const isCustom=publicByok&&providerId===customId;
  const selected=isCustom?(customReady?{id:customId,label:customConfig!.protocol==='anthropic'?'Anthropic · via Render':'Custom (OpenAI-compatible)',model:customConfig!.model,available:true}:undefined):providers.find(p=>p.id===providerId&&(publicByok?(p.id===sharedGemini?p.available:p.id===byokProvider&&Boolean(token)):p.available));
 
@@ -180,10 +191,16 @@ export function App(){
    if(publicByok){
     setApprovedOrigins(Array.isArray(data.customOrigins)?data.customOrigins.filter((v):v is string=>typeof v==='string'):[]);
     setAnthropicModels(Array.isArray(data.customAnthropicModels)?data.customAnthropicModels.filter((v):v is string=>typeof v==='string'&&validAnthropicModel(v)):[]);
+    const options:Record<string,{ids:string[];discover:boolean}>={};
+    for(const p of list.filter(p=>p.id!==sharedGemini)){
+     const entry=(data.modelOptions as Record<string,{ids?:unknown;discover?:unknown}>|undefined)?.[p.id];
+     options[p.id]={ids:Array.isArray(entry?.ids)?entry.ids.filter((m):m is string=>typeof m==='string'&&validCustomModel(m)):[p.model],discover:entry?.discover===true};
+    }
+    setModelOptions(options);
     const keyOptions=list.filter(p=>p.id!==sharedGemini);
     const hosted=list.find(p=>p.id===sharedGemini&&p.available);
     setKeyProvider(current=>keyOptions.some(p=>p.id===current)?current:keyOptions[0]?.id??'');
-    if(hosted)setProviderId(current=>current||hosted.id);
+    if(hosted&&!sharedAutoSelected.current){sharedAutoSelected.current=true;setProviderId(current=>current||hosted.id);}
     setNotice(token?'Provider key set for this tab.':hosted?'':'Connect with your own provider key to start chatting.');
     return;
    }
@@ -194,7 +211,7 @@ export function App(){
   }catch(error){
    if(lookup.signal.aborted)return;
    // Suspend sending until discovery succeeds. Keep the selection for a retry.
-   setProviders([]);setApprovedOrigins([]);setAnthropicModels([]);
+   setProviders([]);setModelOptions({});setApprovedOrigins([]);setAnthropicModels([]);
    const message=error instanceof Error?error.message:'Connection failed';
    setNotice(message);
    if(!local)setShowConnect(true);
@@ -220,6 +237,7 @@ export function App(){
   if(isCustom&&files.length){setFileError('Remove attachments before sending text to a custom endpoint.');return;}
   followReply.current=true;
   const requestedProvider=selected.id;
+  const requestedModel=publicByok&&requestedProvider===byokProvider&&activeModel?activeModel:selected.model;
   let held=files.reduce((n,f)=>n+Math.max(f.original.size,f.size),0),heldCount=files.length;
   const prior=history.slice();
   for(let i=prior.length-1;i>=0;i--){
@@ -251,10 +269,10 @@ export function App(){
     ?customConfig.protocol==='anthropic'
      ?await api('POST',{provider:ANTHROPIC_PROVIDER,model:customConfig.model,messages:request.messages},controller.signal,update,customConfig.key)
      :await sendCustomChat(customConfig,request.messages,approvedOrigins,controller.signal)
-    :await api('POST',request,controller.signal,update);
+    :await api('POST',publicByok&&requestedProvider===byokProvider&&activeModel?{...request,model:requestedModel}:request,controller.signal,update);
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
    setHistory([...input,{role:'assistant' as const,content:result.text}]);
-   setNotice('Response from '+selected.label+' · '+(typeof result.model==='string'?result.model:selected.model));
+   setNotice('Response from '+selected.label+' · '+modelReceipt(result.model,requestedModel));
   }catch(error){
    if(partialText && !controller.signal.aborted){
     setHistory([...prior,{role:'user' as const,content:content||'[Attachment send incomplete]',incomplete:true},
@@ -272,12 +290,12 @@ export function App(){
  }
 
  function connectWorkspace(){
-  const nextToken=tokenDraft.trim();
+  const nextToken=publicByok?editingKey:tokenDraft.trim();
   if(publicByok){
-   if(!keyProvider||!/^[!-~]{8,512}$/.test(nextToken))return;
+   if(!keyProvider||!validBearer(nextToken)||!allowedDraft.includes(draftChoice))return;
    setCustomConfig(null);
-   if(byokProvider!==keyProvider||token!==nextToken){setHistory([]);setDraft('');resetFiles();}
-   setByokProvider(keyProvider);
+   if(byokProvider!==keyProvider||token!==nextToken||activeModel!==draftChoice){setHistory([]);setDraft('');resetFiles();}
+   setActiveModel(draftChoice);setByokProvider(keyProvider);
    setProviderId(keyProvider);
    setToken(nextToken);
    setTokenDraft('');
@@ -296,10 +314,12 @@ export function App(){
  }
 
  function openCustomEditor(){
+  discoveredCustom.current=false;
   setProtocolDraft(customConfig?.protocol??'openai');setEndpointDraft(customConfig?.endpoint??'');setModelDraft(customConfig?.model??'');setCustomKeyDraft('');
   setCustomConsent(false);setShowCustomEditor(true);
  }
  function changeCustomProtocol(protocol:CustomProtocol){
+  discoveredCustom.current=false;
   setProtocolDraft(protocol);setEndpointDraft(protocol==='anthropic'?ANTHROPIC_ENDPOINT:'https://api.openai.com/v1');
   setModelDraft(protocol==='anthropic'?(anthropicModels[0]??''):'');setCustomKeyDraft('');setCustomConsent(false);
  }
@@ -308,7 +328,7 @@ export function App(){
   event.preventDefault();
   if(busy||!configuredEndpoint||!validDraftModel||!validBearer(customKeyDraft.trim())||!customConsent)return;
   setHistory([]);setDraft('');resetFiles();
-  setToken('');setByokProvider('');setCustomConfig({protocol:protocolDraft,endpoint:configuredEndpoint,model:modelDraft.trim(),key:customKeyDraft.trim()});setProviderId(customId);
+  setToken('');setActiveModel('');setNamedDraft('');setByokProvider('');setCustomConfig({protocol:protocolDraft,endpoint:configuredEndpoint,model:modelDraft.trim(),key:customKeyDraft.trim()});setProviderId(customId);
   closeCustomEditor();setNotice('Custom provider set for this tab.');setSettingsNotice('Custom provider selected. No request sent yet.');
  }
 
@@ -346,6 +366,7 @@ export function App(){
   if(publicByok){
    if(!publicSettings)previousChatScroll.current=thread.current?.scrollTop??null;
    setTokenDraft('');
+   setNamedDraft(activeModel);
    setKeyProvider(current=>byokProvider||current||providers.find(p=>p.id!==sharedGemini)?.id||'');
    setSettingsNotice('');
    setConfirmClearChat(false);
@@ -389,19 +410,21 @@ export function App(){
       {providers.some(p=>p.id===sharedGemini&&p.available)&&
        (providerId===sharedGemini?<span className="web-provider-status">Shared Gemini selected</span>:
         <button type="button" disabled={busy} onClick={()=>{changeProvider(sharedGemini);setSettingsNotice('Shared Gemini selected.');}}>Use shared Gemini</button>)}
+      {providers.some(p=>p.id===sharedGemini&&p.available)&&<p>Shared model: <strong>{providers.find(p=>p.id===sharedGemini)?.model}</strong> (set by the host)</p>}
       <form className="web-provider-form" aria-label="Personal provider" onSubmit={event=>{event.preventDefault();if(!busy)connectWorkspace();}}>
        <label htmlFor="web-key-provider">Provider</label>
-       <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setTokenDraft('');setCustomConsent(false);setSettingsNotice('');}}>
+       <select id="web-key-provider" value={keyProvider} disabled={busy} onChange={e=>{setKeyProvider(e.target.value);setNamedDraft(e.target.value===byokProvider?activeModel:'');setTokenDraft('');setCustomConsent(false);setSettingsNotice('');}}>
         {providers.filter(p=>p.id!==sharedGemini).map(p=><option key={p.id} value={p.id}>{p.label}</option>)}
        </select>
        <label htmlFor="web-provider-key">Provider API key</label>
        <input id="web-provider-key" type="password" autoComplete="off" autoCapitalize="none" spellCheck={false}
-        maxLength={512} disabled={busy} value={tokenDraft} onChange={e=>setTokenDraft(e.target.value)} placeholder="Paste your provider key"/>
+        maxLength={512} disabled={busy} value={tokenDraft} onChange={e=>{setTokenDraft(e.target.value);setNamedDraft('');}} placeholder={keyProvider===byokProvider&&token?'Using the key saved in this tab':'Paste your provider key'}/>
+       {draftProvider&&<ProviderModels provider={keyProvider} label={draftProvider.label} keyValue={editingKey} allowed={allowedDraft} discover={modelOptions[keyProvider]?.discover===true} value={draftChoice} onChange={setNamedDraft} disabled={busy}/>}
        <div className="web-setting-actions">
-        <button className="primary" type="submit" disabled={busy||!keyProvider||!validBearer(tokenDraft.trim())}>Use provider</button>
+        <button className="primary" type="submit" disabled={busy||!keyProvider||!validBearer(editingKey)||!allowedDraft.includes(draftChoice)}>Use provider</button>
         {(token||customConfig)&&<button type="button" disabled={busy} onClick={()=>{
-         if(providerId===byokProvider||isCustom)changeProvider(providers.some(p=>p.id===sharedGemini&&p.available)?sharedGemini:'');
-         setToken('');setTokenDraft('');setByokProvider('');setCustomConfig(null);setCustomConsent(false);setSettingsNotice('Personal provider key removed.');
+         if(providerId===byokProvider||isCustom)changeProvider('');
+         setToken('');setTokenDraft('');setActiveModel('');setNamedDraft('');setByokProvider('');setCustomConfig(null);setCustomConsent(false);setSettingsNotice('Personal provider key removed.');
         }}>Forget personal key</button>}
        </div>
       </form>
@@ -426,6 +449,7 @@ export function App(){
     <div className="chat-top">
      <div>{!publicByok&&<span className="eyebrow">{renderDemo?'OPENUI CHAT DEMO':'UNIVERSAL AI WORKSPACE'}</span>}<h1>Chat</h1></div>
      <div className="model-controls"><label className={publicByok?'sr-only':undefined} htmlFor="chat-provider">Model</label>
+       {publicByok&&selected&&<small className="active-web-model" aria-label="Active model">{isCustom||providerId===sharedGemini?selected.model:activeModel||selected.model}</small>}
        <select id="chat-provider" value={providerId} onChange={e=>changeProvider(e.target.value)} disabled={busy}>
         <option value="">Choose a provider</option>
         {providers.map(p=><option key={p.id} value={p.id} disabled={publicByok?p.id!==sharedGemini&&p.id!==byokProvider:!p.available}>{publicByok&&p.id===sharedGemini?'Gemini · shared':p.label}{!publicByok&&!p.available?(p.id==='ollama'?' · configure local model':' · configure key'):''}</option>)}
@@ -491,17 +515,18 @@ export function App(){
     </select>
     <p>{protocolDraft==='anthropic'?'Official Claude Messages API only. Requests use the existing Render adapter; use a limited-scope personal key.':'OpenAI-compatible text chat. Use a limited-scope personal key. '+(approvedOrigins.length?'Approved API origins: '+approvedOrigins.join(', '):'This preview has no approved custom API origins yet. Your endpoint requires host approval.')}</p>
     <label htmlFor="custom-endpoint">HTTPS endpoint URL</label>
-    <input id="custom-endpoint" type="url" inputMode="url" autoComplete="off" maxLength={500} disabled={busy} value={endpointDraft} onChange={e=>{setEndpointDraft(e.target.value);setCustomConsent(false);}} placeholder={protocolDraft==='anthropic'?ANTHROPIC_ENDPOINT:"https://provider.example.com/v1"}/>
+    <input id="custom-endpoint" type="url" inputMode="url" autoComplete="off" maxLength={500} disabled={busy} value={endpointDraft} onChange={e=>{setEndpointDraft(e.target.value);setCustomKeyDraft('');setModelDraft('');setCustomConsent(false);}} placeholder={protocolDraft==='anthropic'?ANTHROPIC_ENDPOINT:"https://provider.example.com/v1"}/>
     <label htmlFor="custom-model">Model ID</label>
-    {protocolDraft==='anthropic'?<select id="custom-model" disabled={busy} value={modelDraft} onChange={e=>{setModelDraft(e.target.value);setCustomConsent(false);}}>
+    {protocolDraft==='anthropic'?<select id="custom-model" disabled={busy} value={modelDraft} onChange={e=>{discoveredCustom.current=false;setModelDraft(e.target.value);setCustomConsent(false);}}>
      <option value="">Choose a Claude model</option>
      {anthropicModels.map(model=><option key={model} value={model}>{model} (legacy)</option>)}
-    </select>:<input id="custom-model" autoComplete="off" spellCheck={false} maxLength={160} disabled={busy} value={modelDraft} onChange={e=>{setModelDraft(e.target.value);setCustomConsent(false);}} placeholder="Provider model ID"/>}
+    </select>:<input id="custom-model" autoComplete="off" spellCheck={false} maxLength={160} disabled={busy} value={modelDraft} onChange={e=>{discoveredCustom.current=false;setModelDraft(e.target.value);setCustomConsent(false);}} placeholder="Provider model ID"/>}
     <label htmlFor="custom-key">{protocolDraft==='anthropic'?'Anthropic API key':'Bearer API key'}</label>
-    <input id="custom-key" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={512} disabled={busy} value={customKeyDraft} onChange={e=>{setCustomKeyDraft(e.target.value);setCustomConsent(false);}} placeholder="Paste your provider key"/>
+    <input id="custom-key" type="password" autoComplete="off" spellCheck={false} autoCapitalize="none" maxLength={512} disabled={busy} value={customKeyDraft} onChange={e=>{if(discoveredCustom.current){setModelDraft('');discoveredCustom.current=false;}setCustomKeyDraft(e.target.value);setCustomConsent(false);}} placeholder="Paste your provider key"/>
+    {configuredEndpoint&&<ProviderModels provider={protocolDraft==='anthropic'?ANTHROPIC_PROVIDER:'custom'} label={protocolDraft==='anthropic'?'Anthropic':'your custom provider'} custom={protocolDraft==='openai'} endpoint={protocolDraft==='openai'?configuredEndpoint:undefined} origins={approvedOrigins} keyValue={customKeyDraft.trim()} discover value={modelDraft} restrict={protocolDraft==='anthropic'?anthropicModels:undefined} disabled={busy} onChange={id=>{if(protocolDraft!=='anthropic'||anthropicModels.includes(id)){discoveredCustom.current=true;setModelDraft(id);setCustomConsent(false);}}} />}
     {endpointDraft&&!configuredEndpoint&&<p role="status">{protocolDraft==='anthropic'?'Enter the official Anthropic HTTPS Messages endpoint.':'Enter an approved public HTTPS origin and canonical API path.'}</p>}
     {configuredEndpoint&&<p>{protocolDraft==='anthropic'?'Send requests via Render to '+configuredEndpoint+'. Harness does not save your key.':'Send requests directly to '+configuredEndpoint+'. Your provider must allow browser access (CORS).'}</p>}
-    <label htmlFor="custom-consent" className="custom-provider-consent"><input id="custom-consent" type="checkbox" disabled={busy||!configuredEndpoint} checked={customConsent} onChange={e=>setCustomConsent(e.target.checked)}/> {protocolDraft==='anthropic'?'I authorize sending my chat text and personal key through Render over HTTPS to the official Anthropic Messages API only when I press Send. Harness does not save the key. Provider charges may apply.':'I authorize sending chat text and my Bearer key directly to this endpoint only when I press Send. Provider charges may apply.'}</label>
+    <label htmlFor="custom-consent" className="custom-provider-consent"><input id="custom-consent" type="checkbox" disabled={busy||!configuredEndpoint} checked={customConsent} onChange={e=>setCustomConsent(e.target.checked)}/> {protocolDraft==='anthropic'?'I authorize sending my chat text and personal key through Render over HTTPS to the official Anthropic Messages API when I press Send. Harness does not save the key. Provider charges may apply.':'I authorize sending chat text and my Bearer key directly to this endpoint when I press Send. Provider charges may apply.'}</label>
     <div className="dialog-actions">
      <button type="button" onClick={closeCustomEditor}>Cancel</button>
      <button className="primary" type="submit" disabled={busy||!configuredEndpoint||!validDraftModel||!validBearer(customKeyDraft.trim())||!customConsent}>Use endpoint</button>

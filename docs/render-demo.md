@@ -6,6 +6,42 @@ only in the browser tab and are sent to the configured provider. Logging in
 uses a single operator access token, not multi-user accounts. Do not share
 the token publicly or use this demo for sensitive data.
 
+## Choosing a model in the web preview
+
+**Settings → Providers → Model** shows the model that will be used for the
+selected personal provider. Apply with **Use provider**; changing model starts
+a fresh chat. The shared demo displays its operator-set model and never offers
+visitors the host's catalog. Refreshing clears visitor keys and selections.
+
+**Discover models** is an explicit metadata lookup, not an inference call, a
+quota check or a guarantee that every model can generate text. It sends only the
+entered key, never chat text. The named-provider lookup uses fixed catalog
+routes on the *same origin as the existing chat adapter*: [Gemini](https://ai.google.dev/api/models),
+[OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list),
+[Anthropic](https://platform.claude.com/docs/en/api/models/list),
+[Groq](https://console.groq.com/docs/api-reference), [DeepSeek](https://api-docs.deepseek.com/api/list-models/),
+[Moonshot](https://platform.moonshot.ai/docs/api/list), and
+[OpenRouter](https://openrouter.ai/docs/api_reference/models). Together, Qwen
+and Z.AI retain configured model choices: this adapter has no verified list
+route on their existing chat origin. No catalog redirects, pagination links,
+shared keys, or logging of provider replies. A partial result is identified
+where the provider indicates pagination or the display cap is reached.
+
+Each named BYOK provider initially allows only its existing default. An operator can explicitly add
+chat-capable models using the comma-separated
+`OMH_PUBLIC_<PROVIDER_ID_IN_UPPERCASE>_MODELS` environment variable. Invalid
+configuration fails closed. Discovery returns the intersection of those
+approved IDs and a bounded catalog page; it never silently switches models.
+Unsupported personal model IDs fail before upstream. A visitor may still
+choose an approved model explicitly if discovery is unavailable.
+
+For **Custom endpoint → OpenAI-compatible**, the existing approved HTTPS origin
+and canonical chat URL remain mandatory. Discover derives the sibling
+`/models` path from that exact API prefix and makes a single browser-direct
+GET after a click. No visitor URLs are fetched by Render. Manual model IDs work
+when a provider doesn't implement discovery or CORS. The Anthropic custom
+adapter retains its fixed Messages URL and reviewed model list.
+
 ## Render Dashboard
 
 Create **New → Web Service**, select the GitHub repository and the branch

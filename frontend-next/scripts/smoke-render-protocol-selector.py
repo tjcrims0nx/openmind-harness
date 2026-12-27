@@ -116,7 +116,7 @@ def run_layout(browser,url,width,height):
         assert len(posts)==2 and not external
         header,body=posts[1]
         assert header["authorization"]=="Bearer inert-named-anthropic-key"
-        assert body=={"provider":"anthropic","messages":[{"role":"user","content":"Named fixture prompt"}]}
+        assert body=={"provider":"anthropic","model":"claude-haiku-4-5","messages":[{"role":"user","content":"Named fixture prompt"}]}
         page.reload()
         expect(page.locator("#chat-provider option[value=custom-compatible]")).to_have_count(0)
         expect(draft).to_have_value("")

@@ -1,4 +1,5 @@
 import {spawnSync} from 'node:child_process';
+
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';
@@ -41,6 +42,32 @@ async function fixture(t,opts={}){
  return {get,post,calls:()=>calls};
 }
 
+test('BYOK list uses only personal key and approved returned model, sends require explicit allowed ID',async t=>{
+ const calls=[];const visitor='explicit-visitor-key';const listed='gemini-fixture-alternate';
+ const {get,post}=await fixture(t,{env:{...env,OMH_PUBLIC_BYOK:'1',OMH_PUBLIC_GEMINI:'1',OMH_PUBLIC_GEMINI_MODELS:listed},
+  fetcher:async (url,opts)=>{
+   calls.push([url,opts.method,opts.headers['x-goog-api-key']]);
+   assert.equal(opts.headers['x-goog-api-key'],visitor);
+   if(opts.method==='GET')return Response.json({models:[listed,'gemini-not-approved'].map(id=>({name:'models/'+id,supportedGenerationMethods:['generateContent']}))});
+   assert.match(url,/gemini-fixture-alternate:streamGenerateContent/);
+   return new Response(frame('Chosen','STOP'));
+  }});
+ const chat=await get();const config=await chat.json();assert.deepEqual(config.modelOptions.gemini.ids,['gemini-3.5-flash-lite',listed]);
+ const base=new URL(chat.url).origin;const sendList=(body,add={})=>fetch(base+'/api/models',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+visitor,...add},body:JSON.stringify(body)});
+ for(const data of [{provider:'hosted-gemini'},{provider:'gemini',url:'https://invalid.example'},{provider:'qwen'}])
+  assert.equal((await sendList(data)).status,400);
+ assert.equal((await sendList({provider:'gemini'},{Origin:'https://unapproved.example'})).status,403);
+ assert.equal((await sendList({provider:'gemini'},{Authorization:''})).status,401);
+ assert.equal(calls.length,0);
+ assert.deepEqual(await (await sendList({provider:'gemini'})).json(),{models:[listed],partial:false});
+ assert.equal(calls.length,1);assert.equal(calls[0][1],'GET');
+ for(const data of [{...request,model:'gemini-not-approved'},{...request,model:''},{...request,model:null},{...request,provider:'hosted-gemini',model:listed},{...request,model:listed,url:'https://invalid.example'}])
+  assert.equal((await post(data,{Authorization:'Bearer '+visitor})).status,400);
+ assert.equal(calls.length,1);
+ const response=await post({...request,model:listed},{Authorization:'Bearer '+visitor});assert.equal(response.status,200);
+ assert.deepEqual((await response.text()).trim().split('\n').map(JSON.parse).at(-1),{done:true,model:listed});
+ assert.equal(calls.length,2);
+});
 test('public shell and health are served but chat and runtime routes are not public',async t=>{
  const {get,post,calls}=await fixture(t);
  const home=await get('/');
