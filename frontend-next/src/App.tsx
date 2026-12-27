@@ -1,8 +1,7 @@
 import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,type FormEvent,type KeyboardEvent} from 'react';
-import {MarkDownRenderer} from '@openuidev/react-ui';
-import {Renderer} from '@openuidev/react-lang';
-import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
+import {AssistantReply} from './AssistantReply';
 import {chatRequest,type ChatMessage} from './chatContext';
+import {canAppendDesktopExchange,canReserveDesktopReply,preservesLiveChat,attachmentTransitionNotice,type PrivacyAction} from './desktopChatCapacity';
 import {readReply} from './readReply';
 import {RuntimeView} from './RuntimeView';
 import {FileTools,FileChips} from './FileTools';
@@ -16,15 +15,19 @@ import {personalId,validPersonalModel,personalFailure} from './personalProviderV
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
 type DesktopSnapshot={providerId:string;draft:string;history:TranscriptMessage[]};
 type PrivacyState={enabled:boolean;restoreBlocked:boolean;revision:number;activeId:string;conversations:{id:string;title:string}[]};
-type PrivacyAction='retry-restore'|'enable'|'disable'|'delete-all'|'new'|'open'|'delete';
 type DesktopCheckpoint={
  read:()=>DesktopSnapshot|null;
  write:(snapshot:DesktopSnapshot,revision:number)=>boolean;
  privacy:()=>PrivacyState|null;
- changePrivacy:(action:PrivacyAction,id:string|null,revision:number)=>{privacy:PrivacyState;snapshot:DesktopSnapshot}|null;
+ admit:(snapshot:DesktopSnapshot,revision:number)=>'ok'|'invalid'|'chat-full'|'profile-full'|'storage-unavailable';
+ changePrivacy:(action:PrivacyAction,id:string|null,revision:number,current?:DesktopSnapshot)=>{privacy:PrivacyState;snapshot:DesktopSnapshot}|{error:'archive-full'|'profile-full'}|null;
 };
 function desktopCheckpoint():DesktopCheckpoint|undefined{
  return (window as Window & {omhDesktopChat?:DesktopCheckpoint}).omhDesktopChat;
+}
+function recoverySnapshot(providerId:string,draft:string,history:TranscriptMessage[]):DesktopSnapshot {
+ return {providerId,draft,history:history.map(({attachments,...m})=>attachments?.length?
+  {...m,content:(m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']').trim()}:m)};
 }
 function restoreDesktopChat():DesktopSnapshot|null{
  try{return desktopCheckpoint()?.read()??null;}catch{return null;}
@@ -36,15 +39,6 @@ const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','
 function sameOriginChat(){
  const host=window.location.hostname;
  return host==='127.0.0.1'||host==='localhost';
-}
-
-function AssistantReply({text,streaming,onCompose}:{text:string;streaming:boolean;onCompose:(value:string)=>void}){
- const source=text.trimStart().replace(/^`{3}(?:openui(?:-lang)?)?\s*\n/i,'').replace(/\n`{3}\s*$/,'');
- if(/^root\s*=/.test(source)){
-  return <Renderer response={source} library={openuiLibrary} isStreaming={streaming}
-    onAction={event=>onCompose(event.humanFriendlyMessage||'')}/>;
- }
- return <MarkDownRenderer textMarkdown={text}/>;
 }
 
 function Modal({title, onDismiss, children}: {title: string; onDismiss: () => void; children: ReactNode}) {
@@ -103,11 +97,16 @@ export function App(){
   // Keep the last stable transcript and pre-send draft during an in-flight
   // request. A renderer restart never resubmits a provider request.
   if(!checkpoint||!privacy||busy)return;
-  try{setCheckpointError(!checkpoint.write({providerId,draft,history:history.map(({attachments,...m})=>attachments?.length?
-   {...m,content:(m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']').trim()}:m)},privacy.revision));}
+  try{setCheckpointError(!checkpoint.write(recoverySnapshot(providerId,draft,history),privacy.revision));}
   catch{setCheckpointError(true);}
  },[providerId,draft,history,busy,privacy?.revision]);
- const [privacyError,setPrivacyError]=useState(false);
+ const [privacyError,setPrivacyError]=useState('');
+ const atMessageLimit=nativeDesign&&!canAppendDesktopExchange(history.length);
+ const capacityNotice='This chat is too large to safely save another reply. Archive it before continuing, or shorten the unsent draft.';
+ const profileCapacityNotice='Encrypted chat storage is full. In Settings, delete a saved conversation you choose to make space. Your current chat and draft are unchanged.';
+ const checkpointNotice='Chat recovery checkpoint unavailable. Keep this window open and copy unsaved text before quitting or restarting. Check encrypted chat capacity and storage permissions.';
+ const atTextLimit=nativeDesign&&!atMessageLimit&&!canReserveDesktopReply(recoverySnapshot(providerId,'',
+  [...history,{role:'user',content:draft.trim(),...(files.length?{attachments:files}:{})}]).history);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
  const [showSettings,setShowSettings]=useState(false);
@@ -267,7 +266,7 @@ export function App(){
  async function submit(event:FormEvent){
   event.preventDefault();
   const content=draft.trim();
-  if((!content&&!files.length)||!selected||!modelReady||busy||readingFiles||personalPending.current)return;
+  if((!content&&!files.length)||!selected||!modelReady||busy||readingFiles||personalPending.current||atMessageLimit||atTextLimit)return;
   followReply.current=true;
   const requestedProvider=selected.id;
   // Retain file contents in bounded conversation memory. Disk checkpoints keep names only.
@@ -283,6 +282,24 @@ export function App(){
   }
   const user:TranscriptMessage={role:'user',content,...(files.length?{attachments:files}:{})};
   const input=[...prior,user];
+  // Recheck the exact prospective recovery snapshot after the existing file
+  // retention rules, before clearing the draft or reaching either provider.
+  if(nativeDesign){
+   const prospective=recoverySnapshot(providerId,'',input);
+   if(!canReserveDesktopReply(prospective.history)){
+    setNotice(capacityNotice);return;
+   }
+   // Do not charge a provider when the full profile cannot hold a bounded
+   // reply. A missing admission interface or storage error fails closed.
+   try{
+    const admission=privacy?desktopCheckpoint()?.admit(prospective,privacy.revision):'invalid';
+    if(admission!=='ok'){
+     setNotice(admission==='profile-full'?profileCapacityNotice:admission==='chat-full'?capacityNotice:checkpointNotice);
+     return;
+    }
+    if(privacy?.enabled&&checkpointError){setNotice(checkpointNotice);return;}
+   }catch{setNotice(checkpointNotice);return;}
+  }
   setFileError('');setFiles([]);
   setBusy(true);
   if(nativeDesign)setWaitingForReply(true);
@@ -346,37 +363,63 @@ export function App(){
   setShowConnect(false);
  }
 
+ function canSwitchAttachments(){
+  const reason=attachmentTransitionNotice(readingFiles,files.length);
+  if(reason){setPrivacyError(reason);setNotice(reason);return false;}
+  return true;
+ }
  function applyPrivacy(action:PrivacyAction,id:string|null=null){
   const api=desktopCheckpoint();
   if(!api||!privacy||busy)return false;
+  if((action==='new'||action==='open')&&!canSwitchAttachments())return false;
   try{
-   const result=api.changePrivacy(action,id,privacy.revision);
-   if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
-   resetFiles();setPrivacy(result.privacy);
-   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
-   setPrivacyRequest(null);setPrivacyError(false);
+   const sameChat=preservesLiveChat(action,id,privacy.activeId);
+   const keepCurrent=action==='new'||action==='open'||sameChat;
+   const result=api.changePrivacy(action,id,privacy.revision,keepCurrent?recoverySnapshot(providerId,draft,history):undefined);
+   if(!result||'error' in result){
+    const reason=result?.error==='archive-full'?'All 24 archive slots are in use. Open a saved chat, or delete one you choose in Settings.':result?.error==='profile-full'?profileCapacityNotice:'Chat storage could not be changed. Your current chat and draft are still here. Check secure storage and available space.';
+    setPrivacyError(reason);setNotice(reason);return false;
+   }
+   // Same-chat storage changes must not replace the live file handles or
+   // transcript with its deliberately attachment-redacted recovery snapshot.
+   setPrivacy(result.privacy);
+   if(!sameChat){
+    resetFiles();setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
+   }
+   setPrivacyRequest(null);setPrivacyError('');
    if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
    return true;
-  }catch{setPrivacyError(true);return false;}
+  }catch{const reason='Chat storage unavailable. Your current chat and draft are still here.';setPrivacyError(reason);setNotice(reason);return false;}
+ }
+ // An unreadable saved profile or failed memory checkpoint is not permission
+ // to discard the only current copy during a provider or chat switch.
+ function canLeaveChat(){
+  if(!canSwitchAttachments())return false;
+  if(privacy?.enabled)return applyPrivacy('new');
+  if(nativeDesign&&(privacy?.restoreBlocked||checkpointError)&&(history.length||draft||files.length)){
+   const reason='Chat not switched. Keep this window open and copy unsaved text; check chat recovery in Settings.';
+   setPrivacyError(reason);setNotice(reason);return false;
+  }
+  return true;
  }
  function changeProvider(id:string){
   if(personalPending.current)return false;
   if(id===providerId)return true;
-  if(privacy?.enabled&&!applyPrivacy('new'))return false;
+  if(!canLeaveChat())return false;
   resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');return true;
  }
  function newChat(){
-  if(privacy?.enabled&&!applyPrivacy('new'))return;
+  if(!canLeaveChat())return;
   resetFiles();setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
-  setPrivacyError(false);setPrivacyRequest({action,id,text});
+  setPrivacyError('');setPrivacyRequest({action,id,text});
  }
  function closeNativeSettings(){if(personalPending.current)return;setAnalysisInput(undefined);setShowSettings(false);}
  function openSettings(){
   setAnalysisInput(undefined);
   setPrivacy(desktopCheckpoint()?.privacy()??null);
-  setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
+  setPrivacyRequest(null);setPrivacyError('');setShowSettings(true);
  }
  function analyzeAttachment(file:LocalFile){
   if(!nativeDesign||!pythonAnalysis||busy||readingFiles||!canAnalyzeAttachment(file))return;
@@ -390,14 +433,14 @@ export function App(){
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
        <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
-       {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
-        :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
-        :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
-       <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
+       {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft||files.length?'Load the saved chats and replace this conversation, draft and any unsent attachments?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
+        :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save current and future chat text and drafts encrypted on this desktop? Attached file contents remain in memory. Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
+        :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop? The current chat, draft and unsent attachments will also be cleared.')}>Turn off saving</button>}
+       <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop, including the current chat and unsent attachments? Provider credentials are kept.')}>Delete all chats and drafts</button>
        {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
         {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
          {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id)){setShowSettings(false);if(nativeDesign)setView('Chat');}}} aria-label={'Open '+chat.title}>Open</button>}
-         <button disabled={busy} onClick={()=>askPrivacy('delete','Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
+         <button disabled={busy} onClick={()=>askPrivacy('delete',chat.id===privacy.activeId?'Delete this conversation, its draft and unsent attachments?':'Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
         </li>)}
        </ul>}
        {privacyRequest&&<div role="group" aria-label="Confirm chat privacy change">
@@ -405,7 +448,7 @@ export function App(){
         <button data-chat-privacy="confirm" disabled={busy} onClick={()=>applyPrivacy(privacyRequest.action,privacyRequest.id)}>Confirm</button>
         <button onClick={()=>setPrivacyRequest(null)}>Cancel</button>
        </div>}
-       {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
+       {privacyError&&<p role="alert">{privacyError}</p>}
       </section>}
       <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
       {personalApi&&<PersonalProviderSettings providers={personalProviders} sessions={personalSessions} busy={busy||personalWork} selected={providerId}
@@ -499,7 +542,7 @@ export function App(){
         {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
-       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} phase={m.incomplete?'interrupted':busy&&i===history.length-1?'streaming':'complete'} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
        {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy}/>}
        {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}
@@ -513,6 +556,8 @@ export function App(){
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
+     {atMessageLimit&&!busy&&<p role="status" className="notice">{privacy?.enabled?'This chat is full. Choose + New to archive this chat and its draft before continuing.':'This chat is full. To keep it, enable encrypted saving in Settings before choosing + New.'}</p>}
+     {atTextLimit&&!busy&&<p role="status" className="notice">{capacityNotice}</p>}
      <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
        {files.length>0&&<FileChips files={files} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
        {fileError&&<p role="alert" className="attachment-error">{fileError}</p>}
@@ -523,11 +568,11 @@ export function App(){
        </div>
        <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/><span>{nativeDesign?(selected?[selected.label,selectedModel].join(' · '):'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!modelReady||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
+       <button type="submit" disabled={atMessageLimit||atTextLimit||!modelReady||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">{personalApi?'Personal keys are session-only. Runtime keys remain private. Messages are sent only to your selected provider.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
-     {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
+     {checkpointError&&<p role="alert">{checkpointNotice}</p>}
     </div>
    </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>

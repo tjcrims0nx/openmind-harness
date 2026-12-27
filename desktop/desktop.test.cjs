@@ -9,6 +9,7 @@ const config=require('./package.json');
 require('./python-audit.test.cjs');
 require('./python-execution.test.cjs');
 require('./python-wasi-runtime.test.cjs');
+require('./startup-recovery.test.cjs');
 test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.equal(config.main,'main.cjs');
  assert.match(main,/OMH_DASHBOARD_PORT:'0'/);
@@ -67,7 +68,7 @@ test('durable checkpoint retains authorization and rejects insecure storage',()=
  assert.match(main,/openSync\(temporary,'wx',0o600\)/);
  assert.match(main,/fsyncSync\(fd\);[\s\S]*?renameSync\(temporary,path\)/);
  assert.match(main,/if\(isWorkspaceSender\(event\)\)\{\s*const snapshot=validatedChatCheckpoint\(value\)/);
- assert.match(main,/chatCheckpoint=snapshot;\s*accepted=true;[^\n]*\n\s*if\(savingChats\)reportCheckpointPersistence\(persistChatCheckpoint\(envelope\(snapshot\)\)\)/);
+ assert.match(main,/chatCheckpoint=snapshot;[\s\S]*?accepted=!savingChats\|\|persistChatCheckpoint\(envelope\(snapshot\)\);\s*if\(savingChats\)reportCheckpointPersistence\(accepted\)/);
  assert.match(main,/event.returnValue=isWorkspaceSender\(event\)\?chatCheckpoint:null/);
  assert.match(main,/checkpointBlocked=true/);
  assert.match(main,/await restoreChatCheckpoint\(\);\s*if\(quitting\)return;\s*menu\(\)/);
@@ -87,7 +88,7 @@ test('checkpoint failure warns once until durable writes recover',async()=>{
  assert.match(warnings[0].detail,/may be lost/);
 });
 
-function checkpointHarness(t,decryptString){
+function checkpointHarness(t,decryptString,encryptString){
  const vm=require('node:vm');
  const fs=require('node:fs');
  const profile=fs.mkdtempSync(join(require('node:os').tmpdir(),'omh-checkpoint-'));
@@ -96,18 +97,18 @@ function checkpointHarness(t,decryptString){
  fs.writeFileSync(file,'fixture ciphertext');
  const messages=[];
  const app={on(){},getPath:()=>profile,requestSingleInstanceLock:()=>false,quit(){},exit(){}};
- const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString};
- const handlers=new Map();
- const ipcMain={on(){},handle(channel,callback){
+ const safeStorage={isEncryptionAvailable:()=>true,getSelectedStorageBackend:()=>'gnome_libsecret',decryptString,encryptString};
+ const handlers=new Map(),listeners=new Map();
+ const ipcMain={on(channel,callback){assert.equal(listeners.has(channel),false);listeners.set(channel,callback);},handle(channel,callback){
   assert.equal(handlers.has(channel),false,'duplicate IPC handler: '+channel);
   handlers.set(channel,callback);
  }};
  const context=vm.createContext({
-  require:name=>name==='electron'?{app,ipcMain,safeStorage}:require(name),
+  require:name=>name==='electron'?{app,ipcMain,safeStorage,dialog:{showMessageBox:async()=>{}}}:require(name),
   process,Buffer,console:{error:message=>messages.push(message)},setTimeout:callback=>queueMicrotask(callback)
  });
  vm.runInContext(main,context);
- return {context,file,messages,app,handlers};
+ return {context,file,messages,app,handlers,listeners};
 }
 
 test('camera IPC is registered but refuses an unauthorized sender',async t=>{
@@ -300,4 +301,166 @@ test('production ASAR rejects recovery instrumentation and staging leaves instal
  }finally{
   await rm(temp,{recursive:true,force:true});
  }
+});
+
+// Exercise the actual main-process transaction and disk path on a temporary
+// profile. Use a disposable in-process AES key, not an OS account/keyring.
+function capacityProfile(t){
+ const crypto=require('node:crypto'),key=crypto.randomBytes(32);
+ const seal=text=>{
+  const iv=crypto.randomBytes(12),cipher=crypto.createCipheriv('aes-256-gcm',key,iv);
+  const body=Buffer.concat([cipher.update(text,'utf8'),cipher.final()]);
+  return Buffer.concat([iv,cipher.getAuthTag(),body]);
+ };
+ const unseal=blob=>{
+  const cipher=crypto.createDecipheriv('aes-256-gcm',key,blob.subarray(0,12));
+  cipher.setAuthTag(blob.subarray(12,28));
+  return Buffer.concat([cipher.update(blob.subarray(28)),cipher.final()]).toString('utf8');
+ };
+ const harness=checkpointHarness(t,unseal,seal);
+ const blank=()=>({providerId:'',draft:'',history:[]});
+ const snapshot=(count,draft)=>({providerId:'personal:gemini',draft,
+  history:Array.from({length:count},(_,n)=>({role:n%2?'assistant':'user',content:'fixture-message-'+n}))});
+ const {context,file}=harness;
+ const change=(action,id,current)=>context.changeChatPrivacy(action,id,context.privacyState().revision,current);
+ const read=()=>JSON.parse(unseal(readFileSync(file)));
+ return {context,file,blank,snapshot,change,read,listeners:harness.listeners};
+}
+test('256→258 never archives a stale checkpoint; new and reopen roundtrip the exact allowed draft and history',async t=>{
+ const {context,file,blank,snapshot,change,read}=capacityProfile(t);
+ const {canAppendDesktopExchange}=await import('../frontend-next/src/desktopChatCapacity.ts');
+ const old=snapshot(256,'old draft'),current=snapshot(256,'latest unsent draft'),tooLong=snapshot(258,'newest unsent draft');
+ assert.equal(canAppendDesktopExchange(254),true);
+ assert.equal(canAppendDesktopExchange(255),false);
+ assert.equal(canAppendDesktopExchange(256),false);
+ const first=change('enable',null,old).privacy.activeId;
+ assert.ok(!readFileSync(file).includes(Buffer.from('old draft')));
+ const fixture=change('new',null,current);
+ const second=fixture.privacy.activeId;
+ assert.deepEqual(read().archived[0],[first,current]);
+ const state=()=>JSON.stringify(context.privacyState());
+ const initial=state(),disk=readFileSync(file);
+ for(const action of ['new','open','enable','delete']){
+  assert.equal(change(action,action==='open'||action==='delete'?first:null,tooLong),null);
+  assert.equal(state(),initial);
+  assert.deepEqual(readFileSync(file),disk);
+ }
+ assert.equal(change('open',first,undefined),null);
+ assert.ok(change('open',first,blank()));
+ assert.deepEqual(read().active,current);
+ assert.equal(context.loadChatCheckpoint(),'restored');
+ assert.deepEqual(JSON.parse(JSON.stringify(require('node:vm').runInContext('chatCheckpoint',context))),current);
+ assert.equal(context.privacyState().activeId,first);
+ assert.ok(first!==second);
+});
+test('failed durable transition or stale revision cannot replace current chat or archive',t=>{
+ const {context,file,snapshot,change,read}=capacityProfile(t);
+ const begin=snapshot(2,'previous draft'),latest=snapshot(2,'current draft');
+ change('enable',null,begin);
+ const original=read(),bytes=readFileSync(file);
+ assert.equal(context.changeChatPrivacy('new',null,-1,latest),null);
+ require('node:vm').runInContext('checkpointBlocked=true',context);
+ assert.equal(change('new',null,latest),null);
+ assert.deepEqual(readFileSync(file),bytes);
+ assert.deepEqual(read(),original);
+ require('node:vm').runInContext('checkpointBlocked=false',context);
+ assert.ok(change('new',null,latest));
+ assert.deepEqual(read().archived[0][1],latest);
+});
+test('archive full is actionable, never evicts history and still allows open, explicit delete and new',t=>{
+ const {context,file,snapshot,change,read}=capacityProfile(t);
+ let first=change('enable',null,snapshot(2,'t0')).privacy.activeId;
+ for(let n=0;n<24;n++)assert.ok(change('new',null,snapshot(2,'t'+n)));
+ const bytes=readFileSync(file),before=context.privacyState().revision;
+ assert.equal(change('new',null,snapshot(2,'t24')).error,'archive-full');
+ assert.deepEqual(readFileSync(file),bytes);
+ assert.equal(context.privacyState().revision,before);
+ assert.equal(read().archived.length,24);
+ assert.ok(change('open',first,snapshot(2,'t24')).privacy);
+ assert.equal(read().active.draft,'t0');
+ const remove=read().archived[0][0],newDraft=snapshot(2,'t0 edited');
+ assert.ok(change('delete',remove,newDraft).privacy);
+ assert.equal(read().archived.length,23);
+ assert.deepEqual(read().active,newDraft);
+ assert.ok(change('new',null,newDraft).privacy);
+ assert.equal(read().archived.length,24);
+});
+test('reply capacity reserves a complete worst-case reply and editable draft at the character boundary',async t=>{
+ const {context,snapshot,change,read}=capacityProfile(t);
+ const {canReserveDesktopReply}=await import('../frontend-next/src/desktopChatCapacity.ts');
+ const near=snapshot(200,'q'.repeat(200));
+ near.history=near.history.map((m)=>({...m,content:'h'.repeat(4999)}));
+ const candidate=[...near.history,{role:'user',content:near.draft}];
+ assert.equal(canReserveDesktopReply(candidate),false);
+ assert.ok(context.validatedChatCheckpoint(near));
+ assert.equal(context.validatedChatCheckpoint({...near,draft:'',history:[...candidate,{role:'assistant',content:'okay'}]}),null);
+ // Reject near-limit sends without mutating any transcript or draft.
+ change('enable',null,near);
+ const before=read();
+ assert.deepEqual(before.active,near);
+ assert.equal(canReserveDesktopReply([{content:'x'.repeat(128001)}]),false);
+ const edge=Array.from({length:8},(_,n)=>({role:n%2?'user':'assistant',content:'x'.repeat(121500)}));
+ assert.equal(canReserveDesktopReply(edge),true);
+ const full={providerId:'personal:gemini',draft:'d'.repeat(8000),history:[...edge,{role:'assistant',content:'r'.repeat(20000)}]};
+ assert.ok(context.validatedChatCheckpoint(full));
+ edge[0].content+='x';
+ assert.equal(canReserveDesktopReply(edge),false);
+ assert.equal(context.validatedChatCheckpoint({...full,history:[...edge,full.history.at(-1)]}),null);
+ assert.deepEqual(read(),before);
+});
+test('same-chat privacy actions preserve live attachments; chat changes require pending files to be handled',async()=>{
+ const {preservesLiveChat,attachmentTransitionNotice}=await import('../frontend-next/src/desktopChatCapacity.ts');
+ assert.equal(preservesLiveChat('enable',null,'active'),true);
+ assert.equal(preservesLiveChat('delete','other','active'),true);
+ assert.equal(preservesLiveChat('delete','active','active'),false);
+ for(const action of ['new','open','retry-restore','disable','delete-all'])assert.equal(preservesLiveChat(action,null,'active'),false);
+ assert.match(attachmentTransitionNotice(true,0),/Wait for attachment selection/);
+ assert.match(attachmentTransitionNotice(false,1),/Send the draft or remove/);
+ assert.equal(attachmentTransitionNotice(false,0),'');
+});
+test('profile-wide admission and write acknowledgments respect exact encrypted plaintext capacity',t=>{
+ const {context,file,snapshot,change,read,listeners}=capacityProfile(t);
+ const vm=require('node:vm');
+ const write=listeners.get('omh:chat-checkpoint:write'),admit=listeners.get('omh:chat-checkpoint:admit');
+ const event=vm.runInContext(`
+ dashboardURL='http://127.0.0.1:49152';
+ const frame={url:dashboardURL+'/',parent:null,processId:42,routingId:7};
+ const contents={mainFrame:frame};
+ windowRef={isDestroyed:()=>false,webContents:contents};
+ ({sender:contents,senderFrame:frame})
+ `,context);
+ const call=(fn,data,revision=context.privacyState().revision,ev=event)=>{
+  fn(ev,data,revision);return ev.returnValue;
+ };
+ const archive=snapshot(8,'');
+ archive.history=archive.history.map(m=>({...m,content:'a'.repeat(118000)}));
+ change('enable',null,archive);
+ for(let n=0;n<4;n++)assert.ok(change('new',null,archive).privacy);
+ const current=snapshot(3,'');
+ current.history=current.history.map(m=>({...m,content:'b'.repeat(70000)}));
+ current.history[2].content+='b'.repeat(3993111-Buffer.byteLength(JSON.stringify({...read(),active:current})));
+ assert.ok(call(write,current));
+ const exact=read();
+ assert.equal(Buffer.byteLength(JSON.stringify(exact)),3993111);
+ const originalBytes=readFileSync(file);
+ const input={...current,history:[...current.history,{role:'user',content:'q'}]};
+ assert.equal(call(admit,input),'profile-full');
+ assert.equal(call(admit,input,-1),'invalid');
+ assert.equal(call(admit,input,context.privacyState().revision,{}),'invalid');
+ assert.deepEqual(readFileSync(file),originalBytes,'admission must not write anything');
+ const next={...input,history:[...input.history,{role:'assistant',content:'r'.repeat(20000)}]};
+ assert.ok(context.validatedChatCheckpoint(next),'per-chat cap remains independently valid');
+ assert.ok(Buffer.byteLength(JSON.stringify({...exact,active:next}))>4000000);
+ assert.equal(call(write,next),false,'memory-only acceptance is not durable success');
+ assert.deepEqual(readFileSync(file),originalBytes,'prior durably saved image must remain intact');
+ assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('chatCheckpoint',context))),next,'latest valid memory recovery is preserved');
+ const revision=context.privacyState().revision;
+ assert.equal(change('new',null,next).error,'profile-full');
+ assert.equal(context.privacyState().revision,revision);
+ assert.deepEqual(readFileSync(file),originalBytes);
+ assert.ok(change('delete',exact.archived[0][0],next).privacy);
+ assert.deepEqual(read().active,next);
+ const after={...next,history:[...next.history,{role:'user',content:'next'}]};
+ assert.equal(call(admit,after),'ok');
+ assert.equal(call(write,next),true);
 });

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Entry,FileEntry} from '@zip.js/zip.js';
 import {limits,prepareFile,pictures,type LocalFile} from './chatFiles';
+import {archiveBase,archivePlan,selectionFits} from './zipChoice';
 import './files.css';
 
 export function downloadFile(blob:Blob,name:string){
@@ -23,21 +24,26 @@ export function FileChips({files,remove,analyze,canAnalyze,locked=false}:{files:
    {remove&&<button type="button" disabled={locked} aria-label={'Remove '+f.name} onClick={()=>remove(i)}>×</button>}
   </li>)}</ul>;
 }
-type ArchiveChoice={file:File;entries:Entry[];finish:(chosen:number[]|null)=>void};
+type ArchiveChoice={serial:number;file:File;entries:Entry[];plan:ReturnType<typeof archivePlan>;finish:(chosen:number[]|null)=>void};
 function ZipDialog({choice}:{choice:ArchiveChoice}){
  const dialog=useRef<HTMLDialogElement>(null);
  const [selected,setSelected]=useState<number[]>([]);
+ const {remainingSlots,remainingBytes,labels,canList}=choice.plan;
+ const usedBytes=selected.reduce((n,i)=>n+choice.entries[i].uncompressedSize,0);
  useEffect(()=>{dialog.current?.showModal();},[]);
  return <dialog ref={dialog} className="file-dialog" aria-label="Inspect ZIP" onCancel={e=>{e.preventDefault();choice.finish(null);}}>
   <h2>{choice.file.name}</h2><p>{choice.entries.length} archive entries. Attach the file list or choose individual files.</p>
+  <p role="status">{remainingSlots-selected.length} attachment slots and {(remainingBytes-usedBytes).toLocaleString()} bytes remaining.</p>
   <div className="zip-entries">{choice.entries.map((entry,i)=>{
-   const disabled=entry.directory||entry.encrypted||!entry.uncompressedSize||entry.uncompressedSize>limits.bytes||/\.zip$/i.test(entry.filename);
-   return <label key={i}><input type="checkbox" disabled={disabled||(!selected.includes(i)&&selected.length>=limits.files)} checked={selected.includes(i)}
+   const checked=selected.includes(i);
+   const disabled=!selectionFits(choice.plan,choice.entries,selected,i);
+   return <label key={i}><input type="checkbox" disabled={disabled} checked={checked}
     onChange={e=>setSelected(e.target.checked?[...selected,i]:selected.filter(n=>n!==i))}/><span>{entry.filename}</span>
+    {labels[i]&&labels[i]!==archiveBase(entry)&&<small>Attaches as {labels[i]}</small>}
     <small>{entry.encrypted?'Locked':entry.directory?'Folder':Math.ceil(entry.uncompressedSize/1024)+' KiB'}</small></label>;
   })}</div>
   <footer><button type="button" onClick={()=>choice.finish(null)}>Cancel</button>
-  <button type="button" onClick={()=>choice.finish([])}>Attach file list</button>
+  <button type="button" disabled={!canList} onClick={()=>choice.finish([])}>Attach file list</button>
   <button type="button" disabled={!selected.length} onClick={()=>choice.finish(selected)}>Attach selected</button></footer>
  </dialog>;
 }
@@ -75,6 +81,7 @@ export function FileTools({files,onFiles,disabled,onLoading,onError}:Props){
  const button=useRef<HTMLButtonElement>(null),panel=useRef<HTMLDivElement>(null);
  const photo=useRef<HTMLInputElement>(null),camera=useRef<HTMLInputElement>(null),picker=useRef<HTMLInputElement>(null);
  const [open,setOpen]=useState(false),[capture,setCapture]=useState(false),[choice,setChoice]=useState<ArchiveChoice|null>(null);
+ const archiveSerial=useRef(0);
  const active=useRef(true),reading=useRef(false),cancelZip=useRef<(()=>void)|null>(null);
  useEffect(()=>{active.current=true;return ()=>{active.current=false;cancelZip.current?.();onLoading(false);};},[onLoading]);
  async function pick(list:File[]){
@@ -88,26 +95,33 @@ export function FileTools({files,onFiles,disabled,onLoading,onError}:Props){
     const item=await prepareFile(file);next.push(item);
     if(next.reduce((n,f)=>n+Math.max(f.original.size,f.size),0)>limits.bytes)throw Error('Attachments exceed 8 MiB per message.');
    }
-   for(const file of list){
+   for(const [position,file] of list.entries()){
     if(!active.current)return;
     if(!/\.zip$/i.test(file.name)){await add(file);continue;}
     const {inspectArchive,entryBlob}=await import('./inspectArchive');
     const archive=await inspectArchive(file);
     try{
      if(!active.current)return;
+     const plan=archivePlan(archive.entries,file,next,list.slice(position+1));
      const chosen=await new Promise<number[]|null>(resolve=>{
       cancelZip.current=()=>resolve(null);
-      setChoice({file,entries:archive.entries,finish:resolve});
+      setChoice({serial:++archiveSerial.current,file,entries:archive.entries,plan,finish:resolve});
      });
      cancelZip.current=null;if(!active.current)return;setChoice(null);
      if(chosen===null)continue;
      if(!chosen.length){
-      const names=archive.entries.map(e=>e.filename+' ('+e.uncompressedSize+' bytes)').join('\n');
-      await add(new File([names||'(empty ZIP)'],file.name+'.txt',{type:'text/plain'}));
-     }else for(const index of chosen){
-      const e=archive.entries[index] as FileEntry;
-      const name=e.filename.split(/[\\/]/).pop()||'entry';
-      await add(new File([await entryBlob(e,limits.bytes)],name));
+      if(!plan.canList)throw Error('The archive list does not fit in this message.');
+      await add(plan.listing);
+     }else{
+      let left=plan.remainingBytes;
+      if(chosen.length>plan.remainingSlots)throw Error('Choose fewer archive entries.');
+      for(const index of chosen){
+       const e=archive.entries[index] as FileEntry;
+       const name=plan.labels[index];
+       if(!name||e.uncompressedSize>left)throw Error('The selected entries do not fit in this message.');
+       await add(new File([await entryBlob(e,left)],name));
+       const item=next[next.length-1];left-=Math.max(item.original.size,item.size);
+      }
      }
     }finally{await archive.close();}
    }
@@ -153,5 +167,5 @@ export function FileTools({files,onFiles,disabled,onLoading,onError}:Props){
   <input hidden ref={photo} type="file" multiple accept={pictures} aria-label="Choose photos" onChange={e=>selected(e.currentTarget)}/>
   <input hidden ref={picker} type="file" multiple aria-label="Choose files" onChange={e=>selected(e.currentTarget)}/>
   {capture&&<Camera close={()=>setCapture(false)} add={f=>{setCapture(false);void pick([f]);}}/>}
-  {choice&&<ZipDialog choice={choice}/>}</>;
+  {choice&&<ZipDialog key={choice.serial} choice={choice}/>}</>;
 }

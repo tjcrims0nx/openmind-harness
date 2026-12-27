@@ -6,7 +6,8 @@ contextBridge.exposeInMainWorld('omhDesktopChat',Object.freeze({
  read:()=>ipcRenderer.sendSync('omh:chat-checkpoint:read'),
  write:(snapshot,revision)=>ipcRenderer.sendSync('omh:chat-checkpoint:write',snapshot,revision)===true,
  privacy:()=>ipcRenderer.sendSync('omh:chat-checkpoint:privacy'),
- changePrivacy:(command,id,revision)=>ipcRenderer.sendSync('omh:chat-checkpoint:change-privacy',command,id,revision)
+ admit:(snapshot,revision)=>ipcRenderer.sendSync('omh:chat-checkpoint:admit',snapshot,revision),
+ changePrivacy:(command,id,revision,current)=>ipcRenderer.sendSync('omh:chat-checkpoint:change-privacy',command,id,revision,current)
 }));
 
 contextBridge.exposeInMainWorld('omhCamera',Object.freeze({request:()=>ipcRenderer.invoke('omh:request-camera')}));

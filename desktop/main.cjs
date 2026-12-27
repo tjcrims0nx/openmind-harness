@@ -128,11 +128,12 @@ let activeChatId=randomUUID();
 let archivedChats=new Map();
 let checkpointRevision=0;
 let checkpointWarningShown=false;
+const CHECKPOINT_BYTE_LIMIT=4000000;
 function reportCheckpointPersistence(durable){
  if(durable){checkpointWarningShown=false;return;}
  if(checkpointWarningShown||!windowRef||windowRef.isDestroyed())return;
  checkpointWarningShown=true;
- void dialog.showMessageBox(windowRef,{type:'warning',title:'Conversation storage unavailable',message:'Conversation changes are retained in memory only.',detail:'Recent messages and drafts may be lost when you quit. Existing saved data has not been cleared. Check your operating system secure storage and disk permissions.'}).catch(()=>console.error('OMH checkpoint warning could not be displayed'));
+ void dialog.showMessageBox(windowRef,{type:'warning',title:'Conversation storage unavailable',message:'Conversation changes are retained in memory only.',detail:'Recent messages and drafts may be lost when you quit. Existing saved data has not been cleared. Check saved chat capacity, operating system secure storage and disk permissions.'}).catch(()=>console.error('OMH checkpoint warning could not be displayed'));
 }
 function checkpointPath(){return join(app.getPath('userData'),'chat-checkpoint.v1');}
 function checkpointEncryptionAvailable(){
@@ -199,7 +200,7 @@ function persistChatCheckpoint(snapshot){
   const path=checkpointPath();
   temporary=path+'.'+randomUUID()+'.tmp';
   const encoded=JSON.stringify(snapshot);
-  if(Buffer.byteLength(encoded)>4000000)return false;
+  if(Buffer.byteLength(encoded)>CHECKPOINT_BYTE_LIMIT)return false;
   const encrypted=safeStorage.encryptString(encoded);
   if(encrypted.length>16000000)return false;
   fd=openSync(temporary,'wx',0o600);
@@ -289,19 +290,48 @@ function privacyState(){
 function envelope(active,activeId=activeChatId,archived=archivedChats){
  return {version:2,consent:true,active:active||emptyChat(),activeId,archived:[...archived]};
 }
+function checkpointEnvelopeFits(value){
+ return Buffer.byteLength(JSON.stringify(value))<=CHECKPOINT_BYTE_LIMIT;
+}
+// Admission has no side effects. Count the complete profile, including its
+// current archive, with worst-case JSON escaping (six bytes per UTF-16 unit)
+// and incomplete-turn flags. The bounded reply and editable draft must fit.
+function admitChatReply(value,revision){
+ if(revision!==checkpointRevision)return 'invalid';
+ const snapshot=validatedChatCheckpoint(value);
+ if(!snapshot||snapshot.draft||!snapshot.history.length||snapshot.history.at(-1).role!=='user')return 'invalid';
+ const history=snapshot.history.slice();
+ history[history.length-1]={...history.at(-1),incomplete:true};
+ history.push({role:'assistant',content:'\0'.repeat(20000),incomplete:true});
+ const worst=validatedChatCheckpoint({...snapshot,draft:'\0'.repeat(8000),history});
+ if(!worst)return 'chat-full';
+ if(!savingChats)return 'ok';
+ try{
+  if(checkpointBlocked||!checkpointEncryptionAvailable())return 'storage-unavailable';
+  return checkpointEnvelopeFits(envelope(worst))?'ok':'profile-full';
+ }catch{return 'storage-unavailable';}
+}
 function removeSavedFile(){
  try{unlinkSync(checkpointPath());return true;}
  catch(error){return error.code==='ENOENT';}
 }
-function changeChatPrivacy(command,id,revision){
+function changeChatPrivacy(command,id,revision,current){
  if(revision!==checkpointRevision)return null;
+ // An archive must describe what the user sees now, never the last accepted
+ // autosave (which might be stale or rejected). Validate and persist the same
+ // current snapshot in the transition, before applying any state changes.
+ const keepCurrent=command==='new'||command==='open'||command==='enable'||(command==='delete'&&id!==activeChatId);
+ const latest=keepCurrent?validatedChatCheckpoint(current):null;
+ if(keepCurrent&&!latest)return null;
  if(command==='retry-restore'){
   if(!checkpointBlocked||loadChatCheckpoint()!=='restored')return null;
  }else if(command==='enable'){
   if(!savingChats){
    // Preserve unreadable existing data unless the user explicitly deletes it.
-   if(!persistChatCheckpoint(envelope(chatCheckpoint)))return null;
-   savingChats=true;
+   const candidate=envelope(latest);
+   if(!checkpointEnvelopeFits(candidate))return {error:'profile-full'};
+   if(!persistChatCheckpoint(candidate))return null;
+   chatCheckpoint=latest;savingChats=true;
   }
  }else if(command==='disable'||command==='delete-all'){
   if(command==='delete-all'&&savingChats){
@@ -319,7 +349,7 @@ function changeChatPrivacy(command,id,revision){
  }else if(command==='new'||command==='open'||command==='delete'){
   if(!savingChats)return null;
   const next=new Map(archivedChats);
-  let nextId=activeChatId, nextActive=chatCheckpoint||emptyChat();
+  let nextId=activeChatId, nextActive=latest||emptyChat();
   if(command==='delete'){
    if(id===activeChatId){nextId=randomUUID();nextActive=emptyChat();}
    else if(!next.delete(id))return null;
@@ -329,7 +359,10 @@ function changeChatPrivacy(command,id,revision){
    if(command==='open'){nextActive=next.get(id);next.delete(id);nextId=id;}
    else {nextActive=emptyChat();nextId=randomUUID();}
   }
-  if(next.size>24||!persistChatCheckpoint(envelope(nextActive,nextId,next)))return null;
+  if(next.size>24)return {error:'archive-full'};
+  const candidate=envelope(nextActive,nextId,next);
+  if(!checkpointEnvelopeFits(candidate))return {error:'profile-full'};
+  if(!persistChatCheckpoint(candidate))return null;
   activeChatId=nextId;
   archivedChats=next;
   chatCheckpoint=nextActive;
@@ -374,10 +407,13 @@ ipcMain.on('omh:chat-checkpoint:read',event=>{
 ipcMain.on('omh:chat-checkpoint:privacy',event=>{
  event.returnValue=isWorkspaceSender(event)?privacyState():null;
 });
-ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision)=>{
- const result=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision):null;
- if(result&&['new','open','delete','delete-all','disable','retry-restore'].includes(command)){pythonBroker?.invalidate();}
+ipcMain.on('omh:chat-checkpoint:change-privacy',(event,command,id,revision,current)=>{
+ const result=isWorkspaceSender(event)?changeChatPrivacy(command,id,revision,current):null;
+ if(result?.privacy&&['new','open','delete','delete-all','disable','retry-restore'].includes(command)){pythonBroker?.invalidate();}
  event.returnValue=result;
+});
+ipcMain.on('omh:chat-checkpoint:admit',(event,value,revision)=>{
+ event.returnValue=isWorkspaceSender(event)?admitChatReply(value,revision):'invalid';
 });
 ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
  let accepted=false;
@@ -385,17 +421,20 @@ ipcMain.on('omh:chat-checkpoint:write',(event,value,revision)=>{
   const snapshot=validatedChatCheckpoint(value);
   if(snapshot!==null&&revision===checkpointRevision){
    chatCheckpoint=snapshot;
-   accepted=true; // Memory recovery works even when durable storage fails.
-   if(savingChats)reportCheckpointPersistence(persistChatCheckpoint(envelope(snapshot)));
+   // Keep the latest valid memory checkpoint, but acknowledge success only
+   // when the requested durability was actually supplied.
+   accepted=!savingChats||persistChatCheckpoint(envelope(snapshot));
+   if(savingChats)reportCheckpointPersistence(accepted);
   }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: invalid or stale snapshot');
  }else if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)console.error('OMH checkpoint rejected: unauthorized frame');
  event.returnValue=accepted;
 });
+let runtimeUnavailable=false;
 const RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
  '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>OpenUI unavailable</h1><p>Use File → Retry OpenUI to reopen the local workspace. The runtime is not reset. The last stable chat checkpoint can be restored; in-progress replies may be lost.</p></main>'
 );
 const RUNTIME_RECOVERY_URL='data:text/html;charset=UTF-8,'+encodeURIComponent(
- '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>Local runtime unavailable</h1><p>Quit and restart OpenMind Harness to reconnect. The previous workspace address is no longer trusted. Your last saved chat checkpoint has not been cleared.</p></main>'
+ '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#e9dcff;font:16px system-ui;display:grid;place-items:center;min-height:95vh;margin:0}main{max-width:36rem;padding:24px;text-align:center}h1{color:#bb86fc}</style><main><h1>Local runtime unavailable</h1><p>There is no active workspace connection. Choose File → Quit, then reopen OpenMind Harness. Your last saved chat checkpoint has not been cleared.</p></main>'
 );
 function showRendererRecovery(target){
  if(quitting||!target||target.isDestroyed())return;
@@ -411,6 +450,19 @@ function retryOpenUI(target=windowRef){
   if(error.code!=='ERR_ABORTED')showRendererRecovery(target);
  });
 }
+function syncWorkspaceMenu(){
+ const menu=Menu.getApplicationMenu();
+ for(const id of ['open-workspace','retry-openui']){
+  const item=menu?.getMenuItemById(id);
+  if(item)item.enabled=Boolean(dashboardURL)&&!quitting;
+ }
+}
+function startupFailed(message){
+ runtimeUnavailable=true;
+ if(quitting)return;
+ showRendererRecovery(windowRef);
+ showFailure(message);
+}
 const runtimeFolder=()=>app.isPackaged?join(process.resourcesPath,'omh-runtime'):resolve(__dirname,'..');
 function startRuntime(){
  const root=runtimeFolder();
@@ -424,16 +476,27 @@ function startRuntime(){
  const child=spawn(process.execPath,[dashboard],{cwd:root,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']});
  runtime=child;
  const output=createInterface({input:child.stdout});
- let ready=false;
+ let ready=false,timedOut=false;
+ // A late readiness message must not restore trust after we declare failure.
+ // Keep ownership of a stalled child for the normal shutdown handshake.
+ const deadline=setTimeout(()=>{
+  if(ready||quitting||runtime!==child)return;
+  timedOut=true;
+  startupFailed('The local workspace did not report ready within 60 seconds.');
+ },60000);
+ deadline.unref();
  output.on('line',line=>{
-  const match=/^OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:\d+)$/.exec(line);
-  if(!match||ready||quitting||runtime!==child||child.exitCode!==null||child.signalCode!==null)return;
+  const match=/^OpenMind Harness dashboard at (http:\/\/127\.0\.0\.1:([1-9]\d{0,4}))$/.exec(line);
+  if(!match||Number(match[2])>65535||ready||timedOut||quitting||runtime!==child||child.exitCode!==null||child.signalCode!==null)return;
   ready=true;
+  clearTimeout(deadline);
   dashboardURL=match[1];
+  syncWorkspaceMenu();
   retryOpenUI();
  });
  child.stderr.on('data',data=>process.stderr.write('[OMH] '+String(data).slice(0,2000)));
  const revokeRuntime=message=>{
+  clearTimeout(deadline);
   if(runtime!==child)return;
   // Revoke IPC and navigation trust before any recovery navigation. A
   // stale loopback port can be reused by an unrelated local process.
@@ -442,7 +505,10 @@ function startRuntime(){
   clearPersonal();
   output.close();
   if(quitting)return;
-  if(!ready){showFailure(message);return;}
+  runtimeUnavailable=true;
+  syncWorkspaceMenu();
+  if(timedOut)return; // Recovery is already visible.
+  if(!ready){startupFailed(message);return;}
   console.error('OMH local runtime unavailable; workspace trust revoked');
   showRendererRecovery(windowRef);
  };
@@ -452,7 +518,7 @@ function startRuntime(){
 function showFailure(message){
  if(process.env.OMH_DESKTOP_SCREENSHOT_DIR){console.error(message);app.exit(1);return;}
  if(!windowRef||windowRef.isDestroyed())return;
- void dialog.showMessageBox(windowRef,{type:'error',title:'OMH runtime unavailable',message,detail:'Use File > Retry OpenUI after fixing the problem, or restart OpenMind Harness.'});
+ void dialog.showMessageBox(windowRef,{type:'error',title:'OMH runtime unavailable',message,detail:'Choose File → Quit, then reopen OpenMind Harness.'});
 }
 const recoveringContents=new WeakSet();
 function recoverRenderer(contents,details,source){
@@ -1084,7 +1150,7 @@ function createWindow({recovery=false}={}){
  windowRef.webContents.on('did-start-navigation',(_event,_url,inPlace,mainFrame)=>{if(mainFrame&&!inPlace){clearPersonal();cameraGrant=null;}});
  windowRef.webContents.on('context-menu',event=>event.preventDefault());
  // Avoid a blank application while the local dashboard starts.
- if(recovery){
+ if(recovery||runtimeUnavailable){
   void target.loadURL(dashboardURL?RECOVERY_URL:RUNTIME_RECOVERY_URL).catch(error=>showFailure('OpenUI recovery could not load: '+error.message));
  }else void windowRef.loadURL(dashboardURL ?? ('data:text/html;charset=UTF-8,'+encodeURIComponent(
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#06051a;color:#7defff;font:16px system-ui;display:grid;place-items:center;min-height:95vh}</style><main>◈ OMH · Starting local workspace…</main>'
@@ -1094,8 +1160,8 @@ function createWindow({recovery=false}={}){
 function menu(){
  const template=[
   {label:'File',submenu:[
-   {label:'Open Workspace',click:()=>retryOpenUI()},
-   {id:'retry-openui',label:'Retry OpenUI',accelerator:'CmdOrCtrl+R',click:()=>retryOpenUI()},
+   {id:'open-workspace',label:'Open Workspace',enabled:Boolean(dashboardURL),click:()=>retryOpenUI()},
+   {id:'retry-openui',label:'Retry OpenUI',enabled:Boolean(dashboardURL),accelerator:'CmdOrCtrl+R',click:()=>retryOpenUI()},
    {type:'separator'},
    {role:'quit'}
   ]},
@@ -1187,6 +1253,6 @@ if(!app.requestSingleInstanceLock()){
   pythonReady=initializePython();
   createWindow();
   if(process.env.OMH_DESKTOP_SCREENSHOT_DIR)setTimeout(()=>{console.error('OMH desktop screenshot startup timed out');app.exit(1);},70000).unref();
-  try{startRuntime();}catch(e){showFailure(e.message);}
+  try{startRuntime();}catch(e){startupFailed(e.message);}
  }).catch(error=>{console.error('OMH Electron startup error:',error);app.quit();});
 }
