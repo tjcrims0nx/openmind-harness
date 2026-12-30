@@ -7,7 +7,7 @@
 import {createInterface} from 'node:readline';
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {resolve} from 'node:path';
+import {realpathSync} from 'node:fs';
 
 // Bound concurrent SQLite subprocesses; cancellation and ping remain responsive.
 const MAX_ACTIVE_QUERIES=4;
@@ -85,7 +85,16 @@ export async function handleRPC(msg,signal){
  }
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+// The ESM loader resolves directory aliases (for example macOS /var), while
+// argv may retain the caller's spelling. This is entrypoint detection only;
+// process ownership comparisons and private lease validation remain exact.
+function isMainModule(){
+ if(typeof import.meta.main==='boolean')return import.meta.main;
+ try{
+  return Boolean(process.argv[1])&&realpathSync(process.argv[1])===realpathSync(fileURLToPath(import.meta.url));
+ }catch{return false;}
+}
+if(isMainModule()){
  let lines;
  const active=new Map(), inFlight=new Set();
  let closing=false, control=null;

@@ -34,7 +34,7 @@ function ping(child){
    clearTimeout(timer); lines.close(); child.off('exit',early);
    if(error)reject(error);else resolve();
   };
-  const early=()=>finish(Error('Synthetic server exited before ping'));
+  const early=(code,signal)=>finish(Error('Synthetic server exited before ping (code='+String(code)+', signal='+String(signal)+')'));
   const timer=setTimeout(()=>finish(Error('Synthetic server ping timed out')),5000);
   child.once('exit',early);
   lines.once('line',line=>{

@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp,rm,stat} from 'node:fs/promises';
+import {mkdtemp,rm,stat,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import {handleRPC,queryEvidence} from '../plugins/omjb-mcp/server.mjs';
 const request=(id,method,params)=>handleRPC({jsonrpc:'2.0',id,method,params});
 
-test('OMJB MCP exposes five read-only evidence functions with strict arguments',async()=>{
+test('OMJB MCP exposes five read-only evidence functions with strict arguments',async t=>{
  const init=await request(1,'initialize',{protocolVersion:'2025-11-25'});
  assert.equal(init.result.serverInfo.name,'openmind-jailbreak-lab-evidence');
  const list=await request(2,'tools/list',{});
@@ -20,6 +21,23 @@ test('OMJB MCP exposes five read-only evidence functions with strict arguments',
  assert.equal((await request(6,'tools/call',{name:'evil_shell',arguments:{}})).result.isError,true);
  assert.deepEqual((await request(7,'ping',{})).result,{});
  assert.equal(await handleRPC({jsonrpc:'2.0',method:'notifications/initialized'}),null);
+ // Exercise the exact executable entrypoint through both a real path and a
+ // symlinked directory, as on macOS /var → /private/var. No network or keys.
+ const root=await mkdtemp(join(tmpdir(),'omh-evidence entrypoint-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ const realDir=fileURLToPath(new URL('../plugins/omjb-mcp/',import.meta.url));
+ const alias=join(root,'aliased source');
+ await symlink(realDir,alias,process.platform==='win32'?'junction':'dir');
+ const env={PATH:process.env.PATH||'',SYSTEMROOT:process.env.SYSTEMROOT||''};
+ const options={input:JSON.stringify({jsonrpc:'2.0',id:1,method:'ping'})+'\n',encoding:'utf8',timeout:5000,env};
+ for(const entry of [join(realDir,'server.mjs'),join(alias,'server.mjs')]){
+  const out=execFileSync(process.execPath,[entry],options);
+  assert.deepEqual(JSON.parse(out||'null'),{jsonrpc:'2.0',id:1,result:{}},'entrypoint must ping through a directory alias');
+ }
+ const imported=execFileSync(process.execPath,['--input-type=module','--eval',
+  'await import('+JSON.stringify(pathToFileURL(join(alias,'server.mjs')).href)+'); process.stdout.write("imported\\n");'],options);
+ assert.equal(imported,'imported\n','ordinary import must not start stdio service');
+ t.diagnostic('Canonical and aliased entrypoint ping; aliased import stays inactive.');
 });
 
 test('OMJB MCP is disabled without explicit evidence database',async()=>{
