@@ -15,7 +15,8 @@ test('desktop entry bundles local OMH runtime on every OS',()=>{
  assert.match(main,/ELECTRON_RUN_AS_NODE:'1'/);
  assert.match(main,/app\.isPackaged/);
  assert.match(main,/127\\\.0\\\.0\\\.1/);
- assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/modules'));
+ const modules=config.build.extraResources.find(x=>x.to==='omh-runtime/modules');
+ assert.ok(modules?.filter.includes('omjb-lifecycle.mjs')&&modules.filter.includes('owned-process-probe.mjs'),'installed runtime must include the lifecycle and native ownership probe');
  assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/lib'));
  assert.ok(config.build.extraResources.some(x=>x.to==='omh-runtime/plugins/omjb-mcp'));
  assert.ok(!config.build.extraResources.some(x=>x.to==='omh-runtime/dashboard'));

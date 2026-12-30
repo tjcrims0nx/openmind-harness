@@ -252,7 +252,7 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  assert.ok(isAlive(stale.pid));
  const c=client();
  const status=await c.start();
- assert.equal(status.state,'connected');
+ assert.equal(status.state,'connected',status.lastError??undefined);
  assert.notEqual(status.pid,stale.pid);
  assert.equal(isAlive(stale.pid),false,'stale server must be stopped, not left running');
  assert.ok(isAlive(status.pid));
@@ -353,7 +353,7 @@ test('a stale record with a valid owner id does not stop another profile server 
  await writeFile(pidFileB,`${pidA}\n${evidenceOwnerId(b.configPath)}\n`);
  const clientB=b.client();
  const statusB=await clientB.start();
- assert.equal(statusB.state,'connected');
+ assert.equal(statusB.state,'connected',statusB.lastError??undefined);
  assert.notEqual(statusB.pid,pidA);
  assert.equal(clientA.status().state,'connected');
  assert.equal(clientA.status().pid,pidA);

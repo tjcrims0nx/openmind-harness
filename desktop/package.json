@@ -77,6 +77,7 @@
           "native-read-approvals.mjs",
           "omjb-authorized.mjs",
           "omjb-lifecycle.mjs",
+          "owned-process-probe.mjs",
           "plugin-registry.mjs",
           "provider-auth.mjs",
           "runtime-discovery.mjs",

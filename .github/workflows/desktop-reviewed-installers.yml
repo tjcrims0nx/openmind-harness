@@ -32,8 +32,8 @@ jobs:
           test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-win
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 9322d9ea9ba57f689729df723372ebe5f37d6e0e
-          test "$(git rev-parse 'HEAD^1^{tree}')" = f3e3153eb2c45d30b7842bec9ce7be6977ea2487
+          test "$(git rev-parse HEAD^)" = 1559fe6945a8d90b50e3315d52b27362da39bc33
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 19fd592893536b8115774df7ff3a9c6746469e7b
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -60,16 +60,16 @@ jobs:
           export NODE_PATH="$PWD/desktop/node_modules"
           unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
           node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs modules/omjb-lifecycle-win.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
-          for summary in '# tests 166' '# fail 0' '# cancelled 0'; do
+          for summary in '# tests 168' '# fail 0' '# cancelled 0'; do
             grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
           done
           if [[ "$RUNNER_OS" = Windows ]]; then
-            grep -Fx '# pass 164' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -Fx '# pass 166' "$RUNNER_TEMP/omh-source-suite.tap"
             grep -Fx '# skipped 2' "$RUNNER_TEMP/omh-source-suite.tap"
             grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
             grep -F '# SKIP NTFS does not expose POSIX permission bits' "$RUNNER_TEMP/omh-source-suite.tap"
           else
-            grep -Fx '# pass 166' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -Fx '# pass 168' "$RUNNER_TEMP/omh-source-suite.tap"
             grep -Fx '# skipped 0' "$RUNNER_TEMP/omh-source-suite.tap"
           fi
       - name: Build and verify Windows WASI runtime for installer

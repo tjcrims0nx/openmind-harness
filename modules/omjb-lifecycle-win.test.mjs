@@ -1,4 +1,5 @@
 // Additional Windows lane tests; portable shape and own-child fixture can also be checked on Linux.
+import {runOwnershipProbe} from './owned-process-probe.mjs';
 import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -111,14 +112,14 @@ test('stale ownership with space-containing registered paths preserves foreign m
  assert.ok(isAlive(foreign.pid));
  await writeFile(pidFile,foreign.pid+'\n'+owner+'\n');
  const first=client();const firstStatus=await first.start();
- assert.equal(firstStatus.state,'connected');assert.notEqual(firstStatus.pid,foreign.pid);
+ assert.equal(firstStatus.state,'connected',firstStatus.lastError??undefined);assert.notEqual(firstStatus.pid,foreign.pid);
  assert.ok(isAlive(foreign.pid),'wrong live marker must survive even when the pid record has this profile owner');
  await first.stop();
  const stale=launch(owner);assert.ok(isAlive(stale.pid));
  const staleExited=new Promise(resolve=>stale.once('exit',resolve));
  await writeFile(pidFile,stale.pid+'\n'+owner+'\n');
  const second=client();const secondStatus=await second.start();
- assert.equal(secondStatus.state,'connected');assert.notEqual(secondStatus.pid,stale.pid);
+ assert.equal(secondStatus.state,'connected',secondStatus.lastError??undefined);assert.notEqual(secondStatus.pid,stale.pid);
  assert.equal(isAlive(stale.pid),false,'the positively owned spaced-path stale server must exit before replacement');
  await waitFor(()=>stale.exitCode!==null||stale.signalCode!==null);
  await staleExited;
@@ -139,4 +140,35 @@ test('stale ownership with space-containing registered paths preserves foreign m
   // Remove only this synthetic record before ordinary cleanup.
   await rm(pidFile,{force:true});
  }
+});
+
+test('noninteractive ownership helper gets EOF; failure diagnostics retain only allowlisted phases',async()=>{
+ const fixture=(script,limit=4000)=>runOwnershipProbe(process.execPath,['-e',script],evidenceChildEnvironment(),limit);
+ assert.deepEqual(await fixture("process.stdin.resume();process.stdin.on('end',()=>console.log('foreign'));"),{state:'foreign'});
+ assert.deepEqual(await fixture("process.stderr.write('do-not-log-this\\nomh-owner:lookalike-secret\\nomh-owner:query\\n');console.log('blocked');"),{state:'blocked',reason:'inspection:query'});
+ assert.deepEqual(await fixture("console.log('wrong-result');"),{state:'blocked',reason:'invalid-output:startup'});
+ assert.deepEqual(await fixture("process.stderr.write('oversize'.repeat(1024));"),{state:'blocked',reason:'output-limit:startup'});
+ assert.deepEqual(await fixture("process.stderr.write('omh-owner:open\\n');setInterval(()=>{},10000);",1500),{state:'blocked',reason:'deadline:open'});
+});
+
+test('stop joins the in-flight startup before an app profile can be removed',async t=>{
+ const {client,cleanup,configPath}=await fixture();t.after(cleanup);
+ let observeOpening,finishOpening;
+ const opening=new Promise(r=>{observeOpening=r;});
+ const hold=new Promise(r=>{finishOpening=r;});
+ const c=client({bridgeFactory:async()=>{
+  observeOpening();await hold;
+  return {tools:[],close:async()=>{}};
+ }});
+ const starting=c.start();
+ // A failed setup must fail the test, not leave it waiting for an event.
+ await Promise.race([opening,starting.then(()=>{throw Error('startup settled before handshake');})]);
+ let stopped=false;
+ const stopping=c.stop().then(()=>{stopped=true;});
+ try{
+  await new Promise(r=>setTimeout(r,80));
+  assert.equal(stopped,false,'must wait for in-flight initialisation or its cancellation');
+ }finally{finishOpening();await Promise.all([starting,stopping]);}
+ assert.equal(c.status().state,'stopped');assert.equal(c.status().pid,null);
+ await assert.rejects(readFile(join(configPath,'..','omh-evidence-mcp.pid')),{code:'ENOENT'});
 });
