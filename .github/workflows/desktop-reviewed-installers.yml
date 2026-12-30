@@ -32,8 +32,8 @@ jobs:
           test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-linux
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 9322d9ea9ba57f689729df723372ebe5f37d6e0e
-          test "$(git rev-parse 'HEAD^1^{tree}')" = f3e3153eb2c45d30b7842bec9ce7be6977ea2487
+          test "$(git rev-parse HEAD^)" = bf47255a630da19cc4448c14c7294841f6c477d9
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 5f13f9138e4a39e3b6c9ff3b79fd5377a91477f2
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -72,6 +72,17 @@ jobs:
             grep -Fx '# pass 164' "$RUNNER_TEMP/omh-source-suite.tap"
             grep -Fx '# skipped 0' "$RUNNER_TEMP/omh-source-suite.tap"
           fi
+      - name: Exact coding snapshot source suite
+        if: matrix.target == 'linux'
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          node --test --test-reporter=tap frontend-next/scripts/local-coding.test.mjs | tee "$RUNNER_TEMP/omh-coding-source.tap"
+          for summary in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/omh-coding-source.tap"
+          done
       - name: Build and verify Windows WASI runtime for installer
         if: matrix.target == 'win'
         shell: pwsh
@@ -305,6 +316,17 @@ jobs:
           timeout --kill-after=15s 8m xvfb-run -a node ../scripts/smoke-installed-openui-chat.cjs
           timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-python.cjs
           timeout --kill-after=15s 4m xvfb-run -a node ../scripts/smoke-installed-personal-picker.cjs
+          export OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-coding"
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-local-coding.cjs
+          python3 - "$OMH_TEST_OUTPUT/installed-local-coding.json" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1]) as f: e=json.load(f)
+          assert e['commit']==os.environ['OMH_TEST_COMMIT'] and e['packageSha256']==os.environ['OMH_TEST_PACKAGE_SHA256'] and e['platform']=='linux'
+          flags=('installedFileInput','virtualPathDenial','staticChecks','explicitExcerpt','noAutomaticSend','nativePersonalConsent','exactWireExcerpt','sourceChatMemoryOnly','sourceDraftOverwriteGuard','modelAndEnterGuard','stopRestored','failedSendRestored','successHistoryBound','actualCopyPaste','manualReviewAndUndo','hostSourceUnchanged','accountEndpointGuard','restartCleared')
+          assert all(e[k] is True for k in flags)
+          assert e['upstreamRequests']==6 and e['invalidRequests']==0 and e['externalRendererRequests']==0 and e['stops']==1
+          PY
           LAUNCH_INSIDE_KEYRING
           test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
           python3 - "$OMJB_DB_PATH" <<'PY'
