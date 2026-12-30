@@ -2,14 +2,15 @@
   "name": "openmind-harness-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "OpenMind Harness desktop shell for Windows and Linux",
+  "description": "OpenMind Harness desktop shell for Windows, Linux and Apple Silicon macOS",
   "main": "main.cjs",
   "scripts": {
     "start": "node make-icon.cjs && electron .",
     "dist": "node package-desktop.cjs",
     "predist:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../native/windows/build.ps1",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
-    "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never"
+    "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never",
+    "dist:mac": "node make-icon.cjs && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },
   "devDependencies": {
     "electron": "45.4.1",
@@ -115,6 +116,11 @@
         "nsis",
         "portable"
       ]
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.developer-tools",
+      "artifactName": "OMH-Desktop-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "target": [

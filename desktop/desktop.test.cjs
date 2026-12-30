@@ -33,13 +33,14 @@ test('renderer uses isolated sandbox and restricts navigations',()=>{
  assert.match(main,/setPermissionRequestHandler/);
  assert.doesNotMatch(main,/--no-sandbox/);
 });
-test('build output includes branded installers on Windows and Linux',()=>{
- for(const command of ['dist:win','dist:linux'])assert.ok(config.scripts[command]);
+test('build output includes branded installers on Windows, Linux and Apple Silicon macOS',()=>{
+ for(const command of ['dist:win','dist:linux','dist:mac'])assert.ok(config.scripts[command]);
  assert.deepEqual(config.build.win.target,['nsis','portable']);
  assert.notEqual(config.build.portable?.artifactName,undefined,'portable must have its own filename');
  assert.notEqual(config.build.portable.artifactName,config.build.artifactName);
- assert.equal(config.build.mac,undefined);
- assert.equal(config.scripts['dist:mac'],undefined);
+ assert.deepEqual(config.build.mac.target,['dmg']);
+ assert.match(config.scripts['dist:mac'],/--mac dmg --arm64 --publish never/);
+ assert.match(config.scripts['dist:mac'],/-c\.mac\.identity=- .* -c\.mac\.notarize=false/);
  assert.deepEqual(config.build.linux.target,['AppImage','deb']);
  assert.match(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/'assets','brand','app-icon\.webp/);
  assert.doesNotMatch(readFileSync(join(__dirname,'make-icon.cjs'),'utf8'),/dashboard/);

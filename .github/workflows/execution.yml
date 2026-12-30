@@ -1,6 +1,7 @@
 name: Windows execution acceptance
 on:
   push:
+    branches-ignore: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
     paths: ['native/windows/**','modules/sandbox.mjs','scripts/smoke-windows-execution.mjs','.github/workflows/execution.yml']
   workflow_dispatch:
 permissions:

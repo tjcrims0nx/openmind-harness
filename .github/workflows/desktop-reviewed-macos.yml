@@ -1,0 +1,202 @@
+name: Reviewed desktop Apple Silicon DMG
+'on':
+  workflow_call:
+    inputs:
+      retain-installer:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  package-and-test:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exact reviewed branch and standard Apple Silicon runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
+          test "$GITHUB_EVENT_NAME" = push
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 0046bdbe4a888eb5d9416fd3aa116e86e1c57cd5
+          test "$(git rev-parse 'HEAD^1^{tree}')" = ec7795ebdc615addad1b0d396d67bf365cb10b24
+          test "$(uname -m)" = arm64
+          git rev-parse 'HEAD^{tree}'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Build frontend and pinned MCP bridge and run source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix frontend-next ci --no-audit --no-fund
+          npm --prefix frontend-next run build
+          npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk run build
+          npm --prefix desktop install --no-audit --no-fund
+          export NODE_PATH="$PWD/desktop/node_modules"
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
+          for summary in '# tests 164' '# pass 163' '# fail 0' '# cancelled 0' '# skipped 1'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
+          done
+          grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
+          npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+      - name: Package ad-hoc Apple Silicon DMG and verify full runtime inventory
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          npm run dist:mac
+          node verify-packages.cjs mac
+          cd ../dist/desktop
+          shasum -a 256 -c SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt | tr -d ' ')" = 1
+      - name: Mount and verify exact installed application and run real MCP and recovery
+        shell: bash
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/desktop/OMH-Desktop-*-mac-arm64.dmg)
+          test "${#packages[@]}" = 1
+          dmg="${packages[0]}"
+          umask 077
+          root=$(mktemp -d)
+          root=$(cd "$root" && pwd -P)
+          mkdir -p "$root/mount" "$root/install" "$root/profile" "$root/config" "$RUNNER_TEMP/omh-mac-evidence"
+          hdiutil verify "$dmg"
+          hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" "$dmg"
+          trap 'hdiutil detach "$root/mount" >/dev/null 2>&1 || true' EXIT
+          ditto "$root/mount/OpenMind Harness.app" "$root/install/OpenMind Harness.app"
+          hdiutil detach "$root/mount"
+          trap - EXIT
+          bundle="$root/install/OpenMind Harness.app"
+          codesign --verify --deep --strict "$bundle"
+          name=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")
+          app="$bundle/Contents/MacOS/$name"
+          test -x "$app"
+          test "$(lipo -archs "$app")" = arm64
+          built="dist/desktop/mac-arm64/OpenMind Harness.app/Contents/Resources"
+          cmp "$built/app.asar" "$bundle/Contents/Resources/app.asar"
+          diff -qr "$built/omh-runtime" "$bundle/Contents/Resources/omh-runtime"
+          printf 'OMH_TEST_APP=%s\n' "$app" >> "$GITHUB_ENV"
+          export XDG_CONFIG_HOME="$root/config" OMH_WORKSPACE="$root/workspace" OMH_STATE_DIR="$root/state" OMJB_DB_PATH="$root/evidence.db"
+          export OMJB_PYTHON=$(command -v python3)
+          python3 - "$OMJB_DB_PATH" <<'PYSQL'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          PYSQL
+          before=$(shasum -a 256 "$OMJB_DB_PATH")
+          export OMH_NATIVE_EVIDENCE_PROFILE=1
+          ELECTRON_RUN_AS_NODE=1 "$app" "$bundle/Contents/Resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+          test -s "$XDG_CONFIG_HOME/openmind-harness/evidence.json"
+          python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PYCONFIG'
+          import json, sys
+          with open(sys.argv[1]) as f: cfg=json.load(f)
+          assert cfg['mcp']['omjb-evidence']['enabled'] is False
+          cfg['mcp']['omjb-evidence']['enabled']=True
+          with open(sys.argv[1],'w') as f: json.dump(cfg,f)
+          PYCONFIG
+          export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(shasum -a 256 "$dmg" | awk '{print $1}')
+          printf 'OMH_DESKTOP_PACKAGE_SHA256=%s\n' "$OMH_DESKTOP_PACKAGE_SHA256" >> "$GITHUB_ENV"
+          export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          for launch in first restart; do
+            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-mac-evidence/$launch"
+            mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
+            "$app" --user-data-dir="$root/profile" --disable-gpu
+            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR" <<'PYRECEIPTS'
+          import json, os, pathlib, sys
+          root=pathlib.Path(sys.argv[1])
+          def read(name): return json.loads((root/name).read_text())
+          e=read('mcp-acceptance.json')
+          assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
+          assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          assert e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
+          assert e['installedCallCancellation'] and e['commitSha']==os.environ['GITHUB_SHA']
+          assert e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+          assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
+          assert e['pidsPositiveDistinct'] and e['oldPidsTerminated']
+          assert len({e['initialPid'],e['reconnectedPid'],e['enabledPid']})==3
+          recovery=read('openui-recovery.json')
+          assert all(recovery[k] is True for k in ('rendererCrash','replacedWindow','rendererReplaced','recoveryPage','retry','sameRuntime','chatRestored','draftRestored','recoveryAccessDenied')) and recovery['legacyRoute']==404
+          single=read('single-instance.json')
+          assert all(single[k] is True for k in ('duplicateExited','primaryNotified','sameRuntime','sameWindow','checkpointPreserved'))
+          layout=read('openui-layout.json')
+          assert len(layout['layouts'])==4 and all(row['draftPreserved'] and row['composer'] and row['send'] for row in layout['layouts'])
+          for name in ['omh-chat-desktop.png','omh-chat-mobile.png','omh-settings-desktop.png','omh-openui-recovery.png']:
+              assert (root/name).read_bytes()[:8]==b'\x89PNG\r\n\x1a\n'
+          print('PASS: installed real MCP/reconnect/approval/cancellation, layout and renderer/single-instance recovery')
+          PYRECEIPTS
+          done
+          test "$(shasum -a 256 "$OMJB_DB_PATH")" = "$before"
+          python3 - "$OMJB_DB_PATH" <<'PYINTEGRITY'
+          import sqlite3, sys
+          with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
+              assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+          PYINTEGRITY
+          node scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-mac-evidence"
+          test "$(shasum -a 256 "$OMJB_DB_PATH")" = "$before"
+      - name: Installed controlled chat, real copy, encrypted reload and attachments
+        shell: bash
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_CHAT_MODE: fixture
+          OMH_TEST_COMMIT: ${{ github.sha }}
+          OMH_TEST_VERIFY_PRODUCTION_ARCHIVE: '1'
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-mac-evidence/chat
+        run: |
+          set -euo pipefail
+          export OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
+          node scripts/smoke-installed-openui-chat.cjs
+          node scripts/smoke-installed-macos-attachment.cjs "$OMH_TEST_APP" "$RUNNER_TEMP/omh-mac-evidence"
+          echo 'UNTESTED: native macOS file dialog and native personal-provider consent; this is not a complete release gate.'
+          echo 'UNTESTED: notarization, Developer ID signing, physical-device operation and live paid provider calls.'
+      - name: Stage only verified exact candidate installer
+        if: inputs.retain-installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/desktop/OMH-Desktop-*-mac-arm64.dmg)
+          test "${#packages[@]}" = 1
+          dmg="${packages[0]}"
+          test "$(shasum -a 256 "$dmg" | awk '{print $1}')" = "$OMH_DESKTOP_PACKAGE_SHA256"
+          bytes=$(stat -f '%z' "$dmg")
+          test "$bytes" -gt 0
+          test "$bytes" -le 157286400
+          mkdir -p mac-output
+          cp "$dmg" dist/desktop/SHA256SUMS.txt mac-output/
+          (cd mac-output && shasum -a 256 -c SHA256SUMS.txt)
+          printf 'Exact tested candidate bytes: %s\n' "$bytes"
+      - name: Retain test candidate, not a release
+        if: inputs.retain-installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: omh-desktop-macos-arm64-candidate
+          path: mac-output/*
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

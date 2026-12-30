@@ -483,6 +483,8 @@ function createWindow({recovery=false}={}){
   backgroundColor:'#06051a',title:'OpenMind Harness',
   icon:join(__dirname,'icon.png'),
   show:false,autoHideMenuBar:process.platform!=='darwin',
+  // Exercise actual resize targets on the small macOS CI virtual display.
+  ...(process.platform==='darwin'&&process.env.GITHUB_ACTIONS==='true'&&process.env.OMH_DESKTOP_SCREENSHOT_DIR?{enableLargerThanScreen:true}:{}),
   webPreferences:{
    nodeIntegration:false,nodeIntegrationInSubFrames:false,contextIsolation:true,sandbox:true,
    preload:join(__dirname,'chat-preload.cjs'),

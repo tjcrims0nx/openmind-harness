@@ -2,6 +2,7 @@ name: OMH module tests
 on:
   workflow_call:
   push:
+    branches-ignore: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
   pull_request:
   workflow_dispatch:
 concurrency:

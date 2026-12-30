@@ -84,7 +84,7 @@ async function findNativeLabel(window, label, checkFocus) {
 }
 async function linuxNativeAction(pid, title, button, selectedPath) {
   const picker = title === 'Attach files' || title === 'Open Files';
-  const confirm = title === 'Run Python locally?' ? 'Run Python' : undefined;
+  const confirm = title === 'Run Python locally?' ? 'Run Python' : title === 'Use personal provider' ? 'Use personal key' : undefined;
   assert.ok(picker || confirm, 'Unexpected native dialog');
   if (selectedPath !== undefined) {
     assert.ok(picker && button === 'Open' && isAbsolute(selectedPath), 'Invalid picker action');
@@ -137,6 +137,12 @@ async function linuxNativeAction(pid, title, button, selectedPath) {
   }
 }
 async function nativeAction(app, title, button, selectedPath) {
+  const picker = ['Attach files','Open Files','Open'].includes(title);
+  assert.ok((picker && (button==='Cancel'||button==='Open')) ||
+    (title==='Run Python locally?' && ['Cancel','Run Python'].includes(button)) ||
+    (title==='Use personal provider' && ['Cancel','Use personal key'].includes(button)),
+    'Unexpected test dialog or button');
+  assert.ok(selectedPath===undefined || (picker && button==='Open' && isAbsolute(selectedPath)));
   // Playwright's OS spawn process can be a Windows cmd.exe wrapper.
   // The Electron main process is the owner we need, not its launcher.
   const pid = await app.evaluate(() => process.pid);

@@ -3,6 +3,7 @@ on:
   workflow_call:
   workflow_dispatch:
   push:
+    branches-ignore: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
     paths:
       - 'linux-setup.sh'
       - 'windows-setup.ps1'

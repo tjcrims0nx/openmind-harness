@@ -30,7 +30,8 @@ const sha=value=>createHash('sha256').update(value).digest('hex');
 // Verify the exact verifier packaged beside the app, not just the source used
 // by this test driver. The upstream audit revision is separate from the host's
 // adapted, supervised stdio transport revision.
-const installedAuditDir=join(dirname(appPath),'resources','omh-runtime','modules','bridge-audit');
+const installedResources=process.platform==='darwin'?join(dirname(appPath),'..','Resources'):join(dirname(appPath),'resources');
+const installedAuditDir=join(installedResources,'omh-runtime','modules','bridge-audit');
 const attribution=await readFile(join(installedAuditDir,'UPSTREAM.md'),'utf8');
 const expectedAttribution=await readFile(new URL('../modules/bridge-audit/UPSTREAM.md',import.meta.url),'utf8');
 assert.ok(attribution===expectedAttribution&&attribution.includes('Blackfrost-AI'),'Installed audit attribution does not match the release source');

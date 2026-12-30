@@ -1,0 +1,348 @@
+name: Updated installed desktop candidates
+on:
+  push:
+    branches: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
+permissions:
+  contents: read
+concurrency:
+  group: omh-updated-desktop-single-package
+  cancel-in-progress: false
+jobs:
+  native:
+    if: github.ref_name != 'build/updated-desktop-20261229-mac'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(github.ref_name == 'build/updated-desktop-20261229-win' && '[{"os":"windows-2022","target":"win","suffix":"win-x64.exe"}]' || '[{"os":"ubuntu-24.04","target":"linux","suffix":"linux-amd64.deb"}]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin approved source parent and branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          case "$GITHUB_REF_NAME" in
+            build/updated-desktop-20261229-win|build/updated-desktop-20261229-linux) ;;
+            *) exit 1 ;;
+          esac
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 0046bdbe4a888eb5d9416fd3aa116e86e1c57cd5
+          test "$(git rev-parse 'HEAD^1^{tree}')" = ec7795ebdc615addad1b0d396d67bf365cb10b24
+          git diff --name-only HEAD^ HEAD
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install desktop build tooling
+        run: npm install --no-audit --no-fund
+      - name: Build pinned desktop MCP bridge
+        run: |
+          npm --prefix bridge-sdk ci --ignore-scripts --no-audit --no-fund
+          npm --prefix bridge-sdk run build
+      - name: Build OpenUI
+        working-directory: frontend-next
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Exact source regression suite
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$PWD/desktop/node_modules"
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
+          for summary in '# tests 164' '# fail 0' '# cancelled 0'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
+          done
+          if [[ "$RUNNER_OS" = Windows ]]; then
+            grep -Fx '# pass 162' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -Fx '# skipped 2' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -F '# SKIP NTFS does not expose POSIX permission bits' "$RUNNER_TEMP/omh-source-suite.tap"
+          else
+            grep -Fx '# pass 164' "$RUNNER_TEMP/omh-source-suite.tap"
+            grep -Fx '# skipped 0' "$RUNNER_TEMP/omh-source-suite.tap"
+          fi
+      - name: Build and verify Windows WASI runtime for installer
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: ../scripts/stage-windows-python-wasi.ps1
+      - name: Build one Windows NSIS installer
+        if: matrix.target == 'win'
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          & pwsh -NoProfile -File ../native/windows/build.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Executor build failed' }
+          node make-icon.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Icon build failed' }
+          npx --no-install electron-builder --win nsis --x64 --publish never
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS build failed' }
+      - name: Build one Linux DEB
+        if: matrix.target == 'linux'
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          set -euo pipefail
+          node make-icon.cjs
+          npx --no-install electron-builder --linux deb --x64 --publish never
+      - name: Verify primary installer inventory and hash
+        env:
+          OMH_EXPECT_WINDOWS_WASI: ${{ matrix.target == 'win' && '1' || '0' }}
+        run: node verify-packages.cjs ${{ matrix.target }} --primary-only
+      - name: Install, launch and uninstall the Windows NSIS package
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem ../dist/desktop/OMH-Desktop-*-win-*.exe | Where-Object Name -NotLike '*-portable.exe')
+          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
+          if (Test-Path $target) { throw 'Install directory already exists' }
+          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          $installedSandbox = Join-Path $target 'resources/omh-runtime/modules/sandbox.mjs'
+          node ../scripts/smoke-windows-execution.mjs $installedSandbox
+          if ($LASTEXITCODE -ne 0) { throw 'Installed AppContainer execution smoke failed' }
+          $fixture = Join-Path $env:RUNNER_TEMP 'omh-mcp-fixture'
+          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
+          $env:XDG_CONFIG_HOME = Join-Path $fixture 'config'
+          $env:OMH_WORKSPACE = Join-Path $fixture 'workspace'
+          $env:OMH_STATE_DIR = Join-Path $fixture 'state'
+          $env:OMJB_DB_PATH = Join-Path $fixture 'evidence.db'
+          $env:OMJB_PYTHON = (Get-Command python -ErrorAction Stop).Source
+          @'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
+          $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
+          New-Item -ItemType Directory -Path $env:XDG_CONFIG_HOME -ErrorAction Stop | Out-Null
+          $env:OMH_NATIVE_EVIDENCE_PROFILE = '1'
+          $runtime = Join-Path $target 'resources/omh-runtime'
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          try {
+            $script = Join-Path $runtime 'scripts/provision-native-evidence.mjs'
+            $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+            $startInfo.FileName = $app
+            $startInfo.UseShellExecute = $false
+            $startInfo.ArgumentList.Add($script)
+            $startInfo.ArgumentList.Add($env:OMJB_DB_PATH)
+            $provision = [System.Diagnostics.Process]::Start($startInfo)
+            if ($null -eq $provision) { throw 'Native MCP provisioning process did not start' }
+            if (-not $provision.WaitForExit(60000)) {
+              $provision.Kill($true)
+              $provision.WaitForExit()
+              throw 'Native MCP provisioning timed out'
+            }
+            if ($provision.ExitCode -ne 0) { throw "Native MCP provisioning failed: $($provision.ExitCode)" }
+          } finally {
+            Remove-Item Env:ELECTRON_RUN_AS_NODE
+          }
+          $configPath = Join-Path $env:XDG_CONFIG_HOME 'openmind-harness/evidence.json'
+          if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { throw 'Provisioning exited without creating the native configuration' }
+          $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+          if ($cfg.mcp.'omjb-evidence'.enabled -ne $false) { throw 'Provisioning must be disabled by default' }
+          # Explicit operator setup in a disposable CI profile, before launching.
+          $cfg.mcp.'omjb-evidence'.enabled = $true
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM $configPath
+          $bytes = New-Object byte[] 32
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $token = [Convert]::ToHexString($bytes)
+          Write-Output "::add-mask::$token"
+          $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
+          $env:OMH_DESKTOP_PACKAGE_SHA256 = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
+          foreach ($launch in 'first', 'restart') {
+            $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
+            New-Item -ItemType Directory -Path $env:OMH_DESKTOP_SCREENSHOT_DIR -Force | Out-Null
+            $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
+            if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
+            $recovery = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'openui-recovery.json') -Raw | ConvertFrom-Json
+            if (-not $recovery.rendererCrash -or -not $recovery.replacedWindow -or -not $recovery.rendererReplaced -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or -not $recovery.chatRestored -or -not $recovery.draftRestored -or -not $recovery.recoveryAccessDenied -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
+            foreach ($size in 'desktop', 'mobile') {
+              $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
+              if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
+            }
+          }
+            # Acceptance must produce evidence for each installed launch.
+          foreach ($launch in 'first', 'restart') {
+            $path = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch/mcp-acceptance.json"
+            if (-not (Test-Path $path)) { throw "Missing MCP acceptance evidence on $launch" }
+            $e = Get-Content $path -Raw | ConvertFrom-Json
+            $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
+            if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
+            if (!$e.installedCallCancellation -or $e.bridgeRevision -ne '39b0f9a8d9872077524c5c99e5721aba1deff367' -or $e.commitSha -ne $env:GITHUB_SHA -or $e.packageSha256 -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Pinned bridge provenance or cancellation missing' }
+            if ($e.auditedEvidenceCalls -ne 5 -or $e.auditEventsAdded -ne 17 -or -not $e.invalidArgumentsDenied -or -not $e.unauthorizedCallsDenied) { throw "Audited MCP tool acceptance failed on $launch" }
+            $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
+            if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
+          }
+          if ((Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash -ne $dbHash) { throw 'Evidence database changed' }
+          & $env:OMJB_PYTHON -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1].replace(chr(92),'/')+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'" $env:OMJB_DB_PATH
+          if ($LASTEXITCODE -ne 0) { throw 'Evidence integrity check failed' }
+          $pw = Join-Path $env:RUNNER_TEMP 'omh-signed-audit-pw'
+          npm install --prefix $pw --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+          if ($LASTEXITCODE -ne 0) { throw 'Install signed-audit driver dependency failed' }
+          $env:NODE_PATH = Join-Path $pw 'node_modules'
+          node ../scripts/smoke-installed-signed-audit.mjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed signed audit acceptance failed' }
+          node ../scripts/smoke-installed-native-chat-picker.cjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
+          if ($LASTEXITCODE -ne 0) { throw 'Installed native chat picker acceptance failed' }
+          $env:OMH_TEST_APP = $app
+          $env:OMH_TEST_COMMIT = $env:GITHUB_SHA
+          $env:OMH_TEST_PACKAGE_SHA256 = $env:OMH_DESKTOP_PACKAGE_SHA256
+          $env:OMH_TEST_CHAT_MODE = 'fixture'
+          $env:OMH_TEST_VERIFY_PRODUCTION_ARCHIVE = '1'
+          $env:OMH_TEST_WINDOWS_RECOVERY_OVERLAP = '1'
+          $env:OMH_TEST_OUTPUT = Join-Path $env:RUNNER_TEMP 'omh-installed-chat'
+          node ../scripts/smoke-installed-openui-chat.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed controlled chat/privacy failed' }
+          node ../scripts/smoke-installed-python.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed consent/worksheet failed' }
+          node ../scripts/smoke-installed-personal-picker.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Installed personal picker failed' }
+          Remove-Item Env:NODE_PATH
+          Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
+          $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
+      - name: Install and verify Linux DEB MCP lifecycle
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(../dist/desktop/*.deb)
+          test "${#packages[@]}" -eq 1
+          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 xdotool x11-apps x11-utils imagemagick tesseract-ocr "${packages[0]}"
+          # Reuse the isolated runner's existing supported Python sandbox preparation.
+          bash ../scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles libsecret-tools
+          if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+            sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          else
+            sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          fi
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
+          test -x "$app"
+          fixture=$(mktemp -d)
+          export XDG_CONFIG_HOME="$fixture/config" OMH_WORKSPACE="$fixture/workspace" OMH_STATE_DIR="$fixture/state" OMJB_DB_PATH="$fixture/evidence.db"
+          export OMJB_PYTHON=$(command -v python3)
+          python3 - "$OMJB_DB_PATH" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect(sys.argv[1]) as db:
+              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+          PY
+          hash=$(sha256sum "$OMJB_DB_PATH")
+          mkdir -p "$XDG_CONFIG_HOME"
+          export OMH_NATIVE_EVIDENCE_PROFILE=1
+          ELECTRON_RUN_AS_NODE=1 "$app" "$(dirname "$app")/resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+          python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f: cfg=json.load(f)
+          assert cfg['mcp']['omjb-evidence']['enabled'] is False
+          cfg['mcp']['omjb-evidence']['enabled']=True
+          with open(sys.argv[1],'w') as f: json.dump(cfg,f)
+          PY
+          export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
+          export OMH_DESKTOP_MCP_ACCEPTANCE=1
+          pw="$RUNNER_TEMP/omh-signed-audit-pw"
+          npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+          export NODE_PATH="$pw/node_modules"
+          bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
+          app=$1
+          for launch in first restart; do
+            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
+            mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
+            timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
+            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              e=json.load(f)
+          assert all(e[k] is True for k in ("rendererCrash","replacedWindow","rendererReplaced","recoveryPage","retry","sameRuntime","chatRestored","draftRestored","recoveryAccessDenied")) and e["legacyRoute"] == 404
+          PY
+            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              e=json.load(f)
+          assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
+          assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+          import os
+          assert e['installedCallCancellation'] and e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
+          assert e['commitSha']==os.environ['GITHUB_SHA'] and e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+          assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
+          pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
+          assert all(p>0 for p in pids) and len(set(pids))==3
+          PY
+          done
+          timeout 260 xvfb-run -a node ../scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
+          timeout 160 xvfb-run -a node ../scripts/smoke-installed-native-chat-picker.cjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
+          export OMH_TEST_APP="$app" OMH_TEST_COMMIT="$GITHUB_SHA" OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
+          export OMH_TEST_CHAT_MODE=fixture OMH_TEST_VERIFY_PRODUCTION_ARCHIVE=1 OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-chat"
+          timeout --kill-after=15s 8m xvfb-run -a node ../scripts/smoke-installed-openui-chat.cjs
+          timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-python.cjs
+          timeout --kill-after=15s 4m xvfb-run -a node ../scripts/smoke-installed-personal-picker.cjs
+          LAUNCH_INSIDE_KEYRING
+          test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
+          python3 - "$OMJB_DB_PATH" <<'PY'
+          import sqlite3, sys
+          with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
+              assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+          PY
+      - name: Bound and verify the exact deliverable after acceptance
+        working-directory: dist/desktop
+        shell: bash
+        env:
+          OMH_PACKAGE_NAME: OMH-Desktop-0.1.0-${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, os, pathlib
+          f=pathlib.Path(os.environ['OMH_PACKAGE_NAME'])
+          cap=155 if f.suffix=='.exe' else 120
+          assert f.is_file() and 0 < f.stat().st_size <= cap*1024*1024
+          manifest=pathlib.Path('SHA256SUMS.txt').read_text()
+          with f.open('rb') as fp: digest=hashlib.file_digest(fp,'sha256').hexdigest()
+          assert manifest.strip()==f'{digest}  {f.name}'
+          print(f'Verified {f.name}: {f.stat().st_size} bytes SHA256={digest}')
+          PY
+      - name: Retain one verified unsigned installer and its hash for one day
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: omh-desktop-reviewed-${{ matrix.target }}
+          path: |
+            dist/desktop/OMH-Desktop-0.1.0-${{ matrix.suffix }}
+            dist/desktop/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+  mac:
+    if: github.ref_name == 'build/updated-desktop-20261229-mac'
+    uses: ./.github/workflows/desktop-reviewed-macos.yml
+    with:
+      retain-installer: true

@@ -64,7 +64,8 @@ async function main(attempt) {
   const asar = verifyArchive ? require('@electron/asar') : null;
   if (verifyArchive) {
     mark('verify-installed-production-archive');
-    verifyProductionArchive(asar, join(dirname(installedApp), 'resources', 'app.asar'));
+    const resources=process.platform==='darwin'?join(dirname(installedApp),'..','Resources'):join(dirname(installedApp),'resources');
+    verifyProductionArchive(asar, join(resources,'app.asar'));
     console.log('PASS: installed production archive has no recovery test barrier.');
   }
   const output = process.env.OMH_TEST_OUTPUT;
@@ -161,7 +162,7 @@ async function main(attempt) {
     }
     mark('select-provider');
     await page.locator('#chat-provider').selectOption(provider);
-    assert.equal(await page.locator('#chat-model').inputValue(),providers.find(p=>p.id===provider).model);
+    assert.equal(await page.locator('#chat-model [aria-label="Active model"]').innerText(),providers.find(p=>p.id===provider).model);
     const prompt = answerPrompt;
     mark('submit-live-request');
     const startedAt = performance.now();
@@ -413,6 +414,18 @@ async function main(attempt) {
     await restarted.locator('#message').fill(survivor);
     await restarted.waitForFunction(draft=>window.omhDesktopChat.read()?.draft===draft,survivor);
     await settings(restarted);
+    mark('saved-chat-search-and-pin');
+    const saved=restarted.getByRole('list',{name:'Saved conversations',exact:true});
+    const oldRow=saved.getByRole('listitem').filter({hasText:'Start with ORBIT'});
+    assert.equal(await oldRow.count(),1);
+    await oldRow.getByRole('button',{name:'Pin',exact:true}).click();
+    assert.match(await saved.getByRole('listitem').first().innerText(),/Start with ORBIT/);
+    assert.equal(await saved.getByRole('listitem').first().getByRole('button',{name:'Unpin',exact:true}).getAttribute('aria-pressed'),'true');
+    const search=restarted.getByLabel('Search saved chats');
+    await search.fill('sTaRt WiTh OrBiT');
+    assert.equal(await saved.getByRole('listitem').count(),1);
+    assert.match(await saved.getByRole('listitem').first().innerText(),/Start with ORBIT/);
+    await search.fill('');
     const staleRevision=await restarted.evaluate(()=>window.omhDesktopChat.privacy().revision);
     await restarted.getByRole('button',{name:/^Delete Start with ORBIT/}).click();
     await restarted.locator('[data-chat-privacy=confirm]').click();
@@ -472,7 +485,7 @@ async function main(attempt) {
       ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
         : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true, liveAttachmentFormats }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
-      durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
+      savedChatSearchAndPin:true, durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
       ...(verifyArchive ? {productionArchiveHasNoRecoveryBarrier: true} : {}),
       ...(testOverlap ? {duplicateDuringStartupRecovery:true, overlapPrimary:'disposable-copy', overlapContender:'unmodified-installed-app'} : {}),
       privacyControls: {unreadableFilePreservedAndRecovered:true,defaultOffAfterRestart:true, explicitOptIn:true, individualDeletionAfterRestart:true, deleteAllAfterRestart:true, disableAfterRestart:true, providerConfigurationPreserved:true}

@@ -10,6 +10,7 @@ const {version,build} = require('./package.json');
 const suffixes = {
  linux: ['linux-amd64.deb', 'linux-x86_64.AppImage'],
  win: ['win-x64.exe', 'win-x64-portable.exe'],
+ mac: ['mac-arm64.dmg'],
 };
 
 async function listRuntimeFiles(directory,prefix=''){
@@ -22,12 +23,15 @@ async function listRuntimeFiles(directory,prefix=''){
  }
  return files.sort();
 }
-async function verify(target) {
- if (!Object.hasOwn(suffixes, target)) throw new Error('Expected package target: linux or win');
+async function verify(target, option) {
+ if (!Object.hasOwn(suffixes, target)) throw new Error('Expected package target: linux, win or mac');
+ if (option !== undefined && option !== '--primary-only') throw new Error('Unknown verification option');
+ const selectedSuffixes = option === '--primary-only' ? suffixes[target].slice(0, 1) : suffixes[target];
  const directory = join(__dirname, '..', 'dist', 'desktop');
  const resources = {
   linux: ['linux-unpacked','resources'],
   win: ['win-unpacked','resources'],
+  mac: ['mac-arm64','OpenMind Harness.app','Contents','Resources'],
  };
  const asar = createRequire(require.resolve('app-builder-lib/package.json'))('@electron/asar');
  verifyProductionArchive(asar, join(directory,...resources[target],'app.asar'));
@@ -91,7 +95,7 @@ async function verify(target) {
  const missing=[...allowed].filter(file=>!inventory.includes(file));
  if(unexpected.length||missing.length)throw Error('Runtime inventory mismatch: '+JSON.stringify({unexpected,missing}));
  const manifest = [];
- for (const suffix of suffixes[target]) {
+ for (const suffix of selectedSuffixes) {
   const name = `OMH-Desktop-${version}-${suffix}`;
   const path = join(directory, name);
   const file = await stat(path);
@@ -103,7 +107,7 @@ async function verify(target) {
  await writeFile(join(directory, 'SHA256SUMS.txt'), manifest.join('\n') + '\n');
 }
 
-verify(process.argv[2]).catch(error => {
+verify(process.argv[2], process.argv[3]).catch(error => {
  console.error(error.message);
  process.exitCode = 1;
 });
