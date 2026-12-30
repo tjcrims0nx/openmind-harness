@@ -86,9 +86,26 @@ export async function handleRPC(msg,signal){
  return {jsonrpc:'2.0',id,error:{code:-32601,message:'Method not found'}};
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
- const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
- const active=new Map();
+ let lines;
+ const active=new Map(), inFlight=new Set();
+ let closing=false, control=null;
+ const drain=async()=>{
+  closing=true;lines?.close();process.stdin.pause();process.stdin.destroy();
+  for(const controller of active.values())controller.abort();
+  await Promise.allSettled([...inFlight]);
+ };
+ const controlDir=process.env.OMH_EVIDENCE_OWNER_CONTROL_DIR,controlId=process.env.OMH_EVIDENCE_OWNER_CONTROL_ID;
+ if(controlDir!==undefined||controlId!==undefined){
+  // Local installer subprocess only. Neither an MCP call nor registration
+  // input can enable this path, and the nonce never crosses argv/environment.
+  const marker=process.argv[2]?.match(/^--omh-evidence-owner=([a-f0-9]{32})$/);
+  if(!marker||process.argv.length!==3||!controlDir||!controlId)throw Error('Invalid evidence service enrollment');
+  const {attachOwnerLease}=await import('../../modules/omjb-owner-control.mjs');
+  control=await attachOwnerLease({dir:controlDir,id:controlId,owner:marker[1],drain,onExit:()=>process.exit(0)});
+ }
+ lines=createInterface({input:process.stdin,crlfDelay:Infinity});
  for await(const line of lines){
+  if(closing)break;
   if(Buffer.byteLength(line)>16384)continue;
   try{
    const msg=JSON.parse(line);
@@ -104,15 +121,16 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     }
     const controller=new AbortController();
     active.set(msg.id,controller);
-    void handleRPC(msg,controller.signal).then(response=>{
-     if(response&&!controller.signal.aborted)process.stdout.write(JSON.stringify(response)+'\n');
+    const task=handleRPC(msg,controller.signal).then(response=>{
+     if(response&&!controller.signal.aborted&&!closing)process.stdout.write(JSON.stringify(response)+'\n');
     }).catch(()=>{process.stderr.write('OMJB MCP query failed\n');})
-     .finally(()=>active.delete(msg.id));
+     .finally(()=>{active.delete(msg.id);inFlight.delete(task);});
+    inFlight.add(task);
     continue;
    }
    const response=await handleRPC(msg);
-   if(response)process.stdout.write(JSON.stringify(response)+'\n');
-  }catch{process.stderr.write('OMJB MCP invalid input\n');}
+   if(response&&!closing)process.stdout.write(JSON.stringify(response)+'\n');
+  }catch{if(!closing)process.stderr.write('OMJB MCP invalid input\n');}
  }
- for(const controller of active.values())controller.abort();
+ if(control)await control.finish();else for(const controller of active.values())controller.abort();
 }

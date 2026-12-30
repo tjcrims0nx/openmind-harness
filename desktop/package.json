@@ -10,6 +10,7 @@
     "predist:win": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ../native/windows/build.ps1",
     "dist:win": "node make-icon.cjs && electron-builder --win nsis portable --publish never",
     "dist:linux": "node make-icon.cjs && electron-builder --linux AppImage deb --publish never",
+    "predist:mac": "bash ../scripts/build-macos-evidence-owner.sh",
     "dist:mac": "node make-icon.cjs && electron-builder --mac dmg --arm64 --publish never -c.mac.identity=- -c.mac.hardenedRuntime=false -c.mac.notarize=false"
   },
   "devDependencies": {
@@ -77,6 +78,7 @@
           "native-read-approvals.mjs",
           "omjb-authorized.mjs",
           "omjb-lifecycle.mjs",
+          "omjb-owner-control.mjs",
           "plugin-registry.mjs",
           "provider-auth.mjs",
           "runtime-discovery.mjs",
@@ -118,6 +120,7 @@
       ]
     },
     "mac": {
+      "extraResources": [{"from":"../modules/bin/omh-verify-owned-process","to":"omh-runtime/modules/bin/omh-verify-owned-process"}],
       "target": ["dmg"],
       "category": "public.app-category.developer-tools",
       "artifactName": "OMH-Desktop-${version}-mac-${arch}.${ext}"

@@ -1,4 +1,6 @@
 import {fileURLToPath} from 'node:url';
+import {connectPortableEvidence} from './omjb-portable-transport.mjs';
+import {prepareOwnerLease,ownerLeaseEnvironment,waitOwnerLeaseReady} from './omjb-owner-control.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync,spawn} from 'node:child_process';
@@ -8,6 +10,14 @@ import {join} from 'node:path';
 import {EvidenceMcpClient,evidenceChildEnvironment,readEvidenceRegistration,setEvidenceEnabled,evidenceOwnerId,EVIDENCE_TOOLS,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
 
 const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
+// Synthetic servers intentionally test the protocol, not lease internals.
+// On Darwin they still enroll in the same private control contract; no mocked
+// signal, ownership predicate, or skipped applicable lifecycle test.
+function fixtureLeaseSetup(){
+ if(process.platform!=='darwin')return '';
+ return `const {attachOwnerLease}=await import(${JSON.stringify(new URL('./omjb-owner-control.mjs',import.meta.url).href)});
+ await attachOwnerLease({dir:process.env.OMH_EVIDENCE_OWNER_CONTROL_DIR,id:process.env.OMH_EVIDENCE_OWNER_CONTROL_ID,owner:process.argv[2].split('=')[1],drain:async()=>{process.stdin.destroy()},onExit:()=>process.exit(0)});`;
+}
 
 async function fixture({enabled=true,managed=true}={}){
  const root=await mkdtemp(join(tmpdir(),'omh-omjb-lifecycle-'));
@@ -171,6 +181,7 @@ test('lifecycle gives up after the restart limit and stays failed',async t=>{
  const tools=EVIDENCE_TOOLS.map(name=>({name,description:'fake',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}}));
  await writeFile(dying,[
   "import {createInterface} from 'node:readline';",
+  fixtureLeaseSetup(),
   'setTimeout(()=>process.exit(1),50);',
   'const lines=createInterface({input:process.stdin,crlfDelay:Infinity});',
   'const tools='+JSON.stringify(tools)+';',
@@ -245,7 +256,10 @@ test('relaunch reaps a stale evidence server instead of duplicating it',async t=
  // stale server carries the owner marker on its command line, because
  // #spawn adds it; without the marker the live process is unverifiable
  // and must be left running.
- const stale=spawn(process.execPath,[serverPath,`${EVIDENCE_OWNER_ARG}=${evidenceOwnerId(configPath)}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db')}});
+ const owner=evidenceOwnerId(configPath);
+ const lease=process.platform==='darwin'?await prepareOwnerLease(pidFile,owner):null;
+ const stale=spawn(process.execPath,[serverPath,`${EVIDENCE_OWNER_ARG}=${owner}`],{stdio:['pipe','pipe','pipe'],env:{...process.env,OMJB_DB_PATH:join(root,'evidence.db'),...(lease?ownerLeaseEnvironment(lease):{})}});
+ if(lease)assert.equal((await waitOwnerLeaseReady(lease)).pid,stale.pid);
  t.after(()=>{try{stale.kill('SIGKILL');}catch{}});
  // A stale pid file from this same profile carries its owner id.
  await writeFile(pidFile,`${stale.pid}\n${evidenceOwnerId(configPath)}\n`);
@@ -438,6 +452,7 @@ test('evidence handshake validates the identity and every advertised tool page',
   await writeFile(script,`
 import {createInterface} from 'node:readline';
 import {appendFileSync} from 'node:fs';
+${fixtureLeaseSetup()}
 const pages = ${JSON.stringify(scenario.pages)};
 for await (const line of createInterface({input:process.stdin})) {
  const {id,method,params} = JSON.parse(line);
@@ -475,6 +490,7 @@ function fakeServerScript({hangOnPing}){
   : " else if(msg.method==='ping')process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:msg.id,result:{}})+'\\n');";
  return [
   "import {createInterface} from 'node:readline';",
+  fixtureLeaseSetup(),
   'const lines=createInterface({input:process.stdin,crlfDelay:Infinity});',
   'const tools='+JSON.stringify(tools)+';',
   'for await(const line of lines){',
@@ -919,4 +935,44 @@ test('real supervised MCP cancels locked SQLite call and recovers on same connec
   if(locker.exitCode===null)locker.kill();
   await exited;
  }
+});
+
+test('stop joins pending real service handshake and waits for child and records to settle',async t=>{
+ const f=await fixture();t.after(f.cleanup);
+ let notify,release,childPid;
+ const opening=new Promise(r=>notify=r),hold=new Promise(r=>release=r);
+ const c=f.client({bridgeFactory:async(child,options)=>{
+  childPid=child.pid;notify();await hold;
+  return connectPortableEvidence(child,options);
+ }});
+ const starting=c.start();
+ await Promise.race([opening,starting.then(()=>assert.fail('startup ended before handshake'))]);
+ assert.ok(isAlive(childPid));
+ let stopped=false;
+ const stopping=c.stop().then(result=>{stopped=true;return result;});
+ try{await new Promise(r=>setTimeout(r,80));assert.equal(stopped,false,'stop cannot acknowledge while startup work is pending');}
+ finally{release();await Promise.all([starting,stopping]);}
+ assert.equal(c.status().state,'stopped');assert.equal(c.status().pid,null);assert.equal(c.status().connected,false);
+ assert.equal(isAlive(childPid),false);
+ await assert.rejects(stat(c.pidFile),{code:'ENOENT'});
+ await assert.rejects(stat(c.pidFile+'.control'),{code:'ENOENT'});
+});
+test('a stop supersedes pending retry, joins concurrent stop, then permits an explicit restart',async t=>{
+ const f=await fixture();t.after(f.cleanup);
+ let notify,release,pid,openings=0;
+ const opening=new Promise(r=>notify=r),hold=new Promise(r=>release=r);
+ const c=f.client({bridgeFactory:async(child,options)=>{
+  if(++openings===1){pid=child.pid;notify();await hold;}
+  return connectPortableEvidence(child,options);
+ }});
+ const starting=c.start();
+ await Promise.race([opening,starting.then(()=>assert.fail('startup ended before handshake'))]);
+ const retrying=c.retry();
+ const stopOne=c.stop(),stopTwo=c.stop();const duringStop=c.start();
+ try{await new Promise(r=>setTimeout(r,80));assert.equal(openings,1);}
+ finally{release();await Promise.all([starting,retrying,stopOne,stopTwo,duringStop]);}
+ for(const result of [await stopOne,await stopTwo,await duringStop])assert.equal(result.state,'stopped');
+ assert.equal(c.status().pid,null);assert.equal(isAlive(pid),false);assert.equal(openings,1);
+ const next=await c.start();assert.equal(next.state,'connected',next.lastError);assert.equal(openings,2);
+ await c.stop();assert.equal(isAlive(next.pid),false);
 });

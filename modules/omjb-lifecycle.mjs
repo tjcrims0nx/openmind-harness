@@ -11,8 +11,12 @@
  * server that offers anything else.
  */
 import {spawn,execFile} from 'node:child_process';
-import {readFile,writeFile,rename,rm,lstat} from 'node:fs/promises';
+import {once} from 'node:events';
+import {readFile,writeFile,rename,rm,lstat,open,mkdir,rmdir} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {loadOwnerLease,prepareOwnerLease,ownerLeaseEnvironment,waitOwnerLeaseReady,recoverOwnerLease,releaseOwnerLease} from './omjb-owner-control.mjs';
 import {homedir} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
 import {runAuthorizedEvidence} from './omjb-authorized.mjs';
@@ -107,6 +111,67 @@ export function evidenceChildEnvironment(parent=process.env,registration={},plat
  return result;
 }
 
+// Darwin identity is strictly read-only: no native helper or Node path sends a
+// nonzero signal to a recorded PID. Older live own records cannot enroll safely.
+async function macEvidenceIdentity(pid,executable,script,ownerId){
+ const helper=fileURLToPath(new URL('./bin/omh-verify-owned-process',import.meta.url));
+ try{return await new Promise(resolve=>execFile(helper,[String(pid),executable,script,EVIDENCE_OWNER_ARG+'='+ownerId],
+  {timeout:3000,maxBuffer:256,env:{}},
+  (error,stdout)=>resolve(!error&&!stdout?'owned':error?.code===1&&!stdout?'foreign':'blocked')));
+ }catch{return 'blocked';}
+}
+// Old versions wrote either a decimal PID by itself or a PID plus the
+// 32-lowercase-hex profile ID. Treat anything else as the owner's data.
+const legacyConflict=()=>Error('Evidence PID record changed or is unrecognized; original data preserved');
+async function readMacLegacyRecord(path,retain=false){
+ let kept=false;
+ const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+ try{
+  const s=await file.stat({bigint:true});
+  if(!s.isFile()||s.uid!==BigInt(process.getuid())||s.nlink!==1n||(s.mode&0o022n)||s.size<=0n||s.size>128n)throw legacyConflict();
+  const buffer=Buffer.alloc(129),{bytesRead}=await file.read(buffer,0,buffer.length,0);
+  const end=await file.stat({bigint:true});
+  if(BigInt(bytesRead)!==s.size||s.size!==end.size||s.mtimeNs!==end.mtimeNs||s.ctimeNs!==end.ctimeNs)throw legacyConflict();
+  const bytes=buffer.subarray(0,bytesRead),raw=bytes.toString('latin1');
+  const m=/^([1-9][0-9]{0,9})(?:\n([0-9a-f]{32}))?\n?$/.exec(raw);
+  if(!m||m[0]!==raw)throw legacyConflict();
+  const pid=Number(m[1]);
+  if(pid<=1||pid>0x7fffffff||pid===process.pid)throw legacyConflict();
+  kept=retain;return {dev:s.dev,ino:s.ino,bytes,pid,file:kept?file:null};
+ }finally{if(!kept)await file.close();}
+}
+const sameLegacy=(a,b)=>a.dev===b.dev&&a.ino===b.ino&&a.bytes.equals(b.bytes);
+export async function recoverMacLegacyRecord(path,mayRetire){
+ const gate=path+'.legacy-recovery',captured=join(gate,'original');
+ const parent=await lstat(dirname(path));
+ if(!parent.isDirectory()||parent.uid!==process.getuid()||(parent.mode&0o022))throw legacyConflict();
+ // A crashed migration or a capture that changed after validation blocks
+ // a new launch even if the canonical path is temporarily empty.
+ try{await lstat(gate);throw legacyConflict();}catch(e){if(e.code!=='ENOENT')throw e;}
+ let original;
+ try{original=await readMacLegacyRecord(path,true);}
+ catch(e){
+  if(e.code!=='ENOENT')throw e;
+  try{await lstat(gate);throw legacyConflict();}catch(g){if(g.code!=='ENOENT')throw g;}
+  return;
+ }
+ let locked=false,moved=false;
+ try{
+  await mkdir(gate,{mode:0o700});locked=true; // Exclusive for this migration; no takeover.
+  if(await mayRetire(original.pid)!==true)throw legacyConflict();
+  if(!sameLegacy(original,await readMacLegacyRecord(path)))throw legacyConflict();
+  // POSIX offers no compare-and-unlink. Never unlink the reusable pathname.
+  // Snapshot the actual directory entry into our exclusive private directory;
+  // if it changed in the final rename window, preserve it and stop for review.
+  await rename(path,captured);moved=true;
+  if(!sameLegacy(original,await readMacLegacyRecord(captured)))throw legacyConflict();
+  await rename(gate,path+'.legacy-archive-'+randomUUID());
+  // Retain the superseded bytes (not an actionable PID file). This handles the
+  // old format once; healthy current leases keep their normal cleanup path.
+ }finally{
+  try{if(locked&&!moved)await rmdir(gate);}finally{await original.file.close();}
+ }
+}
 export class EvidenceMcpClient{
  constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console,bridgeFactory=null,auditCheckpointStore}={}){
   this.configPath=configPath;
@@ -127,6 +192,10 @@ export class EvidenceMcpClient{
   this.enabled=false;
   this.connected=false;
   this.starting=false;
+  this.startDone=null;
+  this.stopDone=null;
+  this.retryDone=null;
+  this.killDone=null;
   this.restarts=0;
   this.failures=0;
   this.lastError=null;
@@ -139,6 +208,8 @@ export class EvidenceMcpClient{
   this.pingTimer=null;
   this.pingInFlight=null;
   this.entry=null;
+  this.ownerLease=null;
+  this.staleReapBlocked=false;
  }
  status(){
   return {name:EVIDENCE_NAME,enabled:this.enabled,connected:this.connected,state:this.state,
@@ -146,11 +217,25 @@ export class EvidenceMcpClient{
    tools:[...this.tools],dbPath:this.dbPath,pid:this.pid,auditReceiptRequired:this.auditCheckpointStore!==undefined,...(this.bridge?.revision?{bridgeRevision:this.bridge.revision}: {})};
  }
  async start(){
-  if(this.starting||this.state==='connected')return this.status();
+  if(this.stopDone)return this.stopDone;
+  if(this.retryDone)return this.retryDone;
+  return this.#beginStart();
+ }
+ #beginStart(){
+  if(this.startDone)return this.startDone;
+  const pending=this.#startInternal();
+  this.startDone=pending;
+  return pending.finally(()=>{if(this.startDone===pending)this.startDone=null;});
+ }
+ async #startInternal(){
+  if(this.connected&&this.state==='connected'&&!this.killDone)return this.status();
   this.starting=true;
   try{
    this.stopping=false;
+   if(this.killDone)await this.killDone;
+   if(this.stopping)return this.status();
    const {entry,managed}=await readEvidenceRegistration(this.configPath);
+   if(this.stopping)return this.status();
    this.entry=entry;
    if(!entry||entry.enabled!==true){this.enabled=false;this.state='disabled';this.dbPath=managed?entry.environment?.OMJB_DB_PATH??null:null;return this.status();}
    if(!managed){this.enabled=true;this.state='failed';this.lastError='Existing omjb-evidence registration is not installer-managed; review it manually';return this.status();}
@@ -159,9 +244,11 @@ export class EvidenceMcpClient{
    this.state='starting';
    try{
     await this.#reapStale();
+    if(this.stopping)return this.status();
     await this.#spawn();
+    if(this.stopping)return this.status();
     await this.#initialize();
-    if(this.stopping){await this.#killChild();this.connected=false;this.state='stopped';return this.status();}
+    if(this.stopping)return this.status();
     this.connected=true;
     this.state='connected';
     this.lastError=null;
@@ -190,37 +277,92 @@ export class EvidenceMcpClient{
    }});
  }
  async retry(){
+  if(this.stopDone)return this.stopDone;
+  if(this.retryDone)return this.retryDone;
+  const pending=this.#retryInternal();
+  this.retryDone=pending;
+  return pending.finally(()=>{if(this.retryDone===pending)this.retryDone=null;});
+ }
+ async #retryInternal(){
+  this.stopping=false;
+  if(this.startDone)await this.startDone.catch(()=>{});
+  if(this.stopping)return this.status();
   this.restarts=0;
   this.failures=0;
   this.lastError=null;
   if(this.restartTimer){clearTimeout(this.restartTimer);this.restartTimer=null;}
-  if(this.child)await this.#killChild();
+  await this.#killChild();
+  if(this.stopping)return this.status();
   this.connected=false;
   // Clear the state before re-starting: start() refuses to run while the
   // state still reads 'connected', which would leave the client stranded
   // with no server and no restart scheduled.
   this.state='stopped';
-  return this.start();
+  return this.#beginStart();
  }
  async stop(){
+  if(this.stopDone)return this.stopDone;
+  const pending=this.#stopInternal();
+  this.stopDone=pending;
+  return pending.finally(()=>{if(this.stopDone===pending)this.stopDone=null;});
+ }
+ async #stopInternal(){
   this.stopping=true;
   if(this.restartTimer){clearTimeout(this.restartTimer);this.restartTimer=null;}
   if(this.pingTimer){clearInterval(this.pingTimer);this.pingTimer=null;}
-  if(this.child)await this.#killChild();
+  // A start, retry or heartbeat cleanup may already be preparing a child
+  // or its ownership records. Join these before publishing a stop receipt.
+  if(this.startDone)await this.startDone.catch(()=>{});
+  if(this.retryDone)await this.retryDone.catch(()=>{});
+  await this.#killChild();
   this.connected=false;
-  await rm(this.pidFile,{force:true}).catch(()=>{});
+  if(process.platform==='darwin'){
+   // An interrupted launch or stale recovery may not have classified the
+   // remaining disk state. Never acknowledge shutdown on an unresolved
+   // reservation or old record (even with no current ChildProcess).
+   for(const path of [this.pidFile,this.pidFile+'.control',this.pidFile+'.legacy-recovery']){
+    try{await lstat(path);this.staleReapBlocked=true;}
+    catch(error){if(error.code!=='ENOENT')this.staleReapBlocked=true;}
+   }
+   if(this.staleReapBlocked)this.lastError='Could not verify or stop the recorded evidence server; retry or close the previous instance';
+  }
+  // Darwin stop never deletes an unverified record; the exact own-child
+  // cleanup or cooperative recovery removes its records after proven exit.
+  if(process.platform!=='darwin')await rm(this.pidFile,{force:true}).catch(()=>{});
   // Report the preference as it stands now, not as it was at startup:
   // a disable flips the config before stopping, so the state reads
   // 'disabled'; a plain OMH shutdown leaves it enabled and reads 'stopped'.
   const {entry}=await readEvidenceRegistration(this.configPath).catch(()=>({entry:null}));
   this.enabled=entry?.enabled===true;
-  this.state=this.enabled?'stopped':'disabled';
+  this.state=process.platform==='darwin'&&this.staleReapBlocked?'failed':this.enabled?'stopped':'disabled';
   return this.status();
  }
  async #reapStale(){
   // A previous OMH run may have left a server behind (for example after a
   // SIGKILL, which no handler can catch). Never start a second copy: stop
   // the survivor first, but only when it is positively our own server.
+  if(process.platform==='darwin'){
+   try{
+    const lease=await loadOwnerLease(this.pidFile,this.ownerId);
+    if(lease){
+     const [executable,script]=this.entry.command;
+     await recoverOwnerLease(lease,{identity:pid=>macEvidenceIdentity(pid,executable,script,this.ownerId)});
+     await releaseOwnerLease(lease);
+     this.ownerLease=null;this.staleReapBlocked=false;return;
+    }
+   }catch{this.#blockMacStale();}
+  }
+  if(process.platform==='darwin'){
+   try{
+    await recoverMacLegacyRecord(this.pidFile,async pid=>{
+     try{process.kill(pid,0);}catch(error){if(error.code==='ESRCH')return true;throw error;}
+     const [executable,script]=this.entry.command;
+     // Do not signal or assume ownership of an uncooperative legacy process.
+     return await macEvidenceIdentity(pid,executable,script,this.ownerId)==='foreign';
+    });
+    this.staleReapBlocked=false;return;
+   }catch{this.#blockMacStale();}
+  }
   let raw;
   try{raw=await readFile(this.pidFile,'utf8');}catch{return;}
   const [pidText,ownerId]=raw.trim().split('\n');
@@ -261,6 +403,10 @@ export class EvidenceMcpClient{
   await new Promise(r=>setTimeout(r,100));
   await rm(this.pidFile,{force:true}).catch(()=>{});
  }
+ #blockMacStale(){
+  this.staleReapBlocked=true;
+  throw Error('Could not verify or stop the recorded evidence server; retry or close the previous instance');
+ }
  async #isOurServer(pid,ownerId){
   // Ownership is verified on the live process, not just in the pid file:
   // the spawned server carries this profile's owner id as a command-line
@@ -291,26 +437,50 @@ export class EvidenceMcpClient{
   const [node,entry]=this.entry.command;
   // Carry this profile's owner id on the live process itself, so a later
   // start can verify ownership from the process before signalling it.
-  this.child=spawn(node,[entry,`${EVIDENCE_OWNER_ARG}=${this.ownerId}`],{stdio:['pipe','pipe','pipe'],env:evidenceChildEnvironment(process.env,this.entry.environment),windowsHide:true});
-  this.pid=this.child.pid??null;
-  // Record the profile that owns this server alongside its pid, so a
-  // later start can prove ownership before sending a termination signal.
-  if(this.pid!==null)await writeFile(this.pidFile,`${this.pid}\n${this.ownerId}\n`,{mode:0o600}).catch(()=>{});
-  this.child.stderr.on('data',chunk=>this.logger?.error?.('OMJB evidence MCP:',String(chunk).trim()));
-  this.child.on('error',error=>{
-   if(this.stopping)return;
+  const env=evidenceChildEnvironment(process.env,this.entry.environment);
+  if(process.platform==='darwin'){
+   try{this.ownerLease=await prepareOwnerLease(this.pidFile,this.ownerId);Object.assign(env,ownerLeaseEnvironment(this.ownerLease));}
+   catch{this.#blockMacStale();}
+  }
+  if(this.stopping){
+   if(process.platform==='darwin'&&this.ownerLease){
+    try{await releaseOwnerLease(this.ownerLease);this.ownerLease=null;}
+    catch{this.#blockMacStale();}
+   }
+   return;
+  }
+  const child=spawn(node,[entry,`${EVIDENCE_OWNER_ARG}=${this.ownerId}`],{stdio:['pipe','pipe','pipe'],env,windowsHide:true});
+  this.child=child;
+  const launched=once(child,'spawn');
+  // Install error/exit observers before any asynchronous telemetry write.
+  child.stderr.on('data',chunk=>this.logger?.error?.('OMJB evidence MCP:',String(chunk).trim()));
+  child.on('error',error=>{
+   if(this.stopping||this.child!==child)return;
    this.lastError=error.message;
    this.#cleanupChild();
-   this.#scheduleRestart();
+   if(!this.starting)this.#scheduleRestart();
   });
-  this.child.on('exit',()=>{
-   if(this.stopping)return;
+  child.on('exit',()=>{
+   if(this.stopping||this.child!==child)return;
    const wasConnected=this.connected;
    this.connected=false;
    this.#cleanupChild();
    if(wasConnected)this.logger?.error?.('OMJB evidence MCP exited unexpectedly; scheduling a bounded restart');
-   this.#scheduleRestart();
+   if(!this.starting)this.#scheduleRestart();
   });
+  await launched;
+  if(child!==this.child)throw Error('Evidence MCP disconnected');
+  this.pid=child.pid??null;
+  if(this.pid!==null){
+   const body=`${this.pid}\n${this.ownerId}\n`;
+   if(process.platform==='darwin'){
+    try{await writeFile(this.pidFile,body,{mode:0o600,flag:'wx'});}catch{this.#blockMacStale();}
+   }else await writeFile(this.pidFile,body,{mode:0o600}).catch(()=>{});
+  }
+  if(process.platform==='darwin'){
+   const ready=await waitOwnerLeaseReady(this.ownerLease);
+   if(ready.pid!==this.pid||!this.child)this.#blockMacStale();
+  }
  }
  async #initialize(){
   const child=this.child;
@@ -372,14 +542,42 @@ export class EvidenceMcpClient{
  }
  #cleanupChild(){
   if(this.bridge){void this.bridge.close().catch(()=>{});this.bridge=null;}
-  if(this.child){this.child.removeAllListeners();this.child=null;}
+  // The observers check child identity; retain the error listener so a
+  // retired ChildProcess cannot raise an unhandled late error.
+  this.child=null;
   this.pid=null;
   this.pending=new Map();
  }
- async #killChild(){
+ #killChild(){
+  if(this.killDone)return this.killDone;
+  const pending=this.#killChildInternal();
+  this.killDone=pending;
+  return pending.finally(()=>{if(this.killDone===pending)this.killDone=null;});
+ }
+ async #killChildInternal(){
   const child=this.child;
   if(!child)return;
   this.#cleanupChild();
+  if(process.platform==='darwin'){
+   // The actual ChildProcess exit event is proof for our own direct child.
+   // Ask it to close stdin first; use only the private cooperative lease if
+   // it is slow. A stuck or inaccessible service preserves its reservation.
+   const lease=this.ownerLease;
+   const done=()=>child.exitCode!==null||child.signalCode!==null;
+   if(!done()){
+    const exited=new Promise(resolve=>child.once('exit',resolve));
+    try{child.stdin.end();}catch{}
+    await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,1500))]);
+    if(!done()&&lease){
+     try{const [executable,script]=this.entry.command;await recoverOwnerLease(lease,{identity:pid=>macEvidenceIdentity(pid,executable,script,this.ownerId)});}catch{}
+     if(!done())await Promise.race([exited,new Promise(resolve=>setTimeout(resolve,500))]);
+    }
+   }
+   if(done()&&lease){
+    try{await releaseOwnerLease(lease,{knownPid:child.pid});this.ownerLease=null;this.staleReapBlocked=false;return;}catch{}
+   }
+   this.staleReapBlocked=true;this.lastError='Could not verify or stop the recorded evidence server; retry or close the previous instance';return;
+  }
   if(child.exitCode!==null||child.signalCode!==null)return;
   const exited=new Promise(resolve=>child.once('exit',resolve));
   try{child.stdin.end();}catch{}

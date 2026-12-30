@@ -50,6 +50,10 @@ async function verify(target, option) {
   }
  }
 
+ if(target==='mac'){
+  const helper=await lstat(join(directory,...resources[target],'omh-runtime','modules','bin','omh-verify-owned-process'));
+  if(!helper.isFile()||!helper.size||!(helper.mode&0o111))throw Error('Native Mac evidence matcher missing or non-executable');
+ }
  const ui = join(directory,...resources[target],'omh-runtime','frontend-next','dist');
  const index = await stat(join(ui,'index.html'));
  if (!index.isFile() || index.size === 0) throw new Error('Packaged OpenUI entrypoint is missing or empty');
@@ -73,7 +77,8 @@ async function verify(target, option) {
  }
  // Require an exact inventory, not merely the absence of a few legacy names.
  for(const resource of build.extraResources.filter(x=>x.to!=='omh-runtime/frontend-next/dist')){
-  const expected=target==='win'&&resource.to==='omh-runtime/modules'?[...resource.filter,'bin/omh-executor.exe']:resource.filter;
+  const expected=resource.to==='omh-runtime/modules'?
+   [...resource.filter,...(target==='win'?['bin/omh-executor.exe']:target==='mac'?['bin/omh-verify-owned-process']:[])]:resource.filter;
   if(!Array.isArray(expected)||expected.some(name=>/[*?!]/.test(name)))throw Error('Desktop runtime requires an explicit file allowlist: '+resource.to);
   const actual=await listRuntimeFiles(join(directory,...resources[target],resource.to));
   if(JSON.stringify(actual)!==JSON.stringify([...expected].sort()))throw Error('Unexpected or missing files in '+resource.to+': '+actual.join(', '));
@@ -90,6 +95,7 @@ async function verify(target, option) {
   }
  }
  if(target==='win')allowed.add('modules/bin/omh-executor.exe');
+ if(target==='mac')allowed.add('modules/bin/omh-verify-owned-process');
  const inventory=await listRuntimeFiles(runtime);
  const unexpected=inventory.filter(file=>!allowed.has(file));
  const missing=[...allowed].filter(file=>!inventory.includes(file));

@@ -1,7 +1,7 @@
 name: Updated installed desktop candidates
 on:
   push:
-    branches: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
+    branches: [build/updated-desktop-20261229-mac]
 permissions:
   contents: read
 concurrency:

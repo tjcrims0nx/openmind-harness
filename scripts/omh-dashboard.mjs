@@ -446,9 +446,12 @@ export async function startDashboardServer(state,{port=4177,adminToken,workspace
     const deadline=setTimeout(()=>{console.error('OMH dashboard shutdown timed out');process.exit(1);},12000);
     try{
       await starting;
-      await evidence.stop();
+      const stopped=await evidence.stop();
       server.closeAllConnections();
       await closed;
+      // An unresolved Darwin evidence service retains its private reservation.
+      // Do not tell the desktop host that its runtime drained successfully.
+      if(process.platform==='darwin'&&stopped?.state==='failed')throw Error('Evidence service shutdown was not confirmed; close the previous instance before retrying');
       if(process.connected&&typeof process.send==='function'){
         await new Promise((resolve,reject)=>process.send({type:'omh-shutdown-complete'},error=>error?reject(error):resolve()));
       }

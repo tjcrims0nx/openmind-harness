@@ -24,8 +24,8 @@ jobs:
           test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0046bdbe4a888eb5d9416fd3aa116e86e1c57cd5
-          test "$(git rev-parse 'HEAD^1^{tree}')" = ec7795ebdc615addad1b0d396d67bf365cb10b24
+          test "$(git rev-parse HEAD^)" = 9322d9ea9ba57f689729df723372ebe5f37d6e0e
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f3e3153eb2c45d30b7842bec9ce7be6977ea2487
           test "$(uname -m)" = arm64
           git rev-parse 'HEAD^{tree}'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -44,13 +44,15 @@ jobs:
           npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
           npm --prefix desktop/bridge-sdk run build
           npm --prefix desktop install --no-audit --no-fund
+          bash scripts/build-macos-evidence-owner.sh
           export NODE_PATH="$PWD/desktop/node_modules"
           unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
-          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
-          for summary in '# tests 164' '# pass 163' '# fail 0' '# cancelled 0' '# skipped 1'; do
+          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-owner-control,omjb-mac-legacy-record,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
+          for summary in '# tests 178' '# pass 177' '# fail 0' '# cancelled 0' '# skipped 1'; do
             grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
           done
           grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
+          node scripts/smoke-native-evidence-owner.mjs
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
       - name: Package ad-hoc Apple Silicon DMG and verify full runtime inventory
         working-directory: desktop
@@ -93,6 +95,10 @@ jobs:
           built="dist/desktop/mac-arm64/OpenMind Harness.app/Contents/Resources"
           cmp "$built/app.asar" "$bundle/Contents/Resources/app.asar"
           diff -qr "$built/omh-runtime" "$bundle/Contents/Resources/omh-runtime"
+          helper="$bundle/Contents/Resources/omh-runtime/modules/bin/omh-verify-owned-process"
+          test -x "$helper"
+          test "$(lipo -archs "$helper")" = arm64
+          node scripts/smoke-native-evidence-owner.mjs "$app" "$bundle/Contents/Resources/omh-runtime"
           printf 'OMH_TEST_APP=%s\n' "$app" >> "$GITHUB_ENV"
           export XDG_CONFIG_HOME="$root/config" OMH_WORKSPACE="$root/workspace" OMH_STATE_DIR="$root/state" OMJB_DB_PATH="$root/evidence.db"
           export OMJB_PYTHON=$(command -v python3)
