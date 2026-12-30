@@ -1,0 +1,142 @@
+// Additional Windows lane tests; portable shape and own-child fixture can also be checked on Linux.
+import {fileURLToPath} from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtemp,mkdir,readFile,writeFile,rm,copyFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {EvidenceMcpClient,windowsEvidenceReapSpec,evidenceChildEnvironment,evidenceOwnerId,EVIDENCE_OWNER_ARG} from './omjb-lifecycle.mjs';
+
+const serverPath=fileURLToPath(new URL('../plugins/omjb-mcp/server.mjs',import.meta.url));
+
+async function fixture({enabled=true,managed=true}={}){
+ const root=await mkdtemp(join(tmpdir(),'omh-omjb-lifecycle-'));
+ const configDir=join(root,'opencode');
+ await mkdir(configDir,{recursive:true});
+ const configPath=join(configDir,'opencode.json');
+ const db=join(root,'evidence.db');
+ await writeFile(db,'');
+ const command=managed?[process.execPath,serverPath]:[process.execPath,'/custom/evidence.mjs'];
+ const entry=enabled?{type:'local',command,enabled:true,timeout:10000,environment:{OMJB_DB_PATH:db}}:null;
+ const config={model:'google/gemini-3.5-flash-lite',mcp:entry?{'omjb-evidence':entry}:{}};
+ await writeFile(configPath,JSON.stringify(config));
+ const clients=[];
+ const client=(opts={})=>{
+  const c=new EvidenceMcpClient({configPath,maxRestarts:3,baseDelayMs:10,maxDelayMs:50,pingIntervalMs:60000,rpcTimeoutMs:5000,logger:{error(){ }},...opts});
+  clients.push(c);
+  return c;
+ };
+ const cleanup=async()=>{
+  for(const c of clients)await c.stop().catch(()=>{});
+  await rm(root,{recursive:true,force:true});
+ };
+ return {root,configPath,db,client,cleanup};
+}
+
+async function waitFor(fn,timeoutMs=5000){
+ const deadline=Date.now()+timeoutMs;
+ for(;;){
+  if(await fn())return;
+  if(Date.now()>deadline)throw new Error('timed out waiting for condition');
+  await new Promise(r=>setTimeout(r,25));
+ }
+}
+
+function isAlive(pid){
+ try{process.kill(pid,0);return true;}catch{return false;}
+}
+
+
+test('Windows evidence reaping accepts only exact three-argument shapes and never inherits credentials',()=>{
+ const exe='C:\\Program Files\\OpenMind Harness\\OpenMind Harness.exe';
+ const script='D:\\Room with spaces\\plugins\\omjb-mcp\\server.mjs';
+ const owner='0123456789abcdef0123456789abcdef',marker=EVIDENCE_OWNER_ARG+'='+owner;
+ const pid=process.pid===12345?12346:12345;
+ const spec=windowsEvidenceReapSpec(pid,exe,script,owner,'C:\\Windows');
+ assert.ok(spec);
+ assert.equal(spec.powershell,'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+ assert.deepEqual(JSON.parse(spec.env.OMH_REAP_COMMANDLINES),[
+  '"'+exe+'" "'+script+'" '+marker,
+  '"'+exe+'" "'+script+'" "'+marker+'"'
+ ]);
+ assert.deepEqual(Object.keys(spec.env).sort(),['OMH_REAP_COMMANDLINES','OMH_REAP_EXE','OMH_REAP_PID','PATH','PSModulePath','SystemRoot','WINDIR'].sort());
+ assert.equal(spec.env.OMH_REAP_EXE,exe);
+ for(const params of [
+  [0,exe,script,owner,'C:\\Windows'],
+  [process.pid,exe,script,owner,'C:\\Windows'],
+  [pid,'node.exe',script,owner,'C:\\Windows'],
+  [pid,exe,script+' extra',owner,'C:\\Windows'],
+  [pid,exe,script,owner+' malicious','C:\\Windows'],
+  [pid,exe+'"',script,owner,'C:\\Windows'],
+  [pid,exe,script,owner,'not-absolute'],
+  [pid,exe,script,'wrong', 'C:\\Windows']
+ ])assert.equal(windowsEvidenceReapSpec(...params),null);
+});
+
+test('stale ownership with space-containing registered paths preserves foreign marker and reaps the exact instance',async t=>{
+ const {root,configPath,client,cleanup}=await fixture();
+ const children=[];
+ t.after(async()=>{
+  for(const child of children){
+   if(child.exitCode===null&&child.signalCode===null)try{child.kill('SIGKILL');}catch{}
+   await waitFor(()=>child.exitCode!==null||child.signalCode!==null).catch(()=>{});
+  }
+  await cleanup();
+ });
+ const space=join(root,'paths with spaces','plugins','omjb-mcp');
+ await mkdir(space,{recursive:true});
+ const script=join(space,'server.mjs');
+ await copyFile(serverPath,script);
+ await copyFile(fileURLToPath(new URL('../plugins/omjb-mcp/query.py',import.meta.url)),join(space,'query.py'));
+ // The Windows fixture exercises quoting in both executable and script. On
+ // Linux/macOS use the actual Node binary and a script path with spaces;
+ // the Mac mounted-app acceptance also verifies the real spaced executable.
+ let exe=process.execPath;
+ if(process.platform==='win32'){
+  exe=join(root,'paths with spaces','node fixture.exe');
+  await copyFile(process.execPath,exe);
+ }
+ const config=JSON.parse(await readFile(configPath,'utf8'));
+ config.mcp['omjb-evidence'].command=[exe,script];
+ await writeFile(configPath,JSON.stringify(config));
+ const owner=evidenceOwnerId(configPath);
+ const pidFile=join(configPath,'..','omh-evidence-mcp.pid');
+ function launch(marker){
+  const child=spawn(exe,[script,EVIDENCE_OWNER_ARG+'='+marker],
+   {stdio:['pipe','pipe','pipe'],env:evidenceChildEnvironment(process.env,{OMJB_DB_PATH:join(root,'evidence.db')}),windowsHide:true});
+  children.push(child);return child;
+ }
+ const foreign=launch(owner==='f'.repeat(32)?'e'.repeat(32):'f'.repeat(32));
+ assert.ok(isAlive(foreign.pid));
+ await writeFile(pidFile,foreign.pid+'\n'+owner+'\n');
+ const first=client();const firstStatus=await first.start();
+ assert.equal(firstStatus.state,'connected');assert.notEqual(firstStatus.pid,foreign.pid);
+ assert.ok(isAlive(foreign.pid),'wrong live marker must survive even when the pid record has this profile owner');
+ await first.stop();
+ const stale=launch(owner);assert.ok(isAlive(stale.pid));
+ const staleExited=new Promise(resolve=>stale.once('exit',resolve));
+ await writeFile(pidFile,stale.pid+'\n'+owner+'\n');
+ const second=client();const secondStatus=await second.start();
+ assert.equal(secondStatus.state,'connected');assert.notEqual(secondStatus.pid,stale.pid);
+ assert.equal(isAlive(stale.pid),false,'the positively owned spaced-path stale server must exit before replacement');
+ await waitFor(()=>stale.exitCode!==null||stale.signalCode!==null);
+ await staleExited;
+ assert.ok(isAlive(secondStatus.pid));
+ assert.ok(isAlive(foreign.pid),'foreign marker continues to survive the real stale reaping');
+ await second.stop();
+ if(process.platform==='win32'){
+  // A PID outside the platform's supported identity range must block, not
+  // start another process or discard the exact owned stale record on stop.
+  const indeterminate='2147483648\n'+owner+'\n';
+  await writeFile(pidFile,indeterminate);
+  const blocked=client({maxRestarts:0});
+  const state=await blocked.start();
+  assert.equal(state.state,'failed');assert.equal(state.connected,false);assert.equal(state.pid,null);
+  assert.match(state.lastError,/Could not verify or stop the recorded evidence server/);
+  assert.equal(await readFile(pidFile,'utf8'),indeterminate);
+  await blocked.stop();assert.equal(await readFile(pidFile,'utf8'),indeterminate);
+  // Remove only this synthetic record before ordinary cleanup.
+  await rm(pidFile,{force:true});
+ }
+});

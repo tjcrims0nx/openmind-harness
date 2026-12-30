@@ -12,7 +12,7 @@
  */
 import {spawn,execFile} from 'node:child_process';
 import {readFile,writeFile,rename,rm,lstat} from 'node:fs/promises';
-import {join,resolve,dirname} from 'node:path';
+import {join,resolve,dirname,win32} from 'node:path';
 import {homedir} from 'node:os';
 import {randomUUID,createHash} from 'node:crypto';
 import {runAuthorizedEvidence} from './omjb-authorized.mjs';
@@ -107,6 +107,83 @@ export function evidenceChildEnvironment(parent=process.env,registration={},plat
  return result;
 }
 
+// Windows has no POSIX ps argv interface. Compare the exact command line shapes
+// emitted by the registered three-argument spawn: optionally quoted non-space
+// paths, obligatorily quoted paths with whitespace, and the exact owner marker.
+// Never split a flattened or ambiguous string. Reject ambiguous path syntax.
+const winAbsoluteFile=value=>typeof value==='string'&&/^[A-Za-z]:[\\/]/.test(value)&&
+ !/[\x00-\x1f\x7f"]/.test(value)&&!/[\\/]$/.test(value);
+export function windowsEvidenceReapSpec(pid,executable,script,ownerId,systemRoot){
+ if(!Number.isSafeInteger(pid)||pid<=0||pid>0x7fffffff||pid===process.pid||
+    !winAbsoluteFile(executable)||!winAbsoluteFile(script)||!winAbsoluteFile(systemRoot)||
+    !win32.normalize(script).toLowerCase().endsWith('\\plugins\\omjb-mcp\\server.mjs')||
+    typeof ownerId!=='string'||!/^[a-f0-9]{32}$/.test(ownerId))return null;
+ const forms=value=>/\s/.test(value)?['"'+value+'"']:[value,'"'+value+'"'];
+ const marker=EVIDENCE_OWNER_ARG+'='+ownerId;
+ const commandLines=[];
+ for(const exe of forms(executable))for(const arg of forms(script))for(const own of forms(marker))
+  commandLines.push(exe+' '+arg+' '+own);
+ const powershell=win32.join(systemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
+ return {powershell,env:{
+  SystemRoot:systemRoot,WINDIR:systemRoot,
+  PATH:win32.join(systemRoot,'System32')+';'+win32.dirname(powershell),
+  PSModulePath:win32.join(win32.dirname(powershell),'Modules'),
+  OMH_REAP_PID:String(pid),OMH_REAP_EXE:win32.normalize(executable),
+  OMH_REAP_COMMANDLINES:JSON.stringify(commandLines)
+ }};
+}
+
+// Process.Handle retains the specific Windows process object, so its PID cannot
+// be recycled while we inspect its command line and act on that same handle.
+// Query only the recorded PID, verify its image/argv and its owner SID, then
+// wait for that exact process's exit. No credentials or command lines in logs.
+const WINDOWS_REAP_SCRIPT=String.raw`
+$ErrorActionPreference = 'Stop'
+$target = $null
+try {
+ $targetId = [int]$env:OMH_REAP_PID
+ if ($targetId -le 0 -or $targetId -eq $PID) { 'blocked'; return }
+ try { $target = [System.Diagnostics.Process]::GetProcessById($targetId) }
+ catch [System.ArgumentException] { 'gone'; return }
+ $held = $target.Handle
+ if ($target.HasExited) { 'gone'; return }
+ $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ("ProcessId = "+$targetId) -Property ProcessId,Handle,ExecutablePath,CommandLine -OperationTimeoutSec 3)
+ if ($target.HasExited) { 'gone'; return }
+ if ($rows.Count -ne 1 -or [int]$rows[0].ProcessId -ne $targetId -or
+     [string]::IsNullOrEmpty($rows[0].ExecutablePath) -or [string]::IsNullOrEmpty($rows[0].CommandLine)) { 'blocked'; return }
+ $row = $rows[0]
+ if (-not [string]::Equals($row.ExecutablePath,$env:OMH_REAP_EXE,[System.StringComparison]::OrdinalIgnoreCase)) { 'foreign'; return }
+ $expected = @(ConvertFrom-Json -InputObject $env:OMH_REAP_COMMANDLINES)
+ $match = $false
+ foreach ($shape in $expected) {
+  if ([string]::Equals($row.CommandLine,$shape,[System.StringComparison]::Ordinal)) { $match = $true; break }
+ }
+ if (-not $match) { 'foreign'; return }
+ $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid -OperationTimeoutSec 3
+ if ($owner.ReturnValue -ne 0 -or [string]::IsNullOrEmpty($owner.Sid)) { 'blocked'; return }
+ $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+ try { $sameOwner = [string]::Equals($owner.Sid,$identity.User.Value,[System.StringComparison]::Ordinal) }
+ finally { $identity.Dispose() }
+ if (-not $sameOwner) { 'foreign'; return }
+ if ($target.HasExited) { 'gone'; return }
+ try { $target.Kill() } catch { if (-not $target.HasExited) { 'blocked'; return } }
+ if ($target.WaitForExit(3000)) { 'stopped'; return }
+ 'blocked'
+} catch { 'blocked' }
+finally { if ($null -ne $target) { $target.Dispose() } }
+`;
+async function reapWindowsEvidenceServer(pid,executable,script,ownerId){
+ const spec=windowsEvidenceReapSpec(pid,executable,script,ownerId,process.env.SystemRoot??process.env.SYSTEMROOT);
+ if(!spec)return 'blocked';
+ try{
+  const result=await new Promise((resolve,reject)=>execFile(spec.powershell,
+   ['-NoLogo','-NoProfile','-NonInteractive','-Command',WINDOWS_REAP_SCRIPT],
+   {env:spec.env,windowsHide:true,timeout:12000,maxBuffer:256},
+   (error,stdout)=>error?reject(error):resolve(stdout.trim())));
+  return ['gone','stopped','foreign'].includes(result)?result:'blocked';
+ }catch{return 'blocked';}
+}
+
 export class EvidenceMcpClient{
  constructor({configPath=evidenceConfigPath(),pidFile,maxRestarts=5,baseDelayMs=1000,maxDelayMs=16000,pingIntervalMs=30000,rpcTimeoutMs=5000,logger=console,bridgeFactory=null,auditCheckpointStore}={}){
   this.configPath=configPath;
@@ -139,6 +216,7 @@ export class EvidenceMcpClient{
   this.pingTimer=null;
   this.pingInFlight=null;
   this.entry=null;
+  this.staleReapBlocked=false;
  }
  status(){
   return {name:EVIDENCE_NAME,enabled:this.enabled,connected:this.connected,state:this.state,
@@ -208,7 +286,7 @@ export class EvidenceMcpClient{
   if(this.pingTimer){clearInterval(this.pingTimer);this.pingTimer=null;}
   if(this.child)await this.#killChild();
   this.connected=false;
-  await rm(this.pidFile,{force:true}).catch(()=>{});
+  if(process.platform!=='win32'||!this.staleReapBlocked)await rm(this.pidFile,{force:true}).catch(()=>{});
   // Report the preference as it stands now, not as it was at startup:
   // a disable flips the config before stopping, so the state reads
   // 'disabled'; a plain OMH shutdown leaves it enabled and reads 'stopped'.
@@ -222,17 +300,35 @@ export class EvidenceMcpClient{
   // SIGKILL, which no handler can catch). Never start a second copy: stop
   // the survivor first, but only when it is positively our own server.
   let raw;
-  try{raw=await readFile(this.pidFile,'utf8');}catch{return;}
+  try{raw=await readFile(this.pidFile,'utf8');}catch(error){
+   if(process.platform==='win32'){
+    if(error.code==='ENOENT'){this.staleReapBlocked=false;return;}
+    this.#blockStaleReap();
+   }
+   return;
+  }
   const [pidText,ownerId]=raw.trim().split('\n');
   const pid=Number(pidText);
-  if(!Number.isInteger(pid)||pid<=0||pid===process.pid){await rm(this.pidFile,{force:true}).catch(()=>{});return;}
+  if(!Number.isInteger(pid)||pid<=0||pid===process.pid){if(process.platform==='win32')this.staleReapBlocked=false;await rm(this.pidFile,{force:true}).catch(()=>{});return;}
   // The pid file is the only record tying a server to this profile. Both
   // profiles launch the same program, so the command line cannot tell them
   // apart: the owner id recorded at spawn is the first proof. If it is
   // missing or belongs to another profile, ownership cannot be verified —
   // leave the process running and start our own server instead.
   if(ownerId!==this.ownerId){
+   if(process.platform==='win32')this.staleReapBlocked=false;
    this.logger?.error?.('OMJB evidence MCP: stale pid file does not belong to this profile; leaving the process alone');
+   await rm(this.pidFile,{force:true}).catch(()=>{});
+   return;
+  }
+  if(process.platform==='win32'){
+   // All Windows termination happens against a retained, verified process
+   // handle. Never signal the recorded numeric PID from Node on this path.
+   const [executable,script]=this.entry.command;
+   const result=await reapWindowsEvidenceServer(pid,executable,script,this.ownerId);
+   if(!['foreign','gone','stopped'].includes(result))this.#blockStaleReap();
+   if(result==='foreign')this.logger?.error?.('OMJB evidence MCP: stale pid file points at an unidentified process; leaving it alone');
+   this.staleReapBlocked=false;
    await rm(this.pidFile,{force:true}).catch(()=>{});
    return;
   }
@@ -260,6 +356,12 @@ export class EvidenceMcpClient{
   }
   await new Promise(r=>setTimeout(r,100));
   await rm(this.pidFile,{force:true}).catch(()=>{});
+ }
+ #blockStaleReap(){
+  // Keep the live record and refuse to spawn a duplicate on a failed native
+  // ownership inspection or an owned process that cannot be stopped.
+  this.staleReapBlocked=true;
+  throw Error('Could not verify or stop the recorded evidence server; retry or close the previous instance');
  }
  async #isOurServer(pid,ownerId){
   // Ownership is verified on the live process, not just in the pid file:
