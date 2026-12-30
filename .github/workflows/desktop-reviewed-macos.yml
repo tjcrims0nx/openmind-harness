@@ -24,8 +24,9 @@ jobs:
           test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 9af4aa2b6a81e6424fe40108699e8e0bf9c96cb0
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 3a6b9756df77f9da5a1424f2503e3786e31734d0
+          test "$(git rev-parse HEAD^)" = a0d483014dbfbb9241dff5cb8a7cbddba0993b60
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 1d4a17400b3461654b1e2231e849d26e60865a85
+          test "$(git rev-parse HEAD:frontend-next/src)" = e79b0adf65cdb088840bf76dce998072e143ad43
           test "$(uname -m)" = arm64
           git rev-parse 'HEAD^{tree}'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -52,6 +53,10 @@ jobs:
             grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
           done
           grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
+          node --test --test-reporter=tap frontend-next/scripts/local-coding.test.mjs | tee "$RUNNER_TEMP/omh-coding-core.tap"
+          for summary in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/omh-coding-core.tap"
+          done
           node scripts/smoke-native-evidence-owner.mjs
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
       - name: Package ad-hoc Apple Silicon DMG and verify full runtime inventory
@@ -180,6 +185,29 @@ jobs:
           node scripts/smoke-installed-macos-attachment.cjs "$OMH_TEST_APP" "$RUNNER_TEMP/omh-mac-evidence"
           echo 'UNTESTED: native macOS file dialog and native personal-provider consent; this is not a complete release gate.'
           echo 'UNTESTED: notarization, Developer ID signing, physical-device operation and live paid provider calls.'
+      - name: Mounted local Coding editor and managed source-review denial
+        timeout-minutes: 5
+        shell: bash
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+          OMH_TEST_COMMIT: ${{ github.sha }}
+          OMH_TEST_OUTPUT: ${{ runner.temp }}/omh-mac-evidence/coding
+        run: |
+          set -euo pipefail
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          export OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
+          node scripts/smoke-installed-macos-coding.cjs
+          python3 - "$OMH_TEST_OUTPUT/macos-installed-coding.json" <<'PYRECEIPT'
+          import json, os, sys
+          with open(sys.argv[1]) as f: result=json.load(f)
+          assert result['platform']=='darwin'
+          assert result['commitSha']==os.environ['GITHUB_SHA']
+          assert result['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+          assert all(result[k] is True for k in ('installedFileInput','selectionCancel','unsafeVirtualPathDenied','snapshotHashVerified','staticChecks','managedSourceStageDenied','reviewCancel','manualApplyAndUndo','hostSourceUnchanged','checkpointUnchanged','encryptedSavingStayedEnabled','clearConfirmed','sessionRestartCleared'))
+          assert all(result[k] is False for k in ('actualNativeCocoaChooser','nativePersonalConsent','personalSourceRequest'))
+          assert all(result[k]==0 for k in ('rendererChatRequests','externalRendererRequests','upstreamRequests'))
+          print('PASS: mounted local Coding editor receipts bound to exact candidate SHA; native personal source request remains untested.')
+          PYRECEIPT
       - name: Stage only verified exact candidate installer
         if: inputs.retain-installer
         shell: bash

@@ -345,4 +345,4 @@ jobs:
     if: github.ref_name == 'build/updated-desktop-20261229-mac'
     uses: ./.github/workflows/desktop-reviewed-macos.yml
     with:
-      retain-installer: true
+      retain-installer: false
