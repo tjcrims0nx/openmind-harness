@@ -137,11 +137,16 @@ export function windowsEvidenceReapSpec(pid,executable,script,ownerId,systemRoot
 
 // Process.Handle retains the specific Windows process object, so its PID cannot
 // be recycled while we inspect its command line and act on that same handle.
-// Query only the recorded PID, verify its image/argv and its owner SID, then
-// wait for that exact process's exit. No credentials or command lines in logs.
+// Fetch exactly the class instance keyed by the recorded PID, rather than
+// enumerating Win32_Process through Get-CimInstance. A slow/inaccessible WMI
+// provider still fails closed at the unchanged outer helper deadline.
+// Verify image/argv and owner SID, then wait for the exact held process's exit.
+// No credentials or command lines in logs.
 const WINDOWS_REAP_SCRIPT=String.raw`
 $ErrorActionPreference = 'Stop'
 $target = $null
+$row = $null
+$owner = $null
 try {
  [Console]::Error.WriteLine('omh-owner:open')
  $targetId = [int]$env:OMH_REAP_PID
@@ -150,25 +155,37 @@ try {
  catch [System.ArgumentException] { 'gone'; return }
  $held = $target.Handle
  if ($target.HasExited) { 'gone'; return }
- [Console]::Error.WriteLine('omh-owner:query')
- $rows = @(Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId = '+$targetId) -Property ProcessId,Handle,ExecutablePath,CommandLine -OperationTimeoutSec 3)
+ [Console]::Error.WriteLine('omh-owner:query-load')
+ Add-Type -AssemblyName System.Management
+ $key = $targetId.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+ $getOptions = [System.Management.ObjectGetOptions]::new()
+ $getOptions.Timeout = [TimeSpan]::FromSeconds(3)
+ $row = [System.Management.ManagementObject]::new(('\\.\root\cimv2:Win32_Process.Handle="'+$key+'"'),$getOptions)
+ [Console]::Error.WriteLine('omh-owner:query-get')
+ $row.Get()
  if ($target.HasExited) { 'gone'; return }
- if ($rows.Count -ne 1 -or [int]$rows[0].ProcessId -ne $targetId -or
-     [string]::IsNullOrEmpty($rows[0].ExecutablePath) -or [string]::IsNullOrEmpty($rows[0].CommandLine)) { 'blocked'; return }
- $row = $rows[0]
- if (-not [string]::Equals($row.ExecutablePath,$env:OMH_REAP_EXE,[System.StringComparison]::OrdinalIgnoreCase)) { 'foreign'; return }
+ [Console]::Error.WriteLine('omh-owner:query-validate')
+ $image = $row.GetPropertyValue('ExecutablePath')
+ $commandLine = $row.GetPropertyValue('CommandLine')
+ if ($row.GetPropertyValue('ProcessId') -ne $targetId -or $row.GetPropertyValue('Handle') -cne $key -or
+     [string]::IsNullOrEmpty($image) -or [string]::IsNullOrEmpty($commandLine)) { 'blocked'; return }
+ if (-not [string]::Equals($image,$env:OMH_REAP_EXE,[System.StringComparison]::OrdinalIgnoreCase)) { 'foreign'; return }
  [Console]::Error.WriteLine('omh-owner:argv')
  $expected = @(ConvertFrom-Json -InputObject $env:OMH_REAP_COMMANDLINES)
  $match = $false
  foreach ($shape in $expected) {
-  if ([string]::Equals($row.CommandLine,$shape,[System.StringComparison]::Ordinal)) { $match = $true; break }
+  if ([string]::Equals($commandLine,$shape,[System.StringComparison]::Ordinal)) { $match = $true; break }
  }
  if (-not $match) { 'foreign'; return }
  [Console]::Error.WriteLine('omh-owner:owner')
- $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid -OperationTimeoutSec 3
- if ($owner.ReturnValue -ne 0 -or [string]::IsNullOrEmpty($owner.Sid)) { 'blocked'; return }
+ $methodOptions = [System.Management.InvokeMethodOptions]::new()
+ $methodOptions.Timeout = [TimeSpan]::FromSeconds(3)
+ $owner = $row.InvokeMethod('GetOwnerSid',$null,$methodOptions)
+ if ($null -eq $owner -or $owner.GetPropertyValue('ReturnValue') -ne 0) { 'blocked'; return }
+ $sid = $owner.GetPropertyValue('Sid')
+ if ([string]::IsNullOrEmpty($sid)) { 'blocked'; return }
  $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
- try { $sameOwner = [string]::Equals($owner.Sid,$identity.User.Value,[System.StringComparison]::Ordinal) }
+ try { $sameOwner = [string]::Equals($sid,$identity.User.Value,[System.StringComparison]::Ordinal) }
  finally { $identity.Dispose() }
  if (-not $sameOwner) { 'foreign'; return }
  if ($target.HasExited) { 'gone'; return }
@@ -177,7 +194,11 @@ try {
  if ($target.WaitForExit(3000)) { 'stopped'; return }
  'blocked'
 } catch { 'blocked' }
-finally { if ($null -ne $target) { $target.Dispose() } }
+finally {
+ if ($null -ne $owner) { $owner.Dispose() }
+ if ($null -ne $row) { $row.Dispose() }
+ if ($null -ne $target) { $target.Dispose() }
+}
 `;
 async function reapWindowsEvidenceServer(pid,executable,script,ownerId){
  const spec=windowsEvidenceReapSpec(pid,executable,script,ownerId,process.env.SystemRoot??process.env.SYSTEMROOT);

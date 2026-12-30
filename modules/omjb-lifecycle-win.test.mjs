@@ -145,7 +145,10 @@ test('stale ownership with space-containing registered paths preserves foreign m
 test('noninteractive ownership helper gets EOF; failure diagnostics retain only allowlisted phases',async()=>{
  const fixture=(script,limit=4000)=>runOwnershipProbe(process.execPath,['-e',script],evidenceChildEnvironment(),limit);
  assert.deepEqual(await fixture("process.stdin.resume();process.stdin.on('end',()=>console.log('foreign'));"),{state:'foreign'});
- assert.deepEqual(await fixture("process.stderr.write('do-not-log-this\\nomh-owner:lookalike-secret\\nomh-owner:query\\n');console.log('blocked');"),{state:'blocked',reason:'inspection:query'});
+ for(const stage of ['query-load','query-get','query-validate']){
+  assert.deepEqual(await fixture("process.stderr.write('do-not-log-this\\nomh-owner:lookalike-secret\\nomh-owner:"+stage+"\\n');console.log('blocked');"),{state:'blocked',reason:'inspection:'+stage});
+ }
+ assert.deepEqual(await fixture("process.stderr.write('omh-owner:query-get\\nomh-owner:secret-later\\n');setInterval(()=>{},10000);",1500),{state:'blocked',reason:'deadline:query-get'});
  assert.deepEqual(await fixture("console.log('wrong-result');"),{state:'blocked',reason:'invalid-output:startup'});
  assert.deepEqual(await fixture("process.stderr.write('oversize'.repeat(1024));"),{state:'blocked',reason:'output-limit:startup'});
  assert.deepEqual(await fixture("process.stderr.write('omh-owner:open\\n');setInterval(()=>{},10000);",1500),{state:'blocked',reason:'deadline:open'});
