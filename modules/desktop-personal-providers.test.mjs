@@ -15,8 +15,8 @@ function session(options={}){
  const s=createPersonalSession({confirm:async q=>(prompts.push(q),true),emit:v=>events.push(v),fetcher:async(u,i)=>(calls.push([u,i]),sse(standard)),...options});
  return {s,calls,prompts,events,open:async(id='openai',extra={})=>({provider:id,...await s.configure({provider:id,key,endpoint:c(id).endpoint,...extra})})};
 }
-test('10 existing remote chat routes; 7 catalogs; no Ollama or credential fields',()=>{
- assert.equal(rows.length,10);assert.equal(rows.filter(r=>r.discovery).length,7);
+test('10 existing remote chat routes; 10 catalogs; no Ollama or credential fields',()=>{
+ assert.equal(rows.length,10);assert.equal(rows.filter(r=>r.discovery).length,10);
  for(const r of rows){assert.deepEqual(Object.keys(r).sort(),['approvedEndpoints','discovery','endpoint','id','label']);assert.equal(r.approvedEndpoints[0],r.endpoint);assert(r.approvedEndpoints.every(v=>new URL(v).origin===new URL(r.endpoint).origin));assert.equal(configs.find(v=>v.id===r.id).url,r.endpoint);}
 });
 for(const r of rows)test('personal chat wires only '+r.id+' with exact origin, model and personal key',async()=>{
@@ -54,8 +54,8 @@ test('personal discovery can list a chosen user model absent from managed allowl
  let url,headers;const v=session({fetcher:async(u,i)=>{url=u;headers=i.headers;return Response.json({models:[{name:'models/account-only',supportedGenerationMethods:['generateContent']},{name:'models/embed',supportedGenerationMethods:['embedContent']},{name:'models/not/chat',supportedGenerationMethods:['generateContent']} ]});}});
  assert.deepEqual(await v.s.discover(await v.open('gemini')),{models:['account-only'],partial:false});assert.equal(url,'https://generativelanguage.googleapis.com/v1beta/models');assert.equal(headers['x-goog-api-key'],key);
 });
-test('unsupported catalog leaves manual credentials usable',async()=>{
- const v=session(),h=await v.open('together');await assert.rejects(v.s.discover(h),/Enter a model/);assert.equal(v.calls.length,0);assert.equal((await v.s.send({...h,model:'org/mod',messages})).text,'hello');
+test('unavailable catalog leaves manual credentials usable',async()=>{
+ const v=session(),h=await v.open('together');await assert.rejects(v.s.discover(h),/unreadable/);assert.equal(v.calls.length,1);assert.equal((await v.s.send({...h,model:'org/mod',messages})).text,'hello');
 });
 test('catalog bounded to 128, indicates truncation',async()=>{
  const v=session({fetcher:async()=>Response.json({data:Array.from({length:200},(_,i)=>({id:'m'+i}))})});const result=await v.s.discover(await v.open());assert.equal(result.models.length,128);assert.equal(result.partial,true);
@@ -102,4 +102,31 @@ test('a cancelled native reconfiguration preserves existing approved profile',as
  let yes=true;const v=session({confirm:()=>yes});
  const old=await v.open();yes=false;await assert.rejects(v.open('openai',{key:'fixture-rejected'}));await v.s.send({...old,messages,model:'manual'});
  assert.equal(v.calls[0][1].headers.Authorization,'Bearer '+key);
+});
+
+test('custom base and operation share one confirmed key, catalog and chat destination',async()=>{
+ const base='https://api.fixture.net:9443/team/v1';
+ for(const endpoint of [base,base+'/',base+'/chat/completions']){
+  const calls=[];
+  const v=session({fetcher:async(url,init)=>{
+   calls.push(url);
+   assert.equal(init.headers.Authorization,'Bearer '+key);
+   assert.equal(init.redirect,'error');
+   if(init.method==='GET')return Response.json({data:[{id:'team/model'},{id:key}]});
+   assert.equal(JSON.parse(init.body).model,'team/model');
+   return sse(standard);
+  }});
+  const provider='custom';
+  const h={provider,...await v.s.configure({provider,endpoint,key})};
+  assert.equal(v.prompts[0].endpoint,base+'/chat/completions');
+  assert.deepEqual((await v.s.discover(h)).models,['team/model']);
+  assert.equal((await v.s.send({...h,model:'team/model',messages})).text,'hello');
+  assert.deepEqual(calls,[base+'/models',base+'/chat/completions']);
+  assert.equal(v.s.forget(h),true);
+  await assert.rejects(v.s.discover(h));
+ }
+ const v=session();
+ for(const endpoint of ['http://example.org','https://a@example.org',base+'?x',base+'#x',base+'/../a',base+'/%2e',base+'/models'])
+  await assert.rejects(v.s.configure({provider:'custom',key,endpoint}));
+ assert.equal(v.prompts.length,0);
 });

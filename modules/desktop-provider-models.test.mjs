@@ -27,7 +27,7 @@ test('GET never discovers, discloses a credential, or changes remote response sh
  const local=await route();assert.equal(local.doc.providers.length,11);assert(!JSON.stringify(local.doc).includes('fixture-only'));
  assert.deepEqual(local.doc.providers.find(p=>p.id==='gemini').models,['default','manual','new']);
  const remote=await route(undefined,{desktopModels:false});assert(!remote.doc.providers.some(p=>'models'in p||'discovery'in p));
- for(const id of ['ollama','qwen','zai','together'])assert.equal(desktopProviders(env).find(p=>p.id===id).discovery,false);
+ for(const p of desktopProviders(env))assert.equal(p.discovery,p.id!=='ollama');
 });
 test('Gemini explicitly lists only permitted generation models, on the exact origin, and keeps credentials out of results',async()=>{
  const seq=[]; const mock=async(url,init)=>{
@@ -39,7 +39,7 @@ test('Gemini explicitly lists only permitted generation models, on the exact ori
  const reply=await route({operation:'discover-models',provider:'gemini'},{fetcher:mock});assert.equal(reply.code,200);
  assert.deepEqual(reply.doc,{models:['new','default'],partial:false});assert.equal(seq.length,2);assert.equal(new URL(seq[1]).searchParams.get('pageToken'),'page+/&?');
 });
-for(const [id,url] of [['openai','https://api.openai.com/v1/models'],['deepseek','https://api.deepseek.com/models'],['groq','https://api.groq.com/openai/v1/models'],['openrouter','https://openrouter.ai/api/v1/models/user'],['moonshot','https://api.moonshot.ai/v1/models'],['anthropic','https://api.anthropic.com/v1/models']]){
+for(const [id,url] of [['qwen','https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models'],['zai','https://api.z.ai/api/paas/v4/models'],['together','https://api.together.xyz/v1/models'],['openai','https://api.openai.com/v1/models'],['deepseek','https://api.deepseek.com/models'],['groq','https://api.groq.com/openai/v1/models'],['openrouter','https://openrouter.ai/api/v1/models/user'],['moonshot','https://api.moonshot.ai/v1/models'],['anthropic','https://api.anthropic.com/v1/models']]){
  test(id+' uses only the fixed same-origin catalog and scoped auth',async()=>{
   const cfg=by(id),e={[cfg.key]:'fixture-'+id};
   const reply=await discoverApprovedModels(e,cfg,async(dest,init)=>{

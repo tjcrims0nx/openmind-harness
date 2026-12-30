@@ -250,7 +250,7 @@ for(const op of ['info','configure','discover','send','forget','stop']){
     if(!current()||!target.isFocused())return false;
     const result=await dialog.showMessageBox(target,{type:'question',title:'Use personal provider',
      message:'Use your personal '+label+' key in this window?',
-     detail:'Destination: '+endpoint+'\nDiscover sends your key to this provider. Send shares the conversation and selected attachments with it. Provider charges may apply. The key is forgotten on reload or quit.',
+     detail:'Destination: '+endpoint+'\nApproving sends your key to this provider to list models automatically. Send shares the conversation and selected attachments with it. Provider charges may apply. The key is forgotten on reload or quit.',
      buttons:['Cancel','Use personal key'],defaultId:0,cancelId:0,noLink:true});
     return result.response===1&&current();
    },

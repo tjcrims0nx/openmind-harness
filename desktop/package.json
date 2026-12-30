@@ -103,6 +103,7 @@
           "omh-chat.mjs",
           "provider-config.mjs",
           "provider-models.mjs",
+          "personal-endpoint.mjs",
           "personal-provider-session.mjs"
         ]
       }

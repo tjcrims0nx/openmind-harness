@@ -1,0 +1,41 @@
+dialog.omh-model-picker{box-sizing:border-box;width:min(24rem,92vw);max-height:80dvh;margin:auto;padding:16px;border:1px solid #74548c;border-radius:18px;color:#faf6ff;background:#21162d;box-shadow:0 20px 68px #10061eb3}
+dialog.omh-model-picker::backdrop{background:#0f071db0}
+dialog.omh-model-picker header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;overflow-wrap:anywhere}
+dialog.omh-model-picker input{box-sizing:border-box;width:100%;padding:10px;border:1px solid #73548c;border-radius:10px;background:#130d20;color:inherit;font:inherit}
+dialog.omh-model-picker div[role=group]{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;overscroll-behavior:contain;max-height:46dvh;overflow:auto;margin-top:10px}
+dialog.omh-model-picker div[role=group] button{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:44px;padding:10px 12px;white-space:normal;overflow-wrap:anywhere;text-align:left;border:0;border-radius:9px;background:#30203e;color:#faf6ff}
+dialog.omh-model-picker div[role=group] button:is([aria-pressed=true],:hover,:focus-visible){background:#654582}
+.omh-choose-model[type=button]{min-height:44px;overflow-wrap:anywhere;max-width:100%;white-space:normal}
+dialog.omh-model-picker .omh-model-count{display:block;margin-top:2px;color:#d4bce8;font-size:13px}
+dialog.omh-model-picker header button{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;padding:0;border:1px solid #73548c;border-radius:12px;background:#30203e;color:inherit}
+dialog.omh-model-picker header button:hover{background:#513569}
+dialog.omh-model-picker button{cursor:pointer}
+dialog.omh-model-picker input[type=search]{min-height:44px;font-size:16px}
+dialog.omh-model-picker :is(input,button):focus-visible{outline:2px solid #d9adff;outline-offset:-2px}
+dialog.omh-model-picker div[role=group] button[aria-pressed=true]{box-shadow:inset 0 0 0 1px #c999ef}
+
+/* Reserve a full touch target next to Attach. Let a long model ID shrink before Send. */
+form.composer .compose-row:has(.composer-model){margin-inline-start:0;gap:6px}
+form.composer .compose-row .file-actions{min-width:0;gap:4px;flex:1}
+form.composer .compose-row .file-actions button.composer-model{display:inline-flex;align-items:center;gap:5px;color:inherit;min-width:0;min-height:44px;max-width:100%;background:transparent;border:0;border-radius:12px;box-shadow:none;padding:6px 8px;font:inherit;font-size:15px;font-weight:550}
+form.composer .compose-row .file-actions button.composer-model:is(:hover,:focus-visible){background:#a392c326;transform:none}
+form.composer .compose-row .file-actions button.composer-model span{font:inherit;color:inherit;max-width:100%;min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+form.composer .compose-row .composer-model svg{flex:none}
+form.composer .compose-row>button{flex:none;white-space:nowrap}
+form.composer .compose-row .file-actions button.add-file{width:44px;height:44px;min-height:44px;padding:0;font-size:24px;border-radius:50%}
+dialog.omh-model-picker{margin:auto auto max(12px,env(safe-area-inset-bottom));max-height:min(70dvh,520px);overflow-y:auto}
+dialog.omh-model-picker header>div{min-width:0}
+dialog.omh-model-picker div[role=group]{max-height:min(40dvh,320px)}
+
+dialog.omh-model-picker .model-option{display:flex;align-items:center;gap:4px;min-width:0}
+dialog.omh-model-picker .model-option button:first-child{min-width:0;flex:1}
+dialog.omh-model-picker .model-option small{color:#e8d5f6;font-size:12px}
+dialog.omh-model-picker .model-option button.model-star{flex:0 0 44px;justify-content:center;padding:0;font-size:21px}
+dialog.omh-model-picker .model-option button.model-star[aria-pressed=true]{color:#ffe39d}
+.session-profiles{display:flex;flex-wrap:wrap;gap:6px;align-items:center;overflow-wrap:anywhere}
+.session-profiles button{white-space:normal;overflow-wrap:anywhere}
+button.edit-draft{background:transparent;color:inherit;border:none;text-decoration:underline;text-underline-offset:4px;cursor:pointer;padding:7px 0;font-size:13px}
+
+.session-recipient{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:center;padding:12px 14px;border-radius:14px;background:#30203e;color:#f4e9ff;font-size:14px;overflow-wrap:anywhere}
+.session-recipient span{flex:1 1 230px}
+.session-recipient button{padding:9px 14px;cursor:pointer;border-radius:10px;background:#49325f;color:inherit;border:1px solid #74548c}

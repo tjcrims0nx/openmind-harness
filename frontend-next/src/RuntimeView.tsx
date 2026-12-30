@@ -61,7 +61,19 @@ type RuntimeState={
   adminActionsAvailable?:boolean;
 };
 type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs'|'Schedules'|'Skills';
-type Props={view:View; token:string; local:boolean; onConnect:()=>void};
+type Operation='enable'|'disable'|'retry'|'check'|ReportKind;
+type Outcome='Cancelled'|'Approved'|'Completed'|'Failed';
+// Only fixed operation and outcome names belong here. Never retain a token,
+// query arguments, receipt, error details or any data returned by the bridge.
+export function useBridgeActivity(){
+ const [entries,setEntries]=useState<{operation:Operation;outcome:Outcome;time:string}[]>([]);
+ const record=useCallback((operation:Operation,outcome:Outcome)=>{
+  const time=new Date().toLocaleTimeString();
+  setEntries(old=>[{operation,outcome,time},...old].slice(0,30));
+ },[]);
+ return {entries,record};
+}
+type Props={activity?:ReturnType<typeof useBridgeActivity>;view:View; token:string; local:boolean; onConnect:()=>void};
 
 const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string}>={
  Workspace:{key:'workspaces',heading:'Workspace',description:'Runtime health, tasks and workspaces'},
@@ -94,7 +106,8 @@ function secondary(item:RecordLike){
  return choices.filter(key=>item[key]!=null).slice(0,3).map(key=>key+': '+field(item[key])).join(' · ');
 }
 
-export function RuntimeView({view,token,local,onConnect}:Props){
+export function RuntimeView({activity,view,token,local,onConnect}:Props){
+ const record=activity?.record;
  const [state,setState]=useState<RuntimeState|null>(null);
  const [error,setError]=useState('');
  const [loading,setLoading]=useState(false);
@@ -108,6 +121,8 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const [pendingAction,setPendingAction]=useState<PendingAction|null>(null);
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
+  // A new snapshot may refer to a different evidence process or database.
+  setReportResult(null);setEvidenceCheckPassed(false);
   try{
    if(!local&&!token)throw Error('Connect with your dashboard access token to view remote runtime status.');
    const response=await fetch('/api/state',{headers:local?{}:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
@@ -121,6 +136,8 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry'|'check',adminToken:string)=>{
   if(!local||((action==='enable'||action==='check')&&!adminToken))return;
   setBusy(true);setActionError('');
+  setEvidenceCheckPassed(false);
+  if(action!=='check')setReportResult(null);
   try{
    const session=await fetch('/api/session',{signal:AbortSignal.timeout(5000)});
    if(!session.ok)throw Error('Local session is not available.');
@@ -129,12 +146,11 @@ export function RuntimeView({view,token,local,onConnect}:Props){
     headers:{'Content-Type':'application/json','X-OMH-CSRF':payload.csrf,...(adminToken?{'X-OMH-Admin-Token':adminToken}:{})},
     body:action==='check'?JSON.stringify({tool:'omjb_status',arguments:{}}):'{}',signal:AbortSignal.timeout(12000)});
    if(!response.ok){
-    const text=await response.text().catch(()=> '');
     throw Error(response.status===403
      ?'Administrator authorization required. Check the local administrator token and try again.'
      :response.status===409
-     ?(text||'No native evidence registration. Run the native evidence setup before enabling.')
-     :(text||'Request failed (HTTP '+response.status+')'));
+     ?'Check the local evidence registration and restart Harness.'
+     :response.status===503?'Evidence query unavailable.':'Evidence request failed (HTTP '+response.status+').');
    }
    if(action==='check'){
     const result=await response.json() as {read_only?:boolean};
@@ -143,9 +159,10 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    }else{
     await refresh();
    }
-  }catch(e){setActionError(e instanceof Error?e.message:'Request failed');}
+   record?.(action,'Completed');
+  }catch(e){record?.(action,'Failed');setActionError(e instanceof Error?e.message:'Request failed');}
   finally{setBusy(false);}
- },[local,refresh]);
+ },[local,refresh,record]);
  const executeRecordAction=async(action:RecordAction,adminToken:string)=>{
   if(!local||busy||(action.admin&&!adminToken))return;
   setBusy(true);setActionError('');
@@ -160,13 +177,16 @@ export function RuntimeView({view,token,local,onConnect}:Props){
     'Runtime action rejected (HTTP '+response.status+').');
    if(action.report)setReportResult({label:action.label,rows:evidenceReportRows(action.report,await response.json())});
    else await refresh();
-  }catch(e){setActionError(e instanceof Error?e.message:'Runtime action failed');}
+   if(action.report)record?.(action.report,'Completed');
+  }catch(e){
+   if(action.report)record?.(action.report,'Failed');
+   setActionError(e instanceof Error?e.message:'Runtime action failed');
+  }
   finally{setBusy(false);}
  };
  function evidenceAction(action:'enable'|'disable'|'retry'|'check'){
   if(!local||busy||pendingAction)return;
   setActionError('');
-  setEvidenceCheckPassed(false);
   setPendingAction({kind:'evidence',action,
    label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':
     action==='retry'?'Retry evidence MCP connection':'Check read-only evidence',
@@ -194,10 +214,15 @@ export function RuntimeView({view,token,local,onConnect}:Props){
   recordAction({label:report.label+detail,endpoint:'/api/plugins/omjb/call',
    body:{tool:report.tool,arguments:args},admin:true,report:reportKind});
  }
+ function closeReview(action:PendingAction,outcome:'Cancelled'|'Approved'){
+  const operation=action.kind==='evidence'?action.action:action.action.report;
+  if(operation)record?.(operation,outcome);
+  setPendingAction(null);
+ }
  function confirmAction(adminToken:string){
   const action=pendingAction;
   if(!action||busy||!local)return;
-  setPendingAction(null);
+  closeReview(action,'Approved');
   if(action.kind==='evidence')void executeEvidenceAction(action.action,adminToken);
   else void executeRecordAction(action.action,adminToken);
  }
@@ -233,7 +258,6 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  const evidencePill=evidenceState==='connected'?'connected':evidenceState==='failed'?'failed':evidenceState==='starting'||evidenceState==='reconnecting'?'running':'disabled';
  const evidenceTools=evidence?.tools??[];
  const evidenceDetail=[
-  evidence?.enabled?'Enabled':'Disabled',
   evidenceTools.length>0?evidenceTools.length+' read-only tools':'No tools',
   typeof evidence?.restarts==='number'?'Restarts: '+evidence.restarts:null,
   evidence?.lastPingAt?'Last check: '+new Date(evidence.lastPingAt).toLocaleTimeString():null,
@@ -241,7 +265,7 @@ export function RuntimeView({view,token,local,onConnect}:Props){
  ].filter(Boolean).join(' · ');
  return <main className="runtime-page">
   <div className="runtime-heading"><div><span className="eyebrow">OPENMIND HARNESS · LOCAL RUNTIME</span><h1>{info.heading}</h1><p>{info.description}</p></div>
-  <button className="runtime-refresh" disabled={loading} onClick={()=>void refresh()}>{loading?'Refreshing…':'↻ Refresh'}</button></div>
+  <button className="runtime-refresh" disabled={loading||busy} onClick={()=>void refresh()}>{loading?'Refreshing…':'↻ Refresh'}</button></div>
   {error?<div className="runtime-offline" role="status"><strong>Runtime unavailable</strong><p>{error}</p>
    {!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
    <span>These views require an OMH runtime. The model chat API is configured separately.</span>
@@ -256,19 +280,20 @@ export function RuntimeView({view,token,local,onConnect}:Props){
    {view==='Plugins'&&evidence&&<section className="runtime-list evidence-card" aria-label="OpenMind Jailbreak Lab evidence plugin">
     <div className="runtime-list-title"><strong>OpenMind Jailbreak Lab</strong><span>Evidence MCP · read-only</span></div>
     <article className="runtime-record">
-     <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.name||'OpenMind Jailbreak Lab'}</strong>
+     <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.connected?'Evidence bridge online':evidence.enabled?'Evidence bridge offline':'Evidence bridge disabled'}</strong>
       <p>{evidenceDetail}</p>
-      {evidence.lastError&&<p>Last error: {evidence.lastError}</p>}
-      {!evidence.dbPath&&<p>Not registered. Run the bundled provision-native-evidence.mjs with the absolute path to your evidence database, then restart OpenMind Harness and select Enable.</p>}
+      {evidence.lastError&&<p role="alert">Connection failed. Check the evidence registration and database access before retrying.</p>}
+      {local&&!evidence.dbPath&&<p>Not registered. Run the bundled provision-native-evidence.mjs with the absolute path to your evidence database, then restart OpenMind Harness and select Enable.</p>}
+      {local&&!state.adminActionsAvailable&&<p>Administrator actions are off. Start Harness with OMH_DASHBOARD_ADMIN_TOKEN set to a random value of at least 32 bytes to enable the bridge or run queries.</p>}
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
     </article>
     {local&&<div className="evidence-actions">
      {evidence.enabled
-      ?<button disabled={busy} onClick={()=>void evidenceAction('disable')}>Disable</button>
-      :<button disabled={busy||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
-     <button disabled={busy||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
-     <button disabled={busy||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>Check read-only evidence</button>
+      ?<button disabled={busy||loading} onClick={()=>void evidenceAction('disable')}>Disable</button>
+      :<button disabled={busy||loading||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
+     <button disabled={busy||loading||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
+     <button disabled={busy||loading||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>Check read-only evidence</button>
     </div>}
     {local&&evidence.connected&&state.adminActionsAvailable&&
      <form className="evidence-actions evidence-reports" aria-label="Read-only evidence reports" onSubmit={e=>{e.preventDefault();requestEvidenceReport();}}>
@@ -280,15 +305,20 @@ export function RuntimeView({view,token,local,onConnect}:Props){
        <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportFirst} disabled={busy} onChange={e=>setReportFirst(e.target.value)}/></label>
       {reportKind==='compare'&&<label>Candidate run ID
        <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportSecond} disabled={busy} onChange={e=>setReportSecond(e.target.value)}/></label>}
-      <button type="submit" disabled={busy}>Review query</button>
+      <button type="submit" disabled={busy||loading}>Review query</button>
      </form>}
-    {local&&evidence.connected&&reportResult&&<div role="status" aria-label="Evidence report result" className="evidence-note">
+    {local&&evidence.connected&&state.adminActionsAvailable&&reportResult&&<div role="status" aria-label="Evidence report result" className="evidence-note">
      <strong>{reportResult.label}</strong><ul>{reportResult.rows.map((line,index)=><li key={index}>{line}</li>)}</ul>
     </div>}
     {local&&<p className="evidence-note">{evidence.auditReceiptRequired===true
      ?'A signed audit receipt is required for evidence queries. A connected bridge does not mean the receipt has been verified.'
      :'This runtime does not require an external signed audit receipt.'}</p>}
-    {local&&evidenceCheckPassed&&<p role="status" className="evidence-note">Last read-only evidence check passed.</p>}
+    {local&&evidence.connected&&state.adminActionsAvailable&&evidenceCheckPassed&&<p role="status" className="evidence-note">Last read-only evidence check passed.</p>}
+    {local&&activity&&activity.entries.length>0&&<details className="evidence-note">
+     <summary>MCP activity · this session</summary>
+     <ol aria-label="MCP activity">{activity.entries.map(({operation,outcome,time},index)=>
+      <li key={index}>{time} · {operation} · {outcome}</li>)}</ol>
+    </details>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
    </section>}
    <section className="runtime-list" aria-label={info.heading+' records'}>
@@ -304,6 +334,6 @@ export function RuntimeView({view,token,local,onConnect}:Props){
      </article>;
     })}
    </section></>}
-  {pendingAction&&<ActionDialog action={pendingAction} onDismiss={()=>setPendingAction(null)} onConfirm={confirmAction}/>}
+  {pendingAction&&<ActionDialog action={pendingAction} onDismiss={()=>closeReview(pendingAction,'Cancelled')} onConfirm={confirmAction}/>}
  </main>;
 }

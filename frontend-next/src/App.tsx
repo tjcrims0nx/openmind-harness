@@ -1,16 +1,17 @@
+import {ModelPicker,type ModelPreferences} from './ModelPicker';
 import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,type FormEvent,type KeyboardEvent} from 'react';
 import {MarkDownRenderer} from '@openuidev/react-ui';
 import {Renderer} from '@openuidev/react-lang';
 import {openuiLibrary} from '@openuidev/react-ui/genui-lib';
 import {chatRequest,type ChatMessage} from './chatContext';
 import {readReply} from './readReply';
-import {RuntimeView} from './RuntimeView';
+import {RuntimeView,useBridgeActivity} from './RuntimeView';
 import {FileTools,FileChips} from './FileTools';
 import {ReplyDownloads} from './ReplyDownloads';
 import {limits,type LocalFile} from './chatFiles';
 import {ChatOrb} from './ComposerOrb';
 import {PythonAnalysis,canAnalyzeAttachment,pythonAnalysisApi} from './PythonAnalysis';
-import {PersonalProviderSettings,personalProvidersApi,type PersonalProvider,type PersonalSession} from './PersonalProviderSettings';
+import {PersonalProviderSettings,type Profile,personalProvidersApi,type PersonalProvider,type PersonalSession} from './PersonalProviderSettings';
 import {personalId,validPersonalModel,personalFailure} from './personalProviderValidation';
 
 type TranscriptMessage=ChatMessage & {incomplete?:boolean};
@@ -64,6 +65,7 @@ function Modal({title, onDismiss, children}: {title: string; onDismiss: () => vo
 export function App(){
  const local=sameOriginChat();
  const nativeDesign=Boolean(desktopCheckpoint());
+ const activity=useBridgeActivity();
  const [restored]=useState(restoreDesktopChat);
  const [checkpointError,setCheckpointError]=useState(false);
  const [privacy,setPrivacy]=useState(()=>desktopCheckpoint()?.privacy()??null);
@@ -75,12 +77,19 @@ export function App(){
  const personalApi=nativeDesign?personalProvidersApi():undefined;
  const [personalProviders,setPersonalProviders]=useState<PersonalProvider[]>([]);
  const [personalSessions,setPersonalSessions]=useState<Record<string,PersonalSession>>({});
+ const [profiles,setProfiles]=useState<Profile[]>([]);
+ const [chatQuery,setChatQuery]=useState('');
+ const [pins,setPins]=useState<string[]>([]);
+ const [runtimePreferences,setRuntimePreferences]=useState<Record<string,ModelPreferences>>({});
+ // Old snapshots store a provider slot, not the recipient or account.
+ // Require fresh consent before reusing any of their text with a new key.
+ const [reviewRecipient,setReviewRecipient]=useState(false);
  const [personalWork,setPersonalWork]=useState(false);
  const personalPending=useRef(false);
  useEffect(()=>{
   if(!personalApi)return;
   let active=true;
-  void personalApi.info().then(list=>{if(active)setPersonalProviders(list);}).catch(()=>{if(active)setPersonalProviders([]);});
+  void personalApi.info().then(list=>{if(active)setPersonalProviders([...list,{id:'custom',label:'Custom endpoint',endpoint:'',approvedEndpoints:[],discovery:true}]);}).catch(()=>{if(active)setPersonalProviders([]);});
   return ()=>{active=false;};
  },[personalApi]);
  const [catalog,setCatalog]=useState<Record<string,{models?:string[];note:string;loading?:boolean}>>({});
@@ -138,14 +147,20 @@ export function App(){
  const managedSelected=providerId.startsWith('personal:')?undefined:providers.find(p=>p.id===providerId&&p.available);
  const selected=personalSelected?{id:providerId,label:personalSelected.label+' · Personal',model:personalSession?.model??'',available:!!personalSession}:managedSelected;
  const selectedModel=personalSelected?(personalSession?.model??''):managedSelected?(models[managedSelected.id]??managedSelected.model):'';
- const modelReady=!personalWork && (personalSelected?!!personalSession&&validPersonalModel(selectedModel,personalSelected.id):!!managedSelected&&!!selectedModel&&(!managedSelected.models||managedSelected.models.includes(selectedModel)));
+ const needsReview=Boolean(personalSession&&reviewRecipient);
+ const modelReady=!needsReview && !personalWork && (personalSelected?!!personalSession&&validPersonalModel(selectedModel,personalSelected.id):!!managedSelected&&!!selectedModel&&(!managedSelected.models||managedSelected.models.includes(selectedModel)));
  async function configurePersonal(provider:string,endpoint:string,key:string){
   if(!personalApi||busy||personalPending.current)return false;
   personalPending.current=true;setPersonalWork(true);
   try{
    const connection=await personalApi.configure({provider,endpoint,key});
    if(typeof connection?.handle!=='string'||!connection.handle)return false;
-   setPersonalSessions(s=>({...s,[provider]:{handle:connection.handle,model:'',models:[]}}));
+   const session={handle:connection.handle,endpoint,model:'',models:[],note:'Checking models…'};
+   if(providerId===personalId(provider)){
+    setReviewRecipient(Boolean(history.length||draft||files.length));
+   }
+   setPersonalSessions(s=>({...s,[provider]:session}));
+   await loadPersonalModels(provider,session);
    setNotice('Personal key connected. Select a model in Settings.');
    return true;
   }catch{return false;}
@@ -155,13 +170,17 @@ export function App(){
   const session=personalSessions[provider];
   if(!personalApi||!session||busy||personalPending.current)return;
   personalPending.current=true;setPersonalWork(true);
+  try{await loadPersonalModels(provider,session);}
+  finally{personalPending.current=false;setPersonalWork(false);}
+ }
+ async function loadPersonalModels(provider:string,session:PersonalSession){
+  if(!personalApi)return;
   try{
    const result=await personalApi.discover({provider,handle:session.handle});
    if(!Array.isArray(result.models)||result.models.some(id=>typeof id!=='string'||!validPersonalModel(id,provider)))throw Error();
    const listed=[...new Set(result.models)];
    setPersonalSessions(s=>s[provider]?.handle===session.handle?{...s,[provider]:{...s[provider],models:listed,partial:result.partial,note:listed.length?'Listed by provider'+(result.partial?' (partial list).':'.')+' Select a listed model or enter another exact ID.':'No models listed. Your selection is unchanged.'}}:s);
   }catch(error){setPersonalSessions(s=>s[provider]?.handle===session.handle?{...s,[provider]:{...s[provider],models:[],note:personalFailure(error,true)}}:s);}
-  finally{personalPending.current=false;setPersonalWork(false);}
  }
  async function forgetPersonal(provider:string){
   const session=personalSessions[provider];
@@ -176,6 +195,9 @@ export function App(){
    if(providerId===personalId(provider))setNotice(forgotten?'Personal key forgotten. Reconnect in Settings to continue.':'Personal connection suspended. Restart the app before reconnecting.');
    personalPending.current=false;setPersonalWork(false);
   }
+ }
+ function rememberPreferences(provider:string,handle:string,preferences:ModelPreferences){
+  setPersonalSessions(s=>s[provider]?.handle===handle?{...s,[provider]:{...s[provider],preferences}}:s);
  }
  function choosePersonalModel(provider:string,model:string){
   if(busy||personalPending.current)return;
@@ -207,7 +229,7 @@ export function App(){
   return data;
  },[local,token]);
 
- // Only a user gesture reaches the upstream model list. Opening Settings is local.
+ // Managed catalogs remain restricted to the operator’s approved choices.
  async function discoverModels(p:Provider){
   if(!local||!p.available||!p.discovery)return;
   catalogWork.current.get(p.id)?.abort();
@@ -231,7 +253,7 @@ export function App(){
  const providerLookup=useRef<AbortController|null>(null);
  const refreshProviders=useCallback(async()=>{
   for(const ctl of catalogWork.current.values())ctl.abort();
-  catalogWork.current.clear();setCatalog({});
+  catalogWork.current.clear();setCatalog({});setRuntimePreferences({});
   providerLookup.current?.abort();
   const lookup=new AbortController();
   providerLookup.current=lookup;
@@ -353,6 +375,9 @@ export function App(){
    const result=api.changePrivacy(action,id,privacy.revision);
    if(!result){setPrivacyError(true);setNotice('Chat storage could not be changed. Nothing was confirmed.');return false;}
    resetFiles();setPrivacy(result.privacy);
+   setPins(previous=>previous.filter(id=>result.privacy.conversations.some(chat=>chat.id===id)));
+   setChatQuery('');
+   setReviewRecipient(result.snapshot.providerId.startsWith('personal:')&&Boolean(result.snapshot.history.length||result.snapshot.draft));
    setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
    setPrivacyRequest(null);setPrivacyError(false);
    if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
@@ -363,11 +388,13 @@ export function App(){
   if(personalPending.current)return false;
   if(id===providerId)return true;
   if(privacy?.enabled&&!applyPrivacy('new'))return false;
-  resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');return true;
+  const managed=providers.find(p=>p.id===id);
+  if(managed?.available&&managed.discovery)void discoverModels(managed);
+  setReviewRecipient(false);resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');return true;
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  resetFiles();setHistory([]);setDraft('');setNotice('New conversation.');
+  setReviewRecipient(false);resetFiles();setHistory([]);setDraft('');setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
   setPrivacyError(false);setPrivacyRequest({action,id,text});
@@ -375,7 +402,7 @@ export function App(){
  function closeNativeSettings(){if(personalPending.current)return;setAnalysisInput(undefined);setShowSettings(false);}
  function openSettings(){
   setAnalysisInput(undefined);
-  setPrivacy(desktopCheckpoint()?.privacy()??null);
+  setChatQuery('');setPrivacy(desktopCheckpoint()?.privacy()??null);
   setPrivacyRequest(null);setPrivacyError(false);setShowSettings(true);
  }
  function analyzeAttachment(file:LocalFile){
@@ -383,8 +410,13 @@ export function App(){
   openSettings();setAnalysisInput(file);
  }
  const offerAnalysis=nativeDesign&&pythonAnalysis?analyzeAttachment:undefined;
- function selectView(next:(typeof MENU)[number]){if(personalPending.current)return;if(nativeDesign)closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function selectView(next:(typeof MENU)[number]){if(personalPending.current)return;closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
 
+ const mcpSettings=<section aria-labelledby="native-mcp-title">
+      <h3 id="native-mcp-title">MCP</h3>
+      <p>{local?'Manage the local read-only evidence bridge in Plugins. Existing approvals still apply.':'View the read-only evidence bridge status in Plugins. Controls require a local runtime.'}</p>
+      <button type="button" onClick={()=>selectView('Plugins')}>Open MCP in Plugins</button>
+     </section>;
  const settingsControls=<>
       <p>{personalApi?'Choose your own session API key, or use a runtime-managed connection. Runtime keys remain private and unchanged.':'Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.'}</p>
       {privacy&&<section aria-label="Chat privacy">
@@ -394,8 +426,16 @@ export function App(){
         :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
         :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
        <button data-chat-privacy="delete-all" disabled={busy} onClick={()=>askPrivacy('delete-all','Delete all chats and drafts from this desktop? Provider credentials are kept.')}>Delete all chats and drafts</button>
+       {privacy.conversations.length>0&&<label>Search saved chats
+        <input type="search" placeholder="Search chat titles" autoComplete="off" value={chatQuery} onChange={e=>setChatQuery(e.target.value)}/>
+       </label>}
        {privacy.conversations.length>0&&<ul aria-label="Saved conversations">
-        {privacy.conversations.map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
+        {privacy.conversations.filter(chat=>chat.title.toLowerCase().includes(chatQuery.trim().toLowerCase()))
+         .sort((a,b)=>Number(pins.includes(b.id))-Number(pins.includes(a.id))).map(chat=><li key={chat.id}><span>{chat.title}</span>{' '}
+         <button type="button" aria-pressed={pins.includes(chat.id)} title="Pin for this session"
+           onClick={()=>setPins(ids=>ids.includes(chat.id)?ids.filter(id=>id!==chat.id):[chat.id,...ids])}>
+           {pins.includes(chat.id)?'Unpin':'Pin'}
+         </button>
          {chat.id!==privacy.activeId&&<button disabled={busy} onClick={()=>{if(applyPrivacy('open',chat.id)){setShowSettings(false);if(nativeDesign)setView('Chat');}}} aria-label={'Open '+chat.title}>Open</button>}
          <button disabled={busy} onClick={()=>askPrivacy('delete','Delete this saved conversation and its draft?',chat.id)} aria-label={'Delete '+chat.title}>Delete</button>
         </li>)}
@@ -408,7 +448,7 @@ export function App(){
        {privacyError&&<p role="alert">Could not change chat storage. Check secure storage and file permissions.</p>}
       </section>}
       <section aria-labelledby="native-providers-title"><h3 id="native-providers-title">Providers</h3>
-      {personalApi&&<PersonalProviderSettings providers={personalProviders} sessions={personalSessions} busy={busy||personalWork} selected={providerId}
+      {personalApi&&<PersonalProviderSettings profiles={profiles} onProfiles={setProfiles} onPreferences={rememberPreferences} providers={personalProviders} sessions={personalSessions} busy={busy||personalWork} selected={providerId}
        onConfigure={configurePersonal} onDiscover={discoverPersonal} onForget={forgetPersonal} onModel={choosePersonalModel} onChoose={id=>{if(changeProvider(personalId(id))){setView('Chat');closeNativeSettings();}}}/>}
       {personalApi&&<><h4>Runtime-managed providers</h4><p>These keys are configured outside the app. Personal keys cannot replace them.</p><button type="button" disabled={busy||personalWork} onClick={()=>void refreshProviders()}>Refresh runtime providers</button></>}
       {providers.length===0?<p>No runtime providers loaded yet.</p>:<ul className="provider-model-settings">
@@ -442,9 +482,9 @@ export function App(){
     <button ref={menuToggle} className="menu-toggle" aria-controls="workspace-navigation" aria-label="Toggle navigation" aria-expanded={menu} onClick={()=>setMenu(!menu)}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65"><path d="M4 7h16M4 12h16M4 17h16"/></svg>:'☰'}</button>
     <img src="/app-icon.webp" alt="" className="header-logo"/>
     <strong>OpenMind Harness</strong><span className="divider">/</span><span>{nativeSettings?'Settings':view}</span>
-   </div><div className="header-right"><span className="status"><span className={'small-dot'+(modelReady?' connected':'')}/>{modelReady?'Model ready':'Not connected'}</span>
+   </div><div className="header-right"><span className="status"><span className={'small-dot'+(modelReady?' connected':'')}/>{modelReady?'Model ready':'No model selected'}</span>
    <button onClick={openSettings} className="settings-button settings-gear" aria-label="Settings" title="Settings" aria-current={nativeSettings?'page':undefined}>{nativeDesign?<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--preview-base)"/><circle cx="15" cy="12" r="2" fill="var(--preview-base)"/><circle cx="10" cy="18" r="2" fill="var(--preview-base)"/></svg>:'⚙'}</button>
-   <button onClick={()=>{if(personalApi)openSettings();else{setShowConnect(true);setTokenDraft('');}}} className="settings-button">{personalApi?'Providers':'Connect'}</button></div></header>
+   <button onClick={()=>{if(personalApi)openSettings();else{setShowConnect(true);setTokenDraft('');}}} className="settings-button">{personalApi||(local&&view==='Plugins')?'Providers':'Connect'}</button></div></header>
    {nativeSettings?<main className="web-settings native-settings" aria-labelledby="native-settings-title">
     <div className="web-settings-inner">
      <div className="web-settings-heading">
@@ -458,11 +498,7 @@ export function App(){
       <p>View local workspace information and runtime controls.</p>
       <button type="button" onClick={()=>selectView('Workspace')}>Open Workspace</button>
      </section>
-     <section aria-labelledby="native-mcp-title">
-      <h3 id="native-mcp-title">MCP</h3>
-      <p>Manage the local read-only evidence bridge in Plugins. Existing approvals still apply.</p>
-      <button type="button" onClick={()=>selectView('Plugins')}>Open MCP in Plugins</button>
-     </section>
+     {mcpSettings}
      <button type="button" className="primary" disabled={personalWork} onClick={closeNativeSettings}>Done</button>
     </div>
    </main>:view==='Chat'?<main className="chat-layout">
@@ -475,13 +511,6 @@ export function App(){
         {personalProviders.map(p=><option key={personalId(p.id)} value={personalId(p.id)} disabled={!personalSessions[p.id]}>{p.label} · Personal{!personalSessions[p.id]?' · Settings':''}</option>)}
         {providerId.startsWith('personal:')&&!personalSelected&&<option value={providerId} disabled>Personal connection unavailable · Settings</option>}
        </select>
-       {local&&managedSelected?.models?.length?<label className="chat-model-label">Model<select id="chat-model" value={selectedModel} disabled={busy||personalWork} onChange={e=>chooseModel(managedSelected,e.target.value)}>
-        {!modelReady&&<option value={selectedModel} disabled>Select an approved model</option>}
-        {managedSelected.models.map(id=><option key={id} value={id}>{id}</option>)}</select></label>:null}
-       {personalSelected&&personalSession&&<label className="chat-model-label">Model<select id="chat-model" value={selectedModel} disabled={busy||personalWork} onChange={e=>choosePersonalModel(personalSelected.id,e.target.value)}>
-        {!personalSession.models.includes(selectedModel)&&<option value={selectedModel}>{validPersonalModel(selectedModel,personalSelected.id)?selectedModel:'Choose model in Settings'}</option>}
-        {personalSession.models.map(id=><option key={id} value={id}>{id}</option>)}
-       </select></label>}
        <button onClick={newChat} disabled={busy||personalWork} title="New chat">+ New</button>
      </div>
     </div>
@@ -500,6 +529,9 @@ export function App(){
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
        <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       {nativeDesign&&m.role==='user'&&m.content&&<button type="button" className="edit-draft"
+        disabled={busy||readingFiles||!!draft||files.length>0} title="Copy text into an empty draft without sending files"
+        onClick={()=>{setDraft(m.content);document.getElementById('message')?.focus();}}>Edit as draft</button>}
        {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy}/>}
        {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}
@@ -513,6 +545,11 @@ export function App(){
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
+     {needsReview&&personalSession&&<div role="group" aria-label="Review chat recipient" className="session-recipient">
+      <span>Allow this chat, draft and any files to be used with the current key at {personalSession.endpoint}?</span>
+      <button type="button" onClick={()=>setReviewRecipient(false)}>Allow for this chat</button>
+      <button type="button" onClick={newChat}>Start new chat</button>
+     </div>}
      <form className="composer" data-native-design={nativeDesign?'true':undefined} aria-busy={nativeDesign?busy:undefined} onSubmit={submit}>
        {files.length>0&&<FileChips files={files} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy} remove={i=>setFiles(files.filter((_,j)=>j!==i))}/>}
        {fileError&&<p role="alert" className="attachment-error">{fileError}</p>}
@@ -521,7 +558,19 @@ export function App(){
         <label htmlFor="message" className="sr-only">Send a message</label>
         <textarea id="message" value={draft} onChange={e=>setDraft(e.target.value)} onKeyDown={keyDown} rows={2} maxLength={8000} placeholder="Message OpenMind Harness…" />
        </div>
-       <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/><span>{nativeDesign?(selected?[selected.label,selectedModel].join(' · '):'Select a provider'):(selected?selected.model:'Select a provider to begin')+' · Shift+Enter for a new line'}</span></div>
+       <div className="compose-row"><div className="file-actions"><FileTools key={fileSession} files={files} onFiles={setFiles} onLoading={setReadingFiles} onError={setFileError} disabled={busy}/>
+         {personalSelected&&personalSession?
+          <ModelPicker compact preferences={personalSession.preferences}
+            onPreferences={next=>rememberPreferences(personalSelected.id,personalSession.handle,next)} key={personalSelected.id} label={personalSelected.id==='custom'?new URL(personalSession.endpoint).host:personalSelected.label}
+            models={personalSession.models} value={selectedModel} disabled={busy||personalWork} status={personalSession.note}
+            onChange={id=>{if(personalSession.models.includes(id))choosePersonalModel(personalSelected.id,id);}}/>:
+          local&&managedSelected&&managedSelected.models?.length?
+          <ModelPicker compact preferences={runtimePreferences[managedSelected.id]}
+            onPreferences={nativeDesign?next=>setRuntimePreferences(old=>({...old,[managedSelected.id]:next})):undefined} key={managedSelected.id} label={managedSelected.label}
+            models={catalog[managedSelected.id]?.models??managedSelected.models} value={selectedModel} disabled={busy||personalWork}
+            onChange={id=>chooseModel(managedSelected,id)}/>:
+          <button type="button" className="composer-model" onClick={openSettings} disabled={busy||personalWork}><span>{selectedModel||'Models'}</span>⌄</button>}
+         </div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
        <button type="submit" disabled={!modelReady||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
@@ -529,7 +578,7 @@ export function App(){
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
-   </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
+   </main>:<RuntimeView activity={nativeDesign&&local?activity:undefined} view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
   {showConnect&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
     <section className="connect-dialog">
@@ -547,6 +596,7 @@ export function App(){
       <button className="close-dialog" aria-label="Close" onClick={()=>setShowSettings(false)}>×</button>
       <h2 id="settings-title">Settings</h2>
       {settingsControls}
+      {mcpSettings}
       <div className="dialog-actions"><button className="primary" onClick={closeNativeSettings}>Done</button></div>
     </section>
    </Modal>}

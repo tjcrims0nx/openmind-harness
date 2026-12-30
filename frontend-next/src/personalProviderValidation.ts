@@ -1,4 +1,6 @@
-export function approvedPersonalEndpoint(provider:{approvedEndpoints:readonly string[]},url:string){
+import {customChatURL} from '../../lib/personal-endpoint.mjs';
+export function approvedPersonalEndpoint(provider:{id?:string;approvedEndpoints:readonly string[]},url:string){
+ if(provider.id==='custom')return Boolean(customChatURL(url));
  return Array.isArray(provider.approvedEndpoints)&&provider.approvedEndpoints.includes(url);
 }
 export const personalId=(id:string)=>'personal:'+id;
