@@ -1,7 +1,7 @@
 name: Updated installed desktop candidates
 on:
   push:
-    branches: [build/updated-desktop-20261229-win, build/updated-desktop-20261229-linux, build/updated-desktop-20261229-mac]
+    branches: [build/updated-desktop-20261229-linux]
 permissions:
   contents: read
 concurrency:
@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: github.ref_name != 'build/updated-desktop-20261229-mac'
+    if: github.ref_name == 'build/updated-desktop-20261229-linux'
     strategy:
       fail-fast: false
       matrix:
@@ -29,13 +29,11 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
-          case "$GITHUB_REF_NAME" in
-            build/updated-desktop-20261229-win|build/updated-desktop-20261229-linux) ;;
-            *) exit 1 ;;
-          esac
+          test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-linux
+          test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 0046bdbe4a888eb5d9416fd3aa116e86e1c57cd5
-          test "$(git rev-parse 'HEAD^1^{tree}')" = ec7795ebdc615addad1b0d396d67bf365cb10b24
+          test "$(git rev-parse HEAD^)" = 9322d9ea9ba57f689729df723372ebe5f37d6e0e
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f3e3153eb2c45d30b7842bec9ce7be6977ea2487
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:

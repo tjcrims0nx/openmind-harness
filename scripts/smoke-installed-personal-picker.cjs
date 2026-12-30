@@ -58,7 +58,8 @@ async function main(){
   let page=await launch();
   const settings=async()=>{await page.getByRole('button',{name:'Settings',exact:true}).click();await page.getByRole('main',{name:'Settings'}).waitFor();};
   const panel=()=>page.locator('[aria-label="Personal provider settings"]');
-  const provider=()=>panel().getByLabel('Personal provider',{exact:true});
+  // A wrapping label also contains the option text. Select the exact accessible combobox name.
+  const provider=()=>panel().getByRole('combobox',{name:'Personal provider',exact:true});
   const url=()=>panel().getByLabel('HTTPS endpoint URL',{exact:true});
   const key=()=>panel().getByLabel('Personal API key',{exact:true});
   const connect=()=>panel().getByRole('button',{name:'Use key and endpoint',exact:true});
@@ -66,14 +67,21 @@ async function main(){
   const picker=()=>page.locator('dialog.omh-model-picker[open]');
   await settings();
   mark('cancel-before-network');
-  await provider().selectOption('custom');
+  mark('cancel-select-provider');
+  await provider().selectOption('custom');assert.equal(await provider().inputValue(),'custom');
+  mark('cancel-key-uri-reset');
   await key().fill(keyB);await url().fill(endpoint);
   assert.equal(await key().inputValue(),'','Changed URI must clear a previously typed key');
-  await key().fill(keyA);await connect().click();await nativeAction(app,'Use personal provider','Cancel');
-  await panel().getByText('Connection not saved. Confirm the approved URL and re-enter your key.').waitFor();
+  mark('cancel-request-native-consent');
+  await key().fill(keyA);assert.deepEqual(events,[]);assert.equal(invalid,0);await connect().click();
+  mark('cancel-native-dialog');await nativeAction(app,'Use personal provider','Cancel');
+  mark('cancel-not-saved');
+  await panel().getByText('Connection not saved. Confirm the approved URL and re-enter your key.',{exact:true}).waitFor();
+  assert.equal(await key().inputValue(),'');
   assert.deepEqual(events,[]);assert.equal(invalid,0);
   mark('approve-real-https-catalog');
-  await key().fill(keyA);await connect().click();await nativeAction(app,'Use personal provider','Use personal key');
+  await key().fill(keyA);await connect().click();mark('approve-native-dialog');await nativeAction(app,'Use personal provider','Use personal key');
+  mark('approve-catalog-arrives');
   await panel().getByRole('button',{name:'Choose model ·'}).waitFor({timeout:20000});assert.deepEqual(events,[['a','catalog']]);
   await panel().getByRole('button',{name:'Choose model ·'}).click();
   await picker().getByRole('button',{name:'Favorite model',exact:true}).last().click();
@@ -110,9 +118,10 @@ async function main(){
   await settings();await provider().selectOption('custom');await panel().getByRole('button',{name:'Forget key'}).click();
   await key().waitFor();
   await panel().getByText('Saved profiles · this session').click();
-  await panel().getByRole('button',{name:endpoint}).click();assert.equal(await url().inputValue(),endpoint);
+  await panel().getByRole('button',{name:'Custom endpoint · '+endpoint,exact:true}).click();assert.equal(await url().inputValue(),endpoint);
   assert.equal(await key().inputValue(),'');
-  await key().fill(keyB);await connect().click();await nativeAction(app,'Use personal provider','Use personal key');
+  await key().fill(keyB);await connect().click();mark('replacement-native-dialog');await nativeAction(app,'Use personal provider','Use personal key');
+  mark('replacement-catalog-arrives');
   await panel().getByRole('button',{name:'Choose model ·'}).waitFor({timeout:20000});
   await panel().getByRole('button',{name:'Choose model ·'}).click();
   assert.equal(await picker().getByRole('button',{name:'chosen',exact:true}).count(),0);

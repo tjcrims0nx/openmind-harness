@@ -14,7 +14,7 @@ def check(browser,url,provider,endpoint):
     page=browser.new_page(viewport={"width":1024,"height":768})
     page.set_default_timeout(8000)
     page.add_init_script("""
-      window.calls=[];
+      window.calls=[];window.denials=[];
       window.omhDesktopChat={read:()=>null,write:()=>true,
         changePrivacy:(action)=>action==='new'?{privacy:window.omhDesktopChat.privacy(),snapshot:{providerId:'',draft:'',history:[]}}:null,privacy:()=>({
         enabled:true,revision:1,activeId:'a',restoreBlocked:false,
@@ -24,6 +24,9 @@ def check(browser,url,provider,endpoint):
         info:async()=>[{id:'openai',label:'OpenAI',endpoint:url,approvedEndpoints:[url],discovery:true}],
         forget:async q=>{window.calls.push(['forget',q.provider,q.handle]);return true},
         configure:async q=>{
+          if(q.key==='inert-cancelled-key'){
+            window.denials.push([q.provider,q.endpoint]);throw Error('Personal connection not approved.');
+          }
           if(q.key==='inert-replacement-key'){
             window.calls.push(['replace',q.provider,q.endpoint]);
             return {handle:'new-'+q.provider};
@@ -50,12 +53,22 @@ def check(browser,url,provider,endpoint):
         page.get_by_label('Search saved chats').fill('alPHa')
         expect(saved.get_by_role('listitem')).to_have_count(1)
         expect(saved).to_contain_text('Alpha chat')
-        page.get_by_role('combobox',name='Personal provider',exact=True).select_option(provider)
+        panel=page.locator('[aria-label="Personal provider settings"]')
+        selector=panel.get_by_role('combobox',name='Personal provider',exact=True)
+        expect(selector).to_have_count(1)
+        selector.select_option(provider)
+        expect(selector).to_have_value(provider)
         key=page.get_by_label('Personal API key',exact=True)
         if provider=='custom':
             key.fill('inert-old-key')
             page.get_by_label('HTTPS endpoint URL').fill(endpoint)
             expect(key).to_have_value('')
+            key.fill('inert-cancelled-key')
+            panel.get_by_role('button',name='Use key and endpoint',exact=True).click()
+            expect(panel.get_by_text('Connection not saved. Confirm the approved URL and re-enter your key.',exact=True)).to_be_visible()
+            expect(key).to_have_value('')
+            assert page.evaluate('window.denials')==[[provider,endpoint]]
+            assert page.evaluate('window.calls')==[]  # Synthetic IPC denied; no discover/send.
         key.fill('inert-picker-key')
         assert page.evaluate('window.calls')==[]
         page.get_by_role('button',name='Use key and endpoint').click()
@@ -82,7 +95,7 @@ def check(browser,url,provider,endpoint):
         page.get_by_role('button',name='Save profile for this session').click()
         page.get_by_role('button',name='Use for chat').click()
         trigger=page.locator('.compose-row #chat-model')
-        expect(trigger).to_have_text('chosen')
+        expect(trigger.get_by_label('Active model',exact=True)).to_have_text('chosen')
         page.locator('#message').fill('Fixture prompt')
         assert trigger.bounding_box()['y']>=page.locator('#message').bounding_box()['y']+page.locator('#message').bounding_box()['height']
         for choice in ('first','chosen'):
@@ -114,7 +127,8 @@ def check(browser,url,provider,endpoint):
         expect(key).to_be_visible()
         expect(page.get_by_role('button',name='Choose model ·')).to_have_count(0)
         page.get_by_text('Saved profiles · this session').click()
-        page.get_by_role('button',name=endpoint).click()
+        profile_name=('Custom endpoint' if provider=='custom' else 'OpenAI')+' · '+endpoint
+        page.get_by_role('button',name=profile_name,exact=True).click()
         expect(page.get_by_label('HTTPS endpoint URL')).to_have_value(endpoint)
         assert 'inert-picker-key' not in page.evaluate("JSON.stringify([localStorage,sessionStorage])")
         expect(key).to_have_value('')
