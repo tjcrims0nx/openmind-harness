@@ -24,8 +24,8 @@ jobs:
           test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 431be58f7efd635d97c534232cd0b67dcbd9f4ac
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 3458debd51b833d6d0ffeafe17722d03a4ae40ea
+          test "$(git rev-parse HEAD^)" = 4ba472c9e170cffb273456ddce2ad4aa78ace923
+          test "$(git rev-parse 'HEAD^1^{tree}')" = e272b7c3502bf184f8d6d3a8f1f7ec2a38b66622
           test "$(git rev-parse HEAD:frontend-next/src)" = e79b0adf65cdb088840bf76dce998072e143ad43
           test "$(uname -m)" = arm64
           git rev-parse 'HEAD^{tree}'
@@ -208,6 +208,12 @@ jobs:
           assert all(result[k]==0 for k in ('rendererChatRequests','externalRendererRequests','upstreamRequests'))
           print('PASS: mounted local Coding editor receipts bound to exact candidate SHA; native personal source request remains untested.')
           PYRECEIPT
+      - name: Native Cocoa chooser and synthetic recipient verification
+        shell: bash
+        timeout-minutes: 7
+        env:
+          OMH_RUNNER_KIND: ${{ runner.environment }}
+        run: bash scripts/mac-ui/run.sh
       - name: Stage only verified exact candidate installer
         if: inputs.retain-installer
         shell: bash
