@@ -32,8 +32,8 @@ jobs:
           test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-linux
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = bf47255a630da19cc4448c14c7294841f6c477d9
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 5f13f9138e4a39e3b6c9ff3b79fd5377a91477f2
+          test "$(git rev-parse HEAD^)" = 2db5ecaf56a28a96d1c075f905a73aaf203b23b6
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 78a63eb233a144ab988f38235fcc4fc721feaa55
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -241,7 +241,13 @@ jobs:
           set -euo pipefail
           packages=(../dist/desktop/*.deb)
           test "${#packages[@]}" -eq 1
+          test "$(basename "${packages[0]}")" = OMH-Desktop-0.1.1-linux-amd64.deb
+          test "$(dpkg-deb -f "${packages[0]}" Package)" = openmind-harness-desktop
+          test "$(dpkg-deb -f "${packages[0]}" Version)" = 0.1.1
+          test "$(dpkg-deb -f "${packages[0]}" Architecture)" = amd64
+          dpkg --compare-versions "$(dpkg-deb -f "${packages[0]}" Version)" gt 0.1.0
           bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 xdotool x11-apps x11-utils imagemagick tesseract-ocr "${packages[0]}"
+          test "$(dpkg-query -W -f='${db:Status-Status} ${Package} ${Version} ${Architecture}' openmind-harness-desktop)" = "installed openmind-harness-desktop 0.1.1 amd64"
           # Reuse the isolated runner's existing supported Python sandbox preparation.
           bash ../scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles libsecret-tools
           if test -f /etc/apparmor.d/bwrap-userns-restrict; then
@@ -338,7 +344,7 @@ jobs:
         working-directory: dist/desktop
         shell: bash
         env:
-          OMH_PACKAGE_NAME: OMH-Desktop-0.1.0-${{ matrix.suffix }}
+          OMH_PACKAGE_NAME: OMH-Desktop-0.1.1-${{ matrix.suffix }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -356,7 +362,7 @@ jobs:
         with:
           name: omh-desktop-reviewed-${{ matrix.target }}
           path: |
-            dist/desktop/OMH-Desktop-0.1.0-${{ matrix.suffix }}
+            dist/desktop/OMH-Desktop-0.1.1-${{ matrix.suffix }}
             dist/desktop/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 1
