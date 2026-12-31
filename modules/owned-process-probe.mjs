@@ -1,6 +1,6 @@
 // Internal lifecycle helper. No model tool or renderer binding exposes this module.
 import {execFile} from 'node:child_process';
-const phases=new Set(['open','query-load','query-get','query-validate','argv','owner','stop']);
+const phases=new Set(['open','query-assembly','query-options','query-construct','query-get','query-validate','argv','owner','stop']);
 export function runOwnershipProbe(executable,args,env,timeout=12000){
  return new Promise(resolve=>{
   const child=execFile(executable,args,{env,windowsHide:true,timeout,maxBuffer:1024},(error,stdout,stderr)=>{

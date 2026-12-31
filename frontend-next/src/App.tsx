@@ -1,4 +1,5 @@
 import {ModelPicker,type ModelPreferences} from './ModelPicker';
+import {CodingWorkspace} from './CodingWorkspace';
 import {useCallback,useLayoutEffect,useEffect,useRef,useState,type ReactNode,type FormEvent,type KeyboardEvent} from 'react';
 import {MarkDownRenderer} from '@openuidev/react-ui';
 import {Renderer} from '@openuidev/react-lang';
@@ -32,7 +33,7 @@ function restoreDesktopChat():DesktopSnapshot|null{
 }
 
 type Provider={id:string;label:string;model:string;available:boolean;models?:string[];discovery?:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills','Coding'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
@@ -96,6 +97,8 @@ export function App(){
  const catalogWork=useRef(new Map<string,AbortController>());
  const [providerId,setProviderId]=useState(restored?.providerId??'');
  const [draft,setDraft]=useState(restored?.draft??'');
+ const [codingDraftRecipient,setCodingDraftRecipient]=useState<string|null>(null);
+ const [codingChatGeneration,setCodingChatGeneration]=useState(0);
  const [history,setHistory]=useState<TranscriptMessage[]>(restored?.history??[]);
  const pythonAnalysis=pythonAnalysisApi();
  const [busy,setBusy]=useState(false);
@@ -111,11 +114,13 @@ export function App(){
   const checkpoint=desktopCheckpoint();
   // Keep the last stable transcript and pre-send draft during an in-flight
   // request. A renderer restart never resubmits a provider request.
-  if(!checkpoint||!privacy||busy)return;
+  // A source-bearing coding conversation is session-only, even when ordinary
+  // chat saving is enabled. Its recipient binding must never be lost on restore.
+  if(!checkpoint||!privacy||busy||codingDraftRecipient!==null)return;
   try{setCheckpointError(!checkpoint.write({providerId,draft,history:history.map(({attachments,...m})=>attachments?.length?
    {...m,content:(m.content+'\n[Reattach to access: '+attachments.map(f=>f.name).join(', ')+']').trim()}:m)},privacy.revision));}
   catch{setCheckpointError(true);}
- },[providerId,draft,history,busy,privacy?.revision]);
+ },[providerId,draft,history,busy,privacy?.revision,codingDraftRecipient]);
  const [privacyError,setPrivacyError]=useState(false);
  const [notice,setNotice]=useState('Connect to load your configured models.');
  const [showConnect,setShowConnect]=useState(false);
@@ -288,8 +293,9 @@ export function App(){
 
  async function submit(event:FormEvent){
   event.preventDefault();
-  const content=draft.trim();
-  if((!content&&!files.length)||!selected||!modelReady||busy||readingFiles||personalPending.current)return;
+  const content=codingDraftRecipient!==null?draft:draft.trim();
+  if(codingDraftRecipient!==null&&codingDraftRecipient!==codingRecipientIdentity){setNotice('The approved source draft belongs to a different model or account. Return to it, or start a new chat and review the excerpt again.');return;}
+  if((!content.trim()&&!files.length)||!selected||!modelReady||busy||readingFiles||personalPending.current)return;
   followReply.current=true;
   const requestedProvider=selected.id;
   // Retain file contents in bounded conversation memory. Disk checkpoints keep names only.
@@ -339,6 +345,7 @@ export function App(){
    }
    if(typeof result.text!=='string'||!result.text.trim())throw new Error('Model returned an empty answer.');
    setHistory([...input,{role:'assistant' as const,content:result.text}]);
+   // Keep the binding for all subsequent turns in this source-bearing chat.
    setNotice('Response from '+selected.label+' · '+(personalSelected?'Requested model: ':'')+(typeof result.model==='string'?result.model:selectedModel));
   }catch(error){
    if(partialText && !controller.signal.aborted){
@@ -378,7 +385,7 @@ export function App(){
    setPins(previous=>previous.filter(id=>result.privacy.conversations.some(chat=>chat.id===id)));
    setChatQuery('');
    setReviewRecipient(result.snapshot.providerId.startsWith('personal:')&&Boolean(result.snapshot.history.length||result.snapshot.draft));
-   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);
+   setProviderId(result.snapshot.providerId);setHistory(result.snapshot.history);setDraft(result.snapshot.draft);setCodingDraftRecipient(null);setCodingChatGeneration(n=>n+1);
    setPrivacyRequest(null);setPrivacyError(false);
    if(action==='retry-restore')setNotice('Saved chats and draft loaded.');
    return true;
@@ -390,14 +397,14 @@ export function App(){
   if(privacy?.enabled&&!applyPrivacy('new'))return false;
   const managed=providers.find(p=>p.id===id);
   if(managed?.available&&managed.discovery)void discoverModels(managed);
-  setReviewRecipient(false);resetFiles();setProviderId(id);setHistory([]);setDraft('');setNotice('New conversation.');return true;
+  setReviewRecipient(false);resetFiles();setProviderId(id);setHistory([]);setDraft('');setCodingDraftRecipient(null);setCodingChatGeneration(n=>n+1);setNotice('New conversation.');return true;
  }
  function newChat(){
   if(privacy?.enabled&&!applyPrivacy('new'))return;
-  setReviewRecipient(false);resetFiles();setHistory([]);setDraft('');setNotice('New conversation.');
+  setReviewRecipient(false);resetFiles();setHistory([]);setDraft('');setCodingDraftRecipient(null);setCodingChatGeneration(n=>n+1);setNotice('New conversation.');
  }
  function askPrivacy(action:PrivacyAction,text:string,id:string|null=null){
-  setPrivacyError(false);setPrivacyRequest({action,id,text});
+  setPrivacyError(false);setPrivacyRequest({action,id,text:codingDraftRecipient!==null?text+' The current session-only coding chat may be discarded; it is not saved.':text});
  }
  function closeNativeSettings(){if(personalPending.current)return;setAnalysisInput(undefined);setShowSettings(false);}
  function openSettings(){
@@ -410,7 +417,26 @@ export function App(){
   openSettings();setAnalysisInput(file);
  }
  const offerAnalysis=nativeDesign&&pythonAnalysis?analyzeAttachment:undefined;
- function selectView(next:(typeof MENU)[number]){if(personalPending.current)return;closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ function selectView(next:(typeof MENU)[number]){if(personalPending.current||next==='Coding'&&(!nativeDesign||!local))return;closeNativeSettings();setView(next);setMenu(false);if(menu)menuToggle.current?.focus();}
+ // Stage explicit source selections only as drafts. Never replace a draft,
+ // launch a provider request, or bypass normal recipient consent.
+ const codingRecipient=selected?.label&&selectedModel?selected.label+' · '+selectedModel+(personalSession?' · '+personalSession.endpoint:''):'No active model';
+ const codingRecipientIdentity=personalSession?JSON.stringify([providerId,selectedModel,personalSession.endpoint,personalSession.handle,codingChatGeneration]):'';
+ // Runtime-managed slots do not expose a verified account identity; limit
+ // source handoff to a selected personal provider session in this window.
+ const canStageCode=nativeDesign&&local&&Boolean(personalSession&&codingRecipientIdentity)&&modelReady&&!busy&&!readingFiles&&!personalPending.current&&!draft&&!files.length&&(!history.length&&codingDraftRecipient===null||codingDraftRecipient===codingRecipientIdentity);
+ const codingRecipientChanged=codingDraftRecipient!==null&&codingDraftRecipient!==codingRecipientIdentity;
+ // Suggestions and rendered model actions cannot silently replace a source
+ // review/draft or re-purpose a bound coding conversation. Manual typing,
+ // Copy reply and a deliberate New chat remain available.
+ function composeOrdinaryDraft(text:string){
+  if(codingDraftRecipient!==null){setNotice('Coding chat is bound to the reviewed source recipient. Edit the draft manually or start a new chat.');return;}
+  setDraft(text);
+ }
+ function stageCodeSnippet(text:string){
+  if(!canStageCode||!text||text.length>8000)return false;
+  setCodingDraftRecipient(codingRecipientIdentity);setDraft(text);selectView('Chat');setNotice('Selected source excerpt added to draft. Review it and press Send when ready.');return true;
+ }
 
  const mcpSettings=<section aria-labelledby="native-mcp-title">
       <h3 id="native-mcp-title">MCP</h3>
@@ -421,7 +447,7 @@ export function App(){
       <p>{personalApi?'Choose your own session API key, or use a runtime-managed connection. Runtime keys remain private and unchanged.':'Providers are configured on your OMH runtime, never in this browser. Keys stay on your server.'}</p>
       {privacy&&<section aria-label="Chat privacy">
        <h3>Chat privacy</h3>
-       <p>{privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
+       <p>{codingDraftRecipient!==null?'This coding chat is session-only and cannot be saved. Changing saved-chat settings can leave it.':privacy.restoreBlocked?'Saved chats could not be loaded. Changes in this window are kept in memory.':privacy.enabled?'Encrypted saving is on. Chats and drafts are stored locally on this desktop.':'Saving is off. Chats and drafts are only kept while this app is running.'}</p>
        {privacy.restoreBlocked?<button data-chat-privacy="retry-restore" disabled={busy} onClick={()=>askPrivacy('retry-restore',history.length||draft?'Load the saved chats and replace the conversation and draft in this window?':'Retry loading the encrypted chats and draft from this desktop?')}>Retry loading saved chats</button>
         :!privacy.enabled?<button data-chat-privacy="enable" disabled={busy} onClick={()=>askPrivacy('enable','Save the current and future chats and drafts encrypted on this desktop? Enabling replaces any old checkpoint that had no consent record.')}>Enable encrypted saving</button>
         :<button data-chat-privacy="disable" disabled={busy} onClick={()=>askPrivacy('disable','Turn off saving and delete saved chats and drafts from this desktop?')}>Turn off saving</button>}
@@ -470,8 +496,8 @@ export function App(){
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
-    {MENU.map((item,index)=><button key={item} className={!nativeSettings&&view===item?'selected':''} onClick={()=>selectView(item)}>
-      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
+    {MENU.map((item,index)=>item==='Coding'&&(!nativeDesign||!local)?null:<button key={item} className={!nativeSettings&&view===item?'selected':''} onClick={()=>selectView(item)}>
+      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦','⌘'][index]}</span>{item}
     </button>)}
    </nav>
    <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
@@ -522,16 +548,16 @@ export function App(){
        <img src="/app-icon.webp" alt="OMH hexagon" className="hero-logo"/>
        <h2>What can I help you build?</h2>
        <p>Start a conversation with your chosen AI model.</p>
-       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} onClick={()=>setDraft(x)}>{x}{nativeDesign&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
+       <div className="suggestions">{['Plan a project','Review some code','Explain a concept'].map(x=><button key={x} disabled={codingDraftRecipient!==null} onClick={()=>composeOrdinaryDraft(x)}>{x}{nativeDesign&&<svg className="suggestion-arrow" aria-hidden="true" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.15"><path d="M3 9 9 3M4 3h5v5"/></svg>}</button>)}</div>
      </div>:<div className="messages">{history.map((m,i)=><article className={'message '+m.role} key={i}>
        <span className={nativeDesign&&m.role==='assistant'?'message-role assistant-byline':'message-role'}>
         {nativeDesign&&m.role==='assistant'&&<ChatOrb variant="purple" drifting={i===latestAssistant}/>}{m.role==='user'?'YOU':(selected?.label??'ASSISTANT').toUpperCase()}
        </span>
        {m.incomplete&&m.role==='assistant'&&<span className="message-role">Incomplete reply</span>}
-       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={setDraft}/>:<p>{m.content}</p>}</div>
+       <div className="message-body">{m.role==='assistant'?<AssistantReply text={m.content} streaming={Boolean(m.incomplete)||(busy&&i===history.length-1)} onCompose={composeOrdinaryDraft}/>:<p>{m.content}</p>}</div>
        {nativeDesign&&m.role==='user'&&m.content&&<button type="button" className="edit-draft"
-        disabled={busy||readingFiles||!!draft||files.length>0} title="Copy text into an empty draft without sending files"
-        onClick={()=>{setDraft(m.content);document.getElementById('message')?.focus();}}>Edit as draft</button>}
+        disabled={codingDraftRecipient!==null||busy||readingFiles||!!draft||files.length>0} title="Copy text into an empty ordinary chat draft without sending files"
+        onClick={()=>{if(codingDraftRecipient!==null)return;composeOrdinaryDraft(m.content);document.getElementById('message')?.focus();}}>Edit as draft</button>}
        {Boolean(m.attachments?.length)&&m.attachments&&<FileChips files={m.attachments} analyze={offerAnalysis} canAnalyze={canAnalyzeAttachment} locked={readingFiles||busy}/>}
        {m.role==='assistant'&&!m.incomplete&&(!busy||i<history.length-1)&&<ReplyDownloads text={m.content}/>}
       </article>)}</div>}
@@ -545,6 +571,8 @@ export function App(){
     </section>
     <div className="chat-bottom">
      <p className="notice" role="status">{notice}</p>
+     {codingDraftRecipient!==null&&<div role="group" aria-label="Session-only coding chat" className="session-recipient"><span>This source-bearing coding chat stays in memory and will not be saved. All turns are bound to your reviewed model and personal account. New chat or restoring another chat leaves this session.</span></div>}
+     {codingRecipientChanged&&<div role="group" aria-label="Source draft recipient changed" className="session-recipient"><span>Source chat was reviewed for another model or account. Return to it or start a new chat and review the excerpt again.</span><button type="button" disabled={busy} onClick={newChat}>Start new chat</button></div>}
      {needsReview&&personalSession&&<div role="group" aria-label="Review chat recipient" className="session-recipient">
       <span>Allow this chat, draft and any files to be used with the current key at {personalSession.endpoint}?</span>
       <button type="button" onClick={()=>setReviewRecipient(false)}>Allow for this chat</button>
@@ -572,13 +600,14 @@ export function App(){
           <button type="button" className="composer-model" onClick={openSettings} disabled={busy||personalWork}><span>{selectedModel||'Models'}</span>⌄</button>}
          </div>
         {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!modelReady||readingFiles||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
+       <button type="submit" disabled={!modelReady||readingFiles||codingRecipientChanged||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
      </form>
      <div className="privacy-note">{personalApi?'Personal keys are session-only. Runtime keys remain private. Messages are sent only to your selected provider.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
-   </main>:<RuntimeView activity={nativeDesign&&local?activity:undefined} view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
+   </main>:view==='Coding'?null:<RuntimeView activity={nativeDesign&&local?activity:undefined} view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
+   {nativeDesign&&local&&<CodingWorkspace hidden={view!=='Coding'||nativeSettings} recipient={codingRecipient} recipientIdentity={codingRecipientIdentity} canStage={canStageCode} onStage={stageCodeSnippet}/>}
   </div>
   {showConnect&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
     <section className="connect-dialog">

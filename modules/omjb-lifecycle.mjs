@@ -155,11 +155,13 @@ try {
  catch [System.ArgumentException] { 'gone'; return }
  $held = $target.Handle
  if ($target.HasExited) { 'gone'; return }
- [Console]::Error.WriteLine('omh-owner:query-load')
+ [Console]::Error.WriteLine('omh-owner:query-assembly')
  Add-Type -AssemblyName System.Management
+ [Console]::Error.WriteLine('omh-owner:query-options')
  $key = $targetId.ToString([System.Globalization.CultureInfo]::InvariantCulture)
  $getOptions = [System.Management.ObjectGetOptions]::new()
  $getOptions.Timeout = [TimeSpan]::FromSeconds(3)
+ [Console]::Error.WriteLine('omh-owner:query-construct')
  $row = [System.Management.ManagementObject]::new(('\\.\root\cimv2:Win32_Process.Handle="'+$key+'"'),$getOptions)
  [Console]::Error.WriteLine('omh-owner:query-get')
  $row.Get()

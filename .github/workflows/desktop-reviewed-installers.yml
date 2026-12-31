@@ -32,8 +32,8 @@ jobs:
           test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-win
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 1713ad03a5ce738b2d0deab8d6877bcca35a9d9a
-          test "$(git rev-parse 'HEAD^1^{tree}')" = fe019d7f38380a195af985a4e4ae1170a7b5e3b3
+          test "$(git rev-parse HEAD^)" = 3a62fccca780a4a8bed4ceeea407a2dba1574a52
+          test "$(git rev-parse 'HEAD^1^{tree}')" = f264cd0f0c16a1b8d0b01c89f68332d463c6018e
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -52,6 +52,17 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+      - name: Exact coding snapshot source suite
+        if: matrix.target == 'win'
+        working-directory: .
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          node --test --test-reporter=tap frontend-next/scripts/local-coding.test.mjs | tee "$RUNNER_TEMP/omh-coding-source.tap"
+          for summary in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/omh-coding-source.tap"
+          done
       - name: Exact source regression suite
         working-directory: .
         shell: bash
@@ -221,6 +232,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Installed consent/worksheet failed' }
           node ../scripts/smoke-installed-personal-picker.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Installed personal picker failed' }
+          # Use the existing installed Electron driver and native Windows consent helper.
+          # Only the disposable local HTTPS fixture is used. Bound the owned test process.
+          $env:OMH_TEST_OUTPUT = Join-Path $env:RUNNER_TEMP 'omh-installed-coding'
+          Remove-Item Env:OPENAI_API_KEY, Env:GEMINI_API_KEY, Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue
+          $coding = [System.Diagnostics.ProcessStartInfo]::new()
+          $coding.FileName = (Get-Command node -ErrorAction Stop).Source
+          $coding.UseShellExecute = $false
+          $coding.ArgumentList.Add((Resolve-Path ../scripts/smoke-installed-windows-coding.cjs).Path)
+          $test = [System.Diagnostics.Process]::Start($coding)
+          if ($null -eq $test) { throw 'Installed coding driver did not start' }
+          try {
+            if (-not $test.WaitForExit(300000)) {
+              $test.Kill($true)
+              $test.WaitForExit()
+              throw 'Installed coding acceptance timed out'
+            }
+            if ($test.ExitCode -ne 0) { throw 'Installed coding acceptance failed' }
+          } finally {
+            $test.Dispose()
+          }
+          $codingReceipt = Get-Content -LiteralPath (Join-Path $env:OMH_TEST_OUTPUT 'installed-local-coding.json') -Raw | ConvertFrom-Json
+          if ($codingReceipt.commit -cne $env:OMH_TEST_COMMIT -or $codingReceipt.packageSha256 -cne $env:OMH_TEST_PACKAGE_SHA256 -or $codingReceipt.platform -cne 'win32') { throw 'Installed coding receipt provenance mismatch' }
+          $codingFlags = @('installedFileInput','virtualPathDenial','staticChecks','explicitExcerpt','noAutomaticSend','nativePersonalConsent','exactWireExcerpt','sourceChatMemoryOnly','sourceDraftOverwriteGuard','modelAndEnterGuard','stopRestored','failedSendRestored','successHistoryBound','actualCopyPaste','manualReviewAndUndo','hostSourceUnchanged','accountEndpointGuard','restartCleared')
+          foreach ($flag in $codingFlags) {
+            if ($codingReceipt.$flag -isnot [bool] -or -not $codingReceipt.$flag) { throw "Missing installed coding assertion: $flag" }
+          }
+          if ($codingReceipt.upstreamRequests -ne 6 -or $codingReceipt.invalidRequests -ne 0 -or $codingReceipt.externalRendererRequests -ne 0 -or $codingReceipt.stops -ne 1) { throw 'Installed coding exact fixture call count mismatch' }
           Remove-Item Env:NODE_PATH
           Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
           $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
@@ -331,18 +369,9 @@ jobs:
           assert manifest.strip()==f'{digest}  {f.name}'
           print(f'Verified {f.name}: {f.stat().st_size} bytes SHA256={digest}')
           PY
-      - name: Retain one verified unsigned installer and its hash for one day
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: omh-desktop-reviewed-${{ matrix.target }}
-          path: |
-            dist/desktop/OMH-Desktop-0.1.0-${{ matrix.suffix }}
-            dist/desktop/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+      # Verification-only lane: no retained installer or artifact upload.
   mac:
     if: github.ref_name == 'build/updated-desktop-20261229-mac'
     uses: ./.github/workflows/desktop-reviewed-macos.yml
     with:
-      retain-installer: true
+      retain-installer: false
