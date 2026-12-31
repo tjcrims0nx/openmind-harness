@@ -24,8 +24,8 @@ jobs:
           test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 4ba472c9e170cffb273456ddce2ad4aa78ace923
-          test "$(git rev-parse 'HEAD^1^{tree}')" = e272b7c3502bf184f8d6d3a8f1f7ec2a38b66622
+          test "$(git rev-parse HEAD^)" = 8f5f2b6038ff510e3390405b5c9d02b18311818a
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 4cf5ec95e85371051d88d87aed671cd3efae6056
           test "$(git rev-parse HEAD:frontend-next/src)" = e79b0adf65cdb088840bf76dce998072e143ad43
           test "$(uname -m)" = arm64
           git rev-parse 'HEAD^{tree}'
@@ -137,7 +137,16 @@ jobs:
           for launch in first restart; do
             export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-mac-evidence/$launch"
             mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
-            "$app" --user-data-dir="$root/profile" --disable-gpu
+            # The capture window starts hidden. Keep its renderer scheduled
+            # without changing the composer deadline or repeating a launch.
+            echo "Installed screenshot acceptance: $launch"
+            started=$SECONDS
+            "$app" --user-data-dir="$root/profile" --disable-gpu \
+              --disable-renderer-backgrounding --disable-background-timer-throttling || {
+              status=$?
+              echo "Capture failed: $launch after $((SECONDS-started))s (exit $status)"
+              exit "$status"
+            }
             python3 - "$OMH_DESKTOP_SCREENSHOT_DIR" <<'PYRECEIPTS'
           import json, os, pathlib, sys
           root=pathlib.Path(sys.argv[1])
