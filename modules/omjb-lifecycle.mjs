@@ -156,7 +156,9 @@ try {
  $held = $target.Handle
  if ($target.HasExited) { 'gone'; return }
  [Console]::Error.WriteLine('omh-owner:query-assembly')
- Add-Type -AssemblyName System.Management
+ # Windows PowerShell already uses System.Management. Require the type
+ # directly and fail closed if unavailable, without invoking Add-Type.
+ $null = [System.Management.ObjectGetOptions]
  [Console]::Error.WriteLine('omh-owner:query-options')
  $key = $targetId.ToString([System.Globalization.CultureInfo]::InvariantCulture)
  $getOptions = [System.Management.ObjectGetOptions]::new()
