@@ -39,26 +39,47 @@ final class NativeUI: XCTestCase {
   func named(_ q: XCUIElementQuery, _ name: String) -> XCUIElement {
    q.matching(NSPredicate(format:"label == %@ OR title == %@",name,name)).element
   }
-  func hit(_ e: XCUIElement) {
-   XCTAssertTrue(e.waitForExistence(timeout: 15))
-   XCTAssertTrue(e.isEnabled)
-   for _ in 0..<6 {
-    if e.isHittable { break }
-    let window = app.windows.firstMatch
-    let direction: CGFloat = e.frame.midY < window.frame.midY ? 1 : -1
-    window.scroll(byDeltaX: 0, deltaY: direction * 160)
+  func hit(_ e: XCUIElement, scroll: Bool = true, line: UInt = #line) {
+   let deadline = ProcessInfo.processInfo.systemUptime + 15
+   guard e.waitForExistence(timeout: 15), e.isEnabled else {
+    XCTFail("Missing or disabled control at call=\(line)", line: line)
+    return
    }
-   XCTAssertTrue(e.isHittable)
+   let window = app.windows.firstMatch
+   func focused() -> Bool {
+    app.state == .runningForeground &&
+    NSWorkspace.shared.frontmostApplication?.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path
+   }
+   func ready() -> Bool {
+    if e.isHittable { return true }
+    let remaining = deadline - ProcessInfo.processInfo.systemUptime
+    return remaining > 0 && e.wait(for: \.isHittable, toEqual: true, timeout: min(1, remaining))
+   }
+   var moves = 0
+   while focused() && !ready() && scroll && moves < 6 && ProcessInfo.processInfo.systemUptime < deadline {
+    let before = e.frame
+    guard window.exists, !window.frame.isEmpty, !before.isEmpty,
+          !app.sheets.firstMatch.exists, !app.menus.firstMatch.exists else { break }
+    let distance = before.midY - window.frame.midY
+    guard abs(distance) > 20 else { break }
+    window.scroll(byDeltaX: 0, deltaY: -max(-160, min(160, distance)))
+    moves += 1
+    if ready() || abs(e.frame.midY - window.frame.midY) >= abs(distance) { break }
+   }
+   guard focused(), window.exists, !window.frame.isEmpty, e.exists, e.isEnabled, e.isHittable else {
+    XCTFail("Hit blocked call=\(line) type=\(e.elementType.rawValue) foreground=\(focused()) empty=\(e.frame.isEmpty) intersects=\(window.exists && window.frame.intersects(e.frame)) scrolls=\(moves)", line: line)
+    return
+   }
    e.click()
   }
-  func button(_ s: String) { hit(named(app.buttons,s)) }
+  func button(_ s: String, line: UInt = #line) { hit(named(app.buttons,s), line: line) }
   func text(_ s: String, in area: XCUIElement) {
    let e = area.staticTexts.matching(NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",s,s)).firstMatch
    XCTAssertTrue(e.waitForExistence(timeout: 12))
   }
   button("Settings")
   hit(named(app.popUpButtons,"Personal provider"))
-  hit(named(app.menuItems,"Custom endpoint"))
+  hit(named(app.menuItems,"Custom endpoint"), scroll: false)
   let url = named(app.textFields,"HTTPS endpoint URL")
   hit(url)
   url.typeText(endpoint)
@@ -73,7 +94,7 @@ final class NativeUI: XCTestCase {
    text("Destination: " + endpoint + "/chat/completions\nApproving", in: sheet)
    XCTAssertFalse(exists("catalog"))
    if allow { try mark("approve") }
-   hit(named(sheet.buttons,allow ? "Use personal key" : "Cancel"))
+   hit(named(sheet.buttons,allow ? "Use personal key" : "Cancel"), scroll: false)
    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
    if !allow { text("Connection not saved.", in: app) }
   }
@@ -82,7 +103,11 @@ final class NativeUI: XCTestCase {
   button("Choose model · " + host)
   button("chosen")
   button("Use for chat")
-  if !named(app.buttons,"Coding").exists { button("Toggle navigation") }
+  let coding = named(app.buttons,"Coding")
+  let toggle = named(app.buttons,"Toggle navigation")
+  if (!coding.exists || !coding.isHittable) && toggle.exists && toggle.isHittable {
+   hit(toggle, scroll: false)
+  }
   button("Coding")
   for open in [false,true] {
    let picker = named(app.buttons,"Choose source files")
@@ -99,8 +124,8 @@ final class NativeUI: XCTestCase {
     path.typeText(file("main.ts"))
     app.typeKey(.return,modifierFlags:[])
     XCTAssertTrue(path.waitForNonExistence(timeout: 5))
-    hit(accept)
-   } else { hit(named(panel.buttons,"Cancel")) }
+    hit(accept, scroll: false)
+   } else { hit(named(panel.buttons,"Cancel"), scroll: false) }
    XCTAssertTrue(panel.waitForNonExistence(timeout: 10))
    if !open { XCTAssertFalse(named(app.buttons,"Import selected files").exists) }
   }
@@ -132,6 +157,8 @@ final class NativeUI: XCTestCase {
   model("chosen")
   XCTAssertTrue(draft.exists)
   XCTAssertTrue(send.isHittable && send.isEnabled)
+  try verifyRunningBundle()
+  XCTAssertEqual(app.state, .runningForeground)
   try mark("send")
   send.click()
   text("UIReply837", in: app)

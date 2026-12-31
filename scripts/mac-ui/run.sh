@@ -38,7 +38,16 @@ ruby "$src/project.rb"
 "$(brew --prefix openssl@3)/bin/openssl" req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout key.pem -out cert.pem
 node "$src/provider.cjs" "$root" &
 receiver=$!
-trap 'touch finish; wait "$receiver" || true' EXIT
+cleanup_receiver() {
+  local status=$? marker
+  for marker in approve catalog send replied invalid ui-complete; do
+    if test -e "$marker"; then echo "UI milestone $marker=1"; else echo "UI milestone $marker=0"; fi
+  done
+  touch finish
+  wait "$receiver" || true
+  exit "$status"
+}
+trap cleanup_receiver EXIT
 for i in {1..100}; do if test -s endpoint; then break; fi; sleep .1; done
 test -s endpoint
 xcodebuild test -project NativeUI.xcodeproj -scheme NativeUI -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO -derivedDataPath "$root/build" -resultBundlePath "$root/test.xcresult" > "$root/xcode.log" 2>&1 || { grep -E 'error:|TEST FAILED' "$root/xcode.log" | head -10; exit 1; }

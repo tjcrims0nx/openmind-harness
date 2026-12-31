@@ -24,8 +24,8 @@ jobs:
           test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 8f5f2b6038ff510e3390405b5c9d02b18311818a
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 4cf5ec95e85371051d88d87aed671cd3efae6056
+          test "$(git rev-parse HEAD^)" = a25b39de89168d50b1a4ccfdcdc881556994c266
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 07a748a2a2e630bfbfb341bcc11ff774637b2bce
           test "$(git rev-parse HEAD:frontend-next/src)" = e79b0adf65cdb088840bf76dce998072e143ad43
           test "$(uname -m)" = arm64
           git rev-parse 'HEAD^{tree}'
