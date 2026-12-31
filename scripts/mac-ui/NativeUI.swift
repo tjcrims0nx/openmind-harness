@@ -79,10 +79,24 @@ final class NativeUI: XCTestCase {
   }
   button("Settings")
   hit(named(app.popUpButtons,"Personal provider"))
-  hit(named(app.menuItems,"Custom endpoint"), scroll: false)
+  let custom = named(app.menuItems,"Custom endpoint")
+  hit(custom, scroll: false)
   let url = named(app.textFields,"HTTPS endpoint URL")
-  hit(url)
+  XCTAssertTrue(url.waitForExistence(timeout: 15) && url.isEnabled)
+  XCTAssertTrue(custom.waitForNonExistence(timeout: 1) || !custom.isHittable,
+                "Custom endpoint popup still active")
+  try verifyRunningBundle()
+  XCTAssertEqual(app.state, .runningForeground)
+  XCTAssertFalse(app.sheets.firstMatch.exists || app.alerts.firstMatch.exists)
+  // The URL input follows the provider select in the scrollable Settings form.
+  // Tab can reveal it but cannot replace a real, named, hittable click.
+  if !url.isHittable {
+   app.typeKey(.tab, modifierFlags: [])
+  }
+  hit(url, scroll: false)
+  XCTAssertTrue(url.isHittable && url.isEnabled)
   url.typeText(endpoint)
+  XCTAssertTrue((url.value as? String) == endpoint, "Endpoint readback mismatch")
   for allow in [false,true] {
    let key = named(app.secureTextFields,"Personal API key")
    hit(key)
