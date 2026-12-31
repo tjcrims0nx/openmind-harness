@@ -131,7 +131,9 @@ export function windowsEvidenceReapSpec(pid,executable,script,ownerId,systemRoot
   PATH:win32.join(systemRoot,'System32')+';'+win32.dirname(powershell),
   PSModulePath:win32.join(win32.dirname(powershell),'Modules'),
   OMH_REAP_PID:String(pid),OMH_REAP_EXE:win32.normalize(executable),
-  OMH_REAP_COMMANDLINES:JSON.stringify(commandLines)
+  // Unit separator is forbidden in both paths and the fixed-format marker.
+  // Frame complete expected strings only. Never tokenize the observed argv.
+  OMH_REAP_COMMANDLINES:commandLines.join('\x1f')
  }};
 }
 
@@ -175,7 +177,9 @@ try {
      [string]::IsNullOrEmpty($image) -or [string]::IsNullOrEmpty($commandLine)) { 'blocked'; return }
  if (-not [string]::Equals($image,$env:OMH_REAP_EXE,[System.StringComparison]::OrdinalIgnoreCase)) { 'foreign'; return }
  [Console]::Error.WriteLine('omh-owner:argv')
- $expected = @(ConvertFrom-Json -InputObject $env:OMH_REAP_COMMANDLINES)
+ # Avoid loading a utility cmdlet in this bounded, minimal-environment probe.
+ $expected = $env:OMH_REAP_COMMANDLINES.Split([char]31)
+ if ($expected.Length -ne 2 -and $expected.Length -ne 4 -and $expected.Length -ne 8) { 'blocked'; return }
  $match = $false
  foreach ($shape in $expected) {
   if ([string]::Equals($commandLine,$shape,[System.StringComparison]::Ordinal)) { $match = $true; break }

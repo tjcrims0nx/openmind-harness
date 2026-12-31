@@ -57,13 +57,26 @@ test('Windows evidence reaping accepts only exact three-argument shapes and neve
  const spec=windowsEvidenceReapSpec(pid,exe,script,owner,'C:\\Windows');
  assert.ok(spec);
  assert.equal(spec.powershell,'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
- assert.deepEqual(JSON.parse(spec.env.OMH_REAP_COMMANDLINES),[
+ assert.deepEqual(spec.env.OMH_REAP_COMMANDLINES.split('\x1f'),[
   '"'+exe+'" "'+script+'" '+marker,
   '"'+exe+'" "'+script+'" "'+marker+'"'
  ]);
  assert.deepEqual(Object.keys(spec.env).sort(),['OMH_REAP_COMMANDLINES','OMH_REAP_EXE','OMH_REAP_PID','PATH','PSModulePath','SystemRoot','WINDIR'].sort());
  assert.equal(spec.env.OMH_REAP_EXE,exe);
+ // Delimit only the approved shapes, including all quote variants for simple paths.
+ const simpleExe='C:\\node.exe',simpleScript='D:\\plugins\\omjb-mcp\\server.mjs';
+ for(const [image,path] of [[simpleExe,simpleScript],[exe,simpleScript],[simpleExe,script]]){
+  const quoted=x=>'"'+x+'"';
+  const expected=[];
+  for(const a of image===exe?[quoted(image)]:[image,quoted(image)])
+   for(const b of path===script?[quoted(path)]:[path,quoted(path)])
+    expected.push(a+' '+b+' '+marker,a+' '+b+' '+quoted(marker));
+  assert.deepEqual(windowsEvidenceReapSpec(pid,image,path,owner,'C:\\Windows').env.OMH_REAP_COMMANDLINES.split('\x1f'),expected);
+ }
  for(const params of [
+  [pid,'C:\\bad\x1fnode.exe',script,owner,'C:\\Windows'],
+  [pid,exe,'D:\\bad\x1fpath\\plugins\\omjb-mcp\\server.mjs',owner,'C:\\Windows'],
+  [pid,exe,script,'\x1f'+owner.slice(1),'C:\\Windows'],
   [0,exe,script,owner,'C:\\Windows'],
   [process.pid,exe,script,owner,'C:\\Windows'],
   [pid,'node.exe',script,owner,'C:\\Windows'],

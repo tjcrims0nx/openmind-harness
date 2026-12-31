@@ -32,8 +32,8 @@ jobs:
           test "$GITHUB_REF_NAME" = build/updated-desktop-20261229-win
           test "$GITHUB_EVENT_NAME" = push
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = 54c435ab4a8b93634776d04d59eb8b5cc80d7aed
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 2d66ed2dd55d5645344dfcb7e5715d5abff1cc61
+          test "$(git rev-parse HEAD^)" = 00e45d957660a05cc049f1109c3d39bb9bc1f9b5
+          test "$(git rev-parse 'HEAD^1^{tree}')" = 9ab93287b5672dafd0c0e4f07f5b8271d5e471cc
           git diff --name-only HEAD^ HEAD
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
