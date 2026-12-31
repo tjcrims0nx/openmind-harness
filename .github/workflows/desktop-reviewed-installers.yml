@@ -342,7 +342,7 @@ jobs:
           retention-days: 1
           compression-level: 0
   mac:
-    if: github.ref_name == 'build/updated-desktop-20261229-mac'
+    if: toJSON(github.event.repository.private) == 'false' && github.ref_name == 'build/updated-desktop-20261229-mac'
     uses: ./.github/workflows/desktop-reviewed-macos.yml
     with:
-      retain-installer: false
+      retain-installer: true
