@@ -74,6 +74,13 @@ def run_layout(browser,url,width,height):
         expect(activate).to_be_disabled()
         endpoint.fill("https://api.anthropic.com/v1")
         expect(consent).to_be_enabled()
+        # Changing an address must invalidate the previous destination's credentials and consent.
+        expect(key).to_have_value("")
+        expect(model).to_have_value("")
+        expect(consent).not_to_be_checked()
+        expect(activate).to_be_disabled()
+        model.select_option("claude-sonnet-4-6")
+        key.fill("inert-custom-anthropic-key")
         expect(activate).to_be_disabled()
         expect(modal.get_by_text("Send requests via Render",exact=False)).to_be_visible()
         # The dialog fits small mobile and tablet screens without horizontal overflow.
@@ -86,7 +93,7 @@ def run_layout(browser,url,width,height):
         assert posts==[] and external==[]
         page.get_by_role("button",name="Back to chat").click()
         expect(page.locator("#chat-provider")).to_have_value("custom-compatible")
-        expect(page.get_by_text("Anthropic · via Render",exact=True)).to_be_visible()
+        expect(page.locator("#chat-model").get_by_text("Anthropic · via Render",exact=True)).to_be_visible()
         draft=page.get_by_role("textbox",name="Send a message")
         draft.fill("Custom fixture prompt")
         page.get_by_role("button",name="Send").click()
@@ -116,7 +123,7 @@ def run_layout(browser,url,width,height):
         assert len(posts)==2 and not external
         header,body=posts[1]
         assert header["authorization"]=="Bearer inert-named-anthropic-key"
-        assert body=={"provider":"anthropic","messages":[{"role":"user","content":"Named fixture prompt"}]}
+        assert body=={"provider":"anthropic","model":"claude-haiku-4-5","messages":[{"role":"user","content":"Named fixture prompt"}]}
         page.reload()
         expect(page.locator("#chat-provider option[value=custom-compatible]")).to_have_count(0)
         expect(draft).to_have_value("")

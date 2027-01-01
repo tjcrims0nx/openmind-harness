@@ -3,6 +3,7 @@ import {createServer} from 'node:http';
 import {readFile, readdir} from 'node:fs/promises';
 import {join, extname} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {canList,policyFor,listNamedModels,CatalogError} from '../lib/render-models.mjs';
 import {configs} from '../lib/provider-config.mjs';
 import {parseCustomOrigins,ANTHROPIC_PROVIDER,ANTHROPIC_MODELS,validAnthropicModel} from '../lib/custom-provider.mjs';
 import {checkMessages, handleChat, listChatProviders, verifyWebAccess} from '../lib/omh-chat.mjs';
@@ -93,6 +94,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
  const browserProviders=configs.filter(c=>['openai','groq'].includes(c.id)).map(c=>new URL(c.url).origin);
  const customOrigins=byok?[...new Set([...browserProviders,...parseCustomOrigins(env.OMH_PUBLIC_CUSTOM_ORIGINS)])]:[];
  const supported=configs.filter(config=>config.key&&config.url.startsWith('https://'));
+ const namedPolicy=new Map(byok?supported.map(c=>[c.id,policyFor(c,env)]):[]);
  const publicGemini=byok&&env.OMH_PUBLIC_GEMINI==='1';
  const publicModel=env.OMH_CHAT_GEMINI_MODEL??'gemini-3.5-flash-lite';
  if(publicGemini&&(!env.GEMINI_API_KEY?.trim()||!/^gemini-[A-Za-z0-9._-]{1,80}$/.test(publicModel))){
@@ -117,6 +119,8 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    ...listChatProviders({}).filter(provider=>supported.some(config=>config.id===provider.id)),
   ]
   :listChatProviders(chatEnv).filter(provider=>provider.id==='gemini');
+ const modelOptions=Object.fromEntries(supported.map(c=>[c.id,{ids:namedPolicy.get(c.id),discover:canList(c.id)}]));
+ let catalogBudget=0,catalogMinute=-1;
  const dailyCap=boundedInteger(env.OMH_DEMO_DAILY_LIMIT,20,100);
  const assets=await loadAssets(root);
  let active=0;
@@ -134,7 +138,8 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
   if(byok)res.setHeader('Permissions-Policy','local-network-access=(), local-network=(), loopback-network=()');
   try{
    if(req.url==='/healthz'&&req.method==='GET')return reply(res,200,{ok:true});
-   if(req.url!=='/api/chat'){
+   const catalog=byok&&req.url==='/api/models';
+   if(req.url!=='/api/chat'&&!catalog){
     const asset=assets.get(req.url);
     if(!asset)return reply(res,404,{error:'Not found'});
     if(req.method!=='GET'&&req.method!=='HEAD')return reply(res,405,{error:'Method not allowed'});
@@ -152,7 +157,27 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    if((sentOrigin!==undefined&&sentOrigin!==origin)||(req.method==='POST'&&sentOrigin===undefined&&!hasSameOriginReferer(req,origin))){
     return reply(res,403,{error:'Origin not allowed'});
    }
-   if(req.method==='GET')return reply(res,200,byok?{providers,customOrigins,customAnthropicModels:ANTHROPIC_MODELS}:{providers});
+   if(catalog){
+    if(req.method!=='POST')return reply(res,405,{error:'Use an explicit model-list request'});
+    if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')return reply(res,415,{error:'JSON required'});
+    if(active+reading>=4)return reply(res,429,{error:'Model lookup is busy'});
+    const key=/^Bearer ([!-~]{8,512})$/.exec(req.headers.authorization??'')?.[1];
+    if(!key)return reply(res,401,{error:'An explicit personal provider key is required'});
+    reading++;
+    const abort=new AbortController(),stop=()=>abort.abort();res.on('close',stop);
+    try{
+     const data=await readBody(req,256);
+     const customClaude=data?.provider===ANTHROPIC_PROVIDER;
+     const c=supported.find(x=>x.id===(customClaude?'anthropic':data?.provider));
+     if(!c||!canList(c.id)||Object.keys(data).length!==1)return reply(res,400,{error:'Unsupported model lookup'});
+     const minute=Math.floor(now()/60000);if(minute!==catalogMinute){catalogBudget=0;catalogMinute=minute;}
+     if(catalogBudget>=24)return reply(res,429,{error:'Too many model lookups; try again shortly'});
+     catalogBudget++;
+     try{return reply(res,200,await listNamedModels(c,key,customClaude?ANTHROPIC_MODELS:namedPolicy.get(c.id),abort.signal,fetcher));}
+     catch(err){return reply(res,err instanceof CatalogError?err.status:502,{error:'Could not read the provider model list'});}
+    }finally{reading--;res.off('close',stop);}
+   }
+   if(req.method==='GET')return reply(res,200,byok?{providers,customOrigins,customAnthropicModels:ANTHROPIC_MODELS,modelOptions}:{providers});
    if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json'||
       req.headers.accept!=='application/x-ndjson')return reply(res,415,{error:'JSON input and streaming output required'});
    if(active+reading>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
@@ -162,8 +187,10 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
    finally{reading--;}
    if(res.destroyed)return;
    const customAnthropic=byok&&body?.provider===ANTHROPIC_PROVIDER;
-   if(!body||typeof body!=='object'||Array.isArray(body)||
-      (customAnthropic?(Object.keys(body).length!==3||!validAnthropicModel(body.model)||!Array.isArray(body.messages)||body.messages.some(message=>message&&Object.hasOwn(message,'attachments'))):Object.keys(body).length!==2)||
+   const namedSelection=byok&&namedPolicy.has(body?.provider)&&Object.hasOwn(body,'model');
+   if(!body||typeof body!=='object'||Array.isArray(body)||!Object.hasOwn(body,'provider')||!Object.hasOwn(body,'messages')||
+      (namedSelection&&(!namedPolicy.get(body.provider).includes(body.model)||Object.keys(body).length!==3))||
+      (customAnthropic?(Object.keys(body).length!==3||!validAnthropicModel(body.model)||!Array.isArray(body.messages)||body.messages.some(message=>message&&Object.hasOwn(message,'attachments'))):(!namedSelection&&Object.keys(body).length!==2))||
       (!byok&&(body.provider!=='gemini'||(Array.isArray(body.messages)&&body.messages.some(message=>message?.attachments))))||!checkMessages(body.messages)){
     return reply(res,400,{error:'Invalid demo chat request'});
    }
@@ -182,7 +209,7 @@ export async function createDemoServer({env=process.env,root=dist,fetcher=fetch,
     const credential=/^Bearer ([!-~]{8,512})$/.exec(req.headers.authorization??'')?.[1];
     if(!credential)return reply(res,401,{error:'Enter your own provider API key'});
     // Do not inherit the host environment, shared secrets, or desktop overrides.
-    requestEnv=Object.freeze({[config.key]:credential,...(customAnthropic?{[config.modelKey]:body.model}:{})});
+    requestEnv=Object.freeze({[config.key]:credential,...((customAnthropic||namedSelection)?{[config.modelKey]:body.model}:{})});
    }
    if(active>=(byok?4:1))return reply(res,429,{error:'Chat is busy; try again shortly'});
    const current=Math.floor(now()/86400000);

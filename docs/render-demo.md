@@ -6,6 +6,47 @@ only in the browser tab and are sent to the configured provider. Logging in
 uses a single operator access token, not multi-user accounts. Do not share
 the token publicly or use this demo for sensitive data.
 
+## Choosing a model in the web preview
+
+Choose a personal provider and apply a key in **Settings → Providers**. The
+button beside the attachment control shows the active provider and model.
+Open it to check the applied key automatically. Search the returned names, star
+favorites or pick a recent model. The picker asks before clearing an existing
+conversation, draft or attachment. Cancel keeps the active chat. A key change
+clears that connection's preferences. Reloading clears all tab-only state.
+
+Discovery runs when you open the picker for a personal connection, switch to
+one inside the picker, click **Refresh**, or click **Discover models** in
+Settings. Typing a key never makes a request. A metadata lookup sends no chat
+content and cannot prove inference access or quota. The shared connection
+shows only the operator-set model and never queries the host key's catalog.
+The named-provider lookup uses fixed catalog
+routes on the *same origin as the existing chat adapter*: [Gemini](https://ai.google.dev/api/models),
+[OpenAI](https://developers.openai.com/api/reference/resources/models/methods/list),
+[Anthropic](https://platform.claude.com/docs/en/api/models/list),
+[Groq](https://console.groq.com/docs/api-reference), [DeepSeek](https://api-docs.deepseek.com/api/list-models/),
+[Moonshot](https://platform.moonshot.ai/docs/api/list), and
+[OpenRouter](https://openrouter.ai/docs/api_reference/models). Together, Qwen and Z.AI use
+the same HTTPS catalog paths as their native provider adapters. Providers
+can deny or omit listing even when text chat is available. No catalog redirects, pagination links,
+shared keys, or logging of provider replies. A partial result is identified
+where the provider indicates pagination or the display cap is reached.
+
+Each named BYOK provider initially allows only its existing default. An operator can explicitly add
+chat-capable models using the comma-separated
+`OMH_PUBLIC_<PROVIDER_ID_IN_UPPERCASE>_MODELS` environment variable. Invalid
+configuration fails closed. Discovery returns the intersection of those
+approved IDs and a bounded catalog page. It never silently switches models.
+Unsupported personal model IDs fail before upstream. A visitor may still
+choose an approved model explicitly if discovery is unavailable.
+
+For **Custom endpoint → OpenAI-compatible**, the existing approved HTTPS origin
+and canonical chat URL remain mandatory. Discover derives the sibling
+`/models` path from that exact API prefix and makes a single browser-direct
+GET after a click. No visitor URLs are fetched by Render. Manual model IDs work
+when a provider doesn't implement discovery or CORS. The Anthropic custom
+adapter retains its fixed Messages URL and reviewed model list.
+
 ## Render Dashboard
 
 Create **New → Web Service**, select the GitHub repository and the branch
@@ -52,13 +93,30 @@ Render Free goes to sleep during inactivity, so allow time for the first load.
 [Environment variables](https://render.com/docs/configure-environment-variables) ·
 [Free limits](https://render.com/docs/free)
 
+### Public preview: copy a reply
+
+In the guest preview, **Copy reply** appears beneath completed assistant
+messages. It copies the complete original reply to the device clipboard through
+the browser's secure-context Clipboard API, including Markdown and fenced
+code. The UI reports success or explains how to copy manually if clipboard
+access fails. It does not copy a user message, a reply that is still streaming,
+or an incomplete reply. There are no reply or fenced-code download buttons
+under generated responses. Sent-file attachments retain their own downloads.
+
+Local, offline browser verification (no real model calls or provider keys):
+```sh
+npm --prefix frontend-next run build -- --mode render-byok
+python frontend-next/scripts/smoke-render-copy-reply.py
+python frontend-next/scripts/smoke-render-composer.py
+```
+
 ### Public preview: custom endpoint (OpenAI-compatible text chat)
 
 In the `render-byok` guest app, open Settings → **Custom endpoint**. Enter
 the provider's HTTPS API base URL or full `/chat/completions` URL, a model ID
 supported by that API, and a limited-scope personal Bearer key. Review the
 normalized destination and authorize it, then use the endpoint. The app
-only sends a model request when you press Send.
+only sends a chat when you press Send. Opening the picker sends a catalog request to that same approved API prefix.
 
 The browser connects directly and does not send the key or chat to the Render
 server. The target must support the web preview's origin under CORS, including
