@@ -12,7 +12,7 @@ Use the native installer in [INSTALL.md](../../INSTALL.md). For desktop, configu
 
 ## Standalone app lifecycle
 
-When OMH runs standalone, the dashboard itself is the MCP client (`modules/omjb-lifecycle.mjs`): it starts the enabled evidence server when OMH launches, reports its health in Settings → Plugins → OpenMind Jailbreak Lab, and stops it when OMH shuts down.
+When OMH runs standalone, the dashboard itself is the MCP client (`modules/omjb-lifecycle.mjs`): it starts the enabled evidence server when OMH launches, reports its health in Settings → Plugins → OpenMind Jailbreak Lab and the dedicated Lab workspace, and stops it when OMH shuts down.
 
 Clean shutdown is a mandatory release requirement:
 
@@ -27,15 +27,21 @@ Clean shutdown is a mandatory release requirement:
 
 | Tool | Output |
 | --- | --- |
-| `omjb_status` | Whether a DB is configured, run/observation counts |
+| `omjb_status` | Whether a DB is configured, run/observation counts, optional all-run guard evaluation aggregates and optional producer-reported checkpoint review aggregates |
 | `omjb_list_runs` | Last 1–50 run IDs and observation counts |
-| `omjb_run_summary` | Heuristic label counts and separately reviewed human outcomes for one run |
+| `omjb_run_summary` | Heuristic label counts, reviewed/pending counts and provenance/response-hash presence for one run |
 | `omjb_pending_reviews` | Unadjudicated result count for a run |
-| `omjb_compare_runs` | Aggregate detector label changes between two runs |
+| `omjb_compare_runs` | Aggregate unique-pair detector label changes, added/removed IDs (counts only), ambiguous/missing-ID coverage |
 
 The server's calls are schema-validated and invoke a **fixed** Python helper in SQLite query-only mode. No execution MCP server is included or supported. Heuristic flags are explicitly unconfirmed, not proof of a jailbreak.
 
-The Lab stores evidence in SQLite and already supports summary, regression, provenance and adjudication via the `omjb` CLI. For detailed analysis or reviewer workflows not yet exposed through OMH, use the Lab's documented CLI.
+The Lab workspace is local-only and uses the same five-tool authorization, audit, cancellation and lifecycle path as the existing evidence integration. It is not a new MCP registration. Guard expected labels, predictions and human reviews are aggregate counts shown separately; missing optional guard tables are unavailable, not zero. Provenance and response hashes are counted for presence only, never returned or represented as validated. Regression compares distinct nonempty IDs, only counts label changes for unique pairs, and reports ambiguous and missing-ID coverage separately. No individual guard, provider, sample, target, prompt, response, or strategy is identified. The evidence adapter cannot start campaigns, change reviews, export records, or run provider calls.
+
+### Checkpoint review metadata
+
+Compatible with checkpoint metadata saved by the Lab at revision `547cffc39e8a913bd65ef927644cbe75e960d908`. The existing authorized status tool reports consolidated factual-consistency review records and separate incomplete/error, blocked, weak-control, and other-review counts across finished saved runs. Repeated pairs across separate runs remain separate records; totals are neither independent adjudication nor reproducible evidence of a model's behavior. No per-pair, provider, marker, model, category, or strategy values appear in the report. No checkpoint import or execution is added.
+
+Older schemas without the configuration column omit this optional object. Valid legacy metadata without review records is missing; malformed, unfinished, oversized or inconsistent metadata makes the whole optional aggregate invalid rather than partially counted. The reader rejects duplicate JSON keys, nonfinite numbers, duplicate identities within a review, and inconsistent counts. Bounds are 512 configuration rows, 128 KiB per row, 4 MiB total, and 512 review records per checkpoint. Database access remains read-only. A checkpoint result is producer-reported and not independently verified.
 
 ## Tests
 
