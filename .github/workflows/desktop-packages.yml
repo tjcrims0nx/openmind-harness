@@ -14,7 +14,7 @@ concurrency:
 jobs:
   native:
     name: Installed native linux and read-only Lab
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-desktop-native-linux-alerts-20270102' && github.run_attempt == '1' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-composer-native-linux-20270102' && github.run_attempt == '1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -28,8 +28,8 @@ jobs:
         test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
         test "$GITHUB_EVENT_NAME" = workflow_dispatch
         test "$GITHUB_RUN_ATTEMPT" = 1
-        test "$GITHUB_REF" = refs/heads/review/lab-desktop-native-linux-alerts-20270102
-        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-desktop-native-linux-alerts-20270102'
+        test "$GITHUB_REF" = refs/heads/review/lab-composer-native-linux-20270102
+        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-composer-native-linux-20270102'
         [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
         test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
         test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
@@ -50,11 +50,11 @@ jobs:
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT 93693800cd55682982db4a6086c944ac1ef6c2ff"
-        test "$(git rev-parse 'HEAD^{tree}')" != fada5b0642e727349358f490c72e5d77e44f82e9
-        test "$(git rev-parse 'HEAD^1^{tree}')" = 8314b7e979f3e10ad40d454e06df1ff1b697ceb3
-        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 3e6417626df331ccc3e784f25253c136fb0d5662
-        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 3e6417626df331ccc3e784f25253c136fb0d5662
+        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT 60bf240a2fa9fff1e5b74290bf7e58879e8ec8ac"
+        test "$(git rev-parse 'HEAD^{tree}')" != c8c2d346ad10a3f690b905dc7eabad6d8b6534f9
+        test "$(git rev-parse 'HEAD^1^{tree}')" = d90a277f0343903b863a61598d1f92e6b34c679a
+        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = e92ba55122c32fdc8e494a0e568d75e47a6a59ee
+        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != e92ba55122c32fdc8e494a0e568d75e47a6a59ee
         # Replace only this review workflow in a disposable index. The historical
         # blob is known from the approved platform parent; all other paths/modes
         # must match the exact reviewed source tree (no self-referential commit pin).
@@ -66,12 +66,12 @@ jobs:
           export GIT_INDEX_FILE="$tmp/index"
         fi
         git read-tree HEAD
-        git update-index --cacheinfo 100644,3e6417626df331ccc3e784f25253c136fb0d5662,.github/workflows/desktop-packages.yml
-        test "$(git write-tree)" = fada5b0642e727349358f490c72e5d77e44f82e9
+        git update-index --cacheinfo 100644,e92ba55122c32fdc8e494a0e568d75e47a6a59ee,.github/workflows/desktop-packages.yml
+        test "$(git write-tree)" = c8c2d346ad10a3f690b905dc7eabad6d8b6534f9
         unset GIT_INDEX_FILE
         git diff --name-only HEAD^ HEAD
         test -z "$(git status --porcelain --untracked-files=no)"
-        printf 'Verified approved linux source tree: %s\n' fada5b0642e727349358f490c72e5d77e44f82e9
+        printf 'Verified approved linux source tree: %s\n' c8c2d346ad10a3f690b905dc7eabad6d8b6534f9
         git rev-parse 'HEAD^{tree}'
       env:
         EXPECTED_COMMIT: ${{ inputs.expected_commit }}
@@ -270,6 +270,13 @@ jobs:
         export OMH_TEST_APP="$app" OMH_TEST_COMMIT="$GITHUB_SHA" OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
         export OMH_TEST_CHAT_MODE=fixture OMH_TEST_VERIFY_PRODUCTION_ARCHIVE=1 OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-chat"
         timeout --kill-after=15s 8m xvfb-run -a node ../scripts/smoke-installed-openui-chat.cjs
+        python3 - "$OMH_TEST_OUTPUT/result.json" <<'CHAT_RECEIPT'
+        import json,os,sys
+        with open(sys.argv[1]) as f: e=json.load(f)
+        assert e['commit']==os.environ['OMH_TEST_COMMIT'] and e['installerSha256']==os.environ['OMH_TEST_PACKAGE_SHA256']
+        assert e['platform']=='linux' and e['mode']=='fixture' and e['controlledProvider']=='ollama'
+        assert all(e[k] is True for k in ('controlledReplyRendered', 'upstreamCancellationObserved', 'circularComposerVisualAndAccessible', 'attachmentMenuKeyboardFocus', 'modelPickerKeyboardFocus', 'circularStopObserved'))
+        CHAT_RECEIPT
         timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-python.cjs
         timeout --kill-after=15s 4m xvfb-run -a node ../scripts/smoke-installed-personal-picker.cjs
         export OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-coding"
@@ -295,10 +302,11 @@ jobs:
         expected={
           'platform':sys.argv[2],'commit':os.environ['GITHUB_SHA'],
           'packageSha256':os.environ['OMH_DESKTOP_PACKAGE_SHA256'],
-          'launches':3,'approvedUIQueries':6,'approvedRecoveryQuery':1,
+          'launches':3,'approvedUIQueries':7,'approvedRecoveryQuery':1,
           'unauthorizedQueryHttp403':4,'unauthorizedEnableHttp403':1,
           'unauthorizedEnableDirectHttp403':1,'unlistedQueryHttp400':1,
-          'cancelledDialogs':3,'cancelledInFlight':1,'auditEvents':26,
+          'cancelledDialogs':4,'cancelledInFlight':1,'auditEvents':29,
+                    'headerRefreshes':1,'labReturnNavigation':1,'cancelledRetryDialogs':1,'confirmedRetries':1,'freshUIQueriesAfterRetry':1,'activityDisclosureToggles':2,
           'databaseUnchanged':True,'databaseIntegrity':True,'checkpointReviewVerified':True,
           'privacy':True,'labRendererProviderRequests':0,'labRendererForeignRequests':0,
           'ownedEvidenceChildrenExited':True,'verifiedPackagedResources':int(sys.argv[3])
@@ -309,7 +317,7 @@ jobs:
         assert type(e['verifiedFrontendFiles']) is int and e['verifiedFrontendFiles']>0
         assert re.fullmatch(r'[0-9a-f]{64}',e['frontendInventorySha256'])
         assert re.fullmatch(r'[0-9a-f]{64}',e['packageSha256'])
-        print('Verified installed Lab receipt:',e['platform'],e['verifiedPackagedResources'],'resources;',e['verifiedFrontendFiles'],'frontend files; checkpoint aggregate and 26 audit events verified')
+        print('Verified installed Lab receipt:',e['platform'],e['verifiedPackagedResources'],'resources;',e['verifiedFrontendFiles'],'frontend files; checkpoint aggregate and 29 audit events verified')
         LAB_RECEIPT
         LAUNCH_INSIDE_KEYRING
         test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
