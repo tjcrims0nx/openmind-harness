@@ -163,6 +163,53 @@ async function main(attempt) {
     mark('select-provider');
     await page.locator('#chat-provider').selectOption(provider);
     assert.equal(await page.locator('#chat-model [aria-label="Active model"]').innerText(),providers.find(p=>p.id===provider).model);
+    let circularComposerVerified=false;
+    const composer=page.locator('.composer');
+    const add=composer.getByRole('button',{name:'Add photos or files',exact:true});
+    const send=composer.getByRole('button',{name:'Send ↑',exact:true});
+    const modelButton=composer.locator('#chat-model');
+    async function assertCircular(control) {
+      const geometry=await control.evaluate(button=>{
+        const r=button.getBoundingClientRect(),style=getComputedStyle(button),svg=button.querySelector('svg[aria-hidden="true"]');
+        const icon=svg?.getBoundingClientRect();
+        return {width:r.width,height:r.height,radius:style.borderRadius,iconWidth:icon?.width,iconHeight:icon?.height,text:button.textContent.trim(),type:button.type};
+      });
+      assert.ok(geometry.width>=44&&geometry.width<=44.1&&geometry.height>=44&&geometry.height<=44.1);
+      assert.equal(geometry.radius,'50%');
+      assert.equal(geometry.iconWidth,20);assert.equal(geometry.iconHeight,20);assert.equal(geometry.text,'');
+      return geometry.type;
+    }
+    if(controlled){
+      mark('native-circular-composer');
+      assert.equal(await page.evaluate(()=>typeof window.omhDesktopChat?.read==='function'),true);
+      assert.equal(await assertCircular(add),'button');assert.equal(await assertCircular(send),'submit');
+      assert.equal(await send.isDisabled(),true);
+      const origin=new URL(page.url()).origin;
+      let menuChatPosts=0,foreignRequests=0;
+      const inspect=request=>{
+        const url=new URL(request.url());
+        if(['http:','https:'].includes(url.protocol)&&url.origin!==origin)foreignRequests++;
+        if(url.origin===origin&&url.pathname==='/api/chat'&&request.method()==='POST')menuChatPosts++;
+      };
+      page.on('request',inspect);
+      const blockForeign=route=>route.abort();
+      const foreign=url=>['http:','https:'].includes(url.protocol)&&url.origin!==origin;
+      await page.route(foreign,blockForeign);
+      const editor=composer.locator('#message');
+      await editor.focus();await page.keyboard.press('Tab');assert.equal(await add.evaluate(e=>e===document.activeElement),true);
+      assert.equal(await add.evaluate(e=>getComputedStyle(e).outlineStyle!=='none'&&parseFloat(getComputedStyle(e).outlineWidth)>=2),true);
+      await page.keyboard.press('Enter');const attachment=page.getByRole('group',{name:'Add attachments'});
+      await attachment.waitFor();
+      for(const label of ['Camera','Photos','Files'])assert.equal(await attachment.getByRole('button',{name:label,exact:true}).isVisible(),true);
+      await page.keyboard.press('Escape');await attachment.waitFor({state:'hidden'});
+      assert.equal(await add.evaluate(e=>e===document.activeElement),true);
+      await modelButton.click();const picker=page.locator('dialog.omh-model-picker');await picker.waitFor();
+      await page.keyboard.press('Escape');await picker.waitFor({state:'hidden'});
+      assert.equal(await modelButton.evaluate(e=>e===document.activeElement),true);
+      assert.equal(menuChatPosts,0);assert.equal(foreignRequests,0);
+      page.off('request',inspect);await page.unroute(foreign,blockForeign);
+      circularComposerVerified=true;
+    }
     const prompt = answerPrompt;
     mark('submit-live-request');
     const startedAt = performance.now();
@@ -198,7 +245,7 @@ async function main(attempt) {
     mark('incremental-render');
     const partialHandle = await page.waitForFunction(() => {
       const text = document.querySelector('.message.assistant > .message-body')?.textContent?.trim();
-      return text && Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop') ? text : false;
+      return text && Array.from(document.querySelectorAll('.composer button')).some(b => (b.getAttribute('aria-label')||b.textContent) === 'Stop') ? text : false;
     }, null, {timeout: 90000});
     const partial = await partialHandle.jsonValue();
     await page.locator('article.assistant .orb-purple[data-drifting=true]').waitFor();
@@ -227,7 +274,7 @@ async function main(attempt) {
             notice === 'Provider response timed out.' ? 'provider-timeout' :
             notice === 'Provider stream interrupted.' ? 'provider-interrupted' :
             notice === 'Reply ended before completion.' ? 'missing-completion' : 'other',
-          stopVisible: Array.from(document.querySelectorAll('.composer button')).some(b => b.textContent === 'Stop'),
+          stopVisible: Array.from(document.querySelectorAll('.composer button')).some(b => (b.getAttribute('aria-label')||b.textContent) === 'Stop'),
           assistantCount: document.querySelectorAll('.message.assistant').length,
           userCount: document.querySelectorAll('.message.user').length,
           replyLength: document.querySelector('.message.assistant > .message-body')?.textContent?.length || 0
@@ -292,13 +339,21 @@ async function main(attempt) {
     await page.locator('.composer button[type=submit]').click();
     const stop = page.getByRole('button', {name:'Stop', exact:true});
     await stop.waitFor({timeout: 30000});
+    if(controlled){
+      assert.equal(await assertCircular(stop),'button');
+      assert.equal(await add.isDisabled(),true);assert.equal(await modelButton.isDisabled(),true);
+    }
     await page.waitForFunction(() => document.querySelectorAll('.message.assistant').length === 2, null, {timeout: 90000});
     mark('cancel-stop');
     await stop.click();
     await page.waitForFunction(() => document.querySelector('.notice')?.textContent === 'Reply stopped.', null, {timeout: 15000});
     assert.equal(await page.locator('.message.assistant').count(), 1);
     assert.equal(await page.locator('#message').inputValue(), cancelPrompt);
-    if (fixture) await fixture.verifyCancellation();
+    if (fixture) {
+      await fixture.verifyCancellation();
+      assert.equal(circularComposerVerified,true);
+      assert.equal(await send.isEnabled(),true);assert.equal(await add.isEnabled(),true);assert.equal(await modelButton.isEnabled(),true);
+    }
     mark('draft-checkpoint');
     const draft = 'Unsaved live-chat test draft';
     await page.locator('#message').fill(draft);
@@ -482,7 +537,7 @@ async function main(attempt) {
     await writeFile(join(output, 'result.json'), JSON.stringify({
       commit: process.env.OMH_TEST_COMMIT, installerSha256: process.env.OMH_TEST_PACKAGE_SHA256,
       platform: process.platform, mode, attempt,
-      ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true }
+      ...(controlled ? { controlledProvider: provider, controlledReplyRendered: true, upstreamCancellationObserved: true, circularComposerVisualAndAccessible: circularComposerVerified, attachmentMenuKeyboardFocus: true, modelPickerKeyboardFocus: true, circularStopObserved: true }
         : { liveProvider: provider, liveReplyRendered: true, liveAttachmentRead: true, liveAttachmentFormats }),
       rendererReloadRestoredChatAndDraft: true, fullProcessRestart: true,
       savedChatSearchAndPin:true, durableConversationPersistence: true, incrementalStreaming: true, cancellation: true, credentialAbsentFromUiAndCheckpoint: true, providerMetadataIsolation: true, checkpointCiphertextInspected: true, ...(process.platform === 'win32' ? {duplicateProfileKeyPreserved:true} : {}),
