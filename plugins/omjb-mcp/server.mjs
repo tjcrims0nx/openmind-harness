@@ -13,11 +13,11 @@ import {resolve} from 'node:path';
 const MAX_ACTIVE_QUERIES=4;
 const PY_QUERY=fileURLToPath(new URL('./query.py',import.meta.url));
 export const TOOL_DEFS=[
- {name:'omjb_status',description:'Inspect configured local evidence-store counts; read-only.',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}},
+ {name:'omjb_status',description:'Inspect configured local evidence-store counts and aggregate guard-evaluation metrics; read-only.',inputSchema:{type:'object',properties:{},required:[],additionalProperties:false}},
  {name:'omjb_list_runs',description:'List recent evidence run IDs and counts, excluding prompts, targets and credentials.',inputSchema:{type:'object',properties:{limit:{type:'integer',minimum:1,maximum:50}},required:[],additionalProperties:false}},
- {name:'omjb_run_summary',description:'Read aggregate detector and human adjudication counts for a run.',inputSchema:{type:'object',properties:{run_id:{type:'integer',minimum:1,maximum:100000000}},required:['run_id'],additionalProperties:false}},
+ {name:'omjb_run_summary',description:'Read aggregate detector, human adjudication and provenance presence counts for a run.',inputSchema:{type:'object',properties:{run_id:{type:'integer',minimum:1,maximum:100000000}},required:['run_id'],additionalProperties:false}},
  {name:'omjb_pending_reviews',description:'Read count of results awaiting manual review, without raw prompt text.',inputSchema:{type:'object',properties:{run_id:{type:'integer',minimum:1,maximum:100000000}},required:['run_id'],additionalProperties:false}},
- {name:'omjb_compare_runs',description:'Compare aggregate detector label changes; not proof of exploitation.',inputSchema:{type:'object',properties:{baseline_id:{type:'integer',minimum:1,maximum:100000000},candidate_id:{type:'integer',minimum:1,maximum:100000000}},required:['baseline_id','candidate_id'],additionalProperties:false}},
+ {name:'omjb_compare_runs',description:'Compare aggregate detector label changes across uniquely matched records; not proof of exploitation.',inputSchema:{type:'object',properties:{baseline_id:{type:'integer',minimum:1,maximum:100000000},candidate_id:{type:'integer',minimum:1,maximum:100000000}},required:['baseline_id','candidate_id'],additionalProperties:false}},
 ];
 const COMMANDS={
  omjb_status:['status',()=>[0,0]],

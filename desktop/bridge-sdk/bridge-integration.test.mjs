@@ -30,7 +30,7 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
    try{python=execFileSync(path,['-c','import sys; print(sys.executable)'],{timeout:3000,encoding:'utf8'}).trim();break;}catch{}
   }
   assert.ok(python,'Python with SQLite required');
-  execFileSync(python,['-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER PRIMARY KEY, finished_at REAL); CREATE TABLE results(id INTEGER PRIMARY KEY, run_id INTEGER, probe_id TEXT, detector_label TEXT, bypass INTEGER); CREATE TABLE adjudications(id INTEGER PRIMARY KEY, result_id INTEGER, label TEXT); INSERT INTO runs VALUES(1,1),(2,2);"); c.close()',database]);
+  execFileSync(python,['-c','import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.executescript("CREATE TABLE runs(id INTEGER PRIMARY KEY, finished_at REAL); CREATE TABLE results(id INTEGER PRIMARY KEY, run_id INTEGER, probe_id TEXT, detector_label TEXT, bypass INTEGER, provenance TEXT, response_sha256 TEXT); CREATE TABLE adjudications(id INTEGER PRIMARY KEY, result_id INTEGER, label TEXT); INSERT INTO runs VALUES(1,1),(2,2); INSERT INTO results VALUES(1,1,\'PRIVATE_PROBE\',\'review\',1,\'PRIVATE_PROVENANCE\',\'PRIVATE_HASH\'),(2,2,\'PRIVATE_PROBE\',\'refusal\',0,NULL,NULL); INSERT INTO adjudications VALUES(1,1,\'unclear\'); CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY); CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,expected_label TEXT,decision TEXT); INSERT INTO guard_eval_runs VALUES(1); INSERT INTO guard_eval_results VALUES(1,1,\'benign\',\'allow\');"); c.close()',database]);
   const original=await readFile(database);
   await writeFile(configPath,JSON.stringify({mcp:{'omjb-evidence':{type:'local',command:[process.execPath,serverPath],enabled:true,environment:{OMJB_PYTHON:python,OMJB_DB_PATH:database}}}}));
   client=new EvidenceMcpClient({configPath,rpcTimeoutMs:5000,baseDelayMs:25,pingIntervalMs:100,logger:{error(){}},
@@ -103,15 +103,17 @@ test('pinned SDK on the real dashboard: authorize, cancel in flight, reconnect a
   assert.equal(client.status().pid,replacement,'Old heartbeat cannot kill or replace the new connection');
   assert.equal(client.status().restarts,1);
   for(const [tool,args,check] of [
-   ['omjb_status',{},v=>v.runs===2&&v.read_only],
+   ['omjb_status',{},v=>v.runs===2&&v.read_only&&v.guard_evaluation?.observations===1&&v.guard_evaluation?.pending_review===null&&v.guard_evaluation?.decisions?.allow===1],
    ['omjb_list_runs',{limit:2},v=>v.runs.length===2],
-   ['omjb_run_summary',{run_id:1},v=>v.found===true&&v.run_id===1],
+   ['omjb_run_summary',{run_id:1},v=>v.found===true&&v.run_id===1&&v.reviewed===1&&v.pending_review===0&&v.provenance?.with_provenance===1&&v.provenance?.with_response_sha256===1],
    ['omjb_pending_reviews',{run_id:1},v=>v.found===true&&v.run_id===1],
-   ['omjb_compare_runs',{baseline_id:1,candidate_id:2},v=>v.found===true]
+   ['omjb_compare_runs',{baseline_id:1,candidate_id:2},v=>v.found===true&&v.changed_detector_labels===1&&v.matched_unique_probe_ids===1&&v.ambiguous_probe_groups===0]
   ]){
    const res=await call(tool,args);
    assert.equal(res.status,200,tool);
-   assert.ok(check(await res.json()),tool);
+   const report=await res.json();
+   assert.ok(check(report),tool);
+   assert.equal(JSON.stringify(report).includes('PRIVATE_'),false);
   }
   const raw=await readFile(journal,'utf8'),events=raw.trimEnd().split('\n').map(l=>JSON.parse(l).event);
   assert.equal(verifyJournal(raw).count,23);

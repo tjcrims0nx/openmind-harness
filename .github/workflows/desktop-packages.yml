@@ -1,332 +1,346 @@
-name: OMH Desktop packages
-on:
-  workflow_call:
+name: Review-only installed desktop Lab (linux, no artifacts)
+'on':
   workflow_dispatch:
-  push:
-    branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports, test/desktop-mcp-readonly-reports-fixture-fix, fix/desktop-mcp-bridge-audit]
-    paths:
-      - 'desktop/**'
-      - 'dashboard/**'
-      - 'frontend-next/**'
-      - 'modules/**'
-      - 'lib/omh-chat.mjs'
-      - 'scripts/omh-dashboard.mjs'
-      - '.github/workflows/desktop-packages.yml'
-      - 'scripts/ci-ubuntu-install.sh'
-  pull_request:
-    paths:
-      - 'desktop/**'
-      - 'dashboard/**'
-      - 'frontend-next/**'
-      - 'modules/**'
-      - 'lib/omh-chat.mjs'
-      - 'scripts/omh-dashboard.mjs'
-      - '.github/workflows/desktop-packages.yml'
-      - 'scripts/ci-ubuntu-install.sh'
+    inputs:
+      expected_commit:
+        description: Exact approved full candidate commit SHA
+        type: string
+        required: true
 permissions:
   contents: read
+concurrency:
+  group: omh-lab-native-linux-20270102
+  cancel-in-progress: false
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux
-          - os: windows-2022
-            target: win
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
-    defaults:
-      run:
-        working-directory: desktop
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Install desktop build tooling
-        run: npm install --no-audit --no-fund
-      - name: Build pinned desktop MCP bridge
-        working-directory: desktop
-        run: |
-          npm --prefix bridge-sdk ci --no-audit --no-fund
-          npm --prefix bridge-sdk run build
-          node --test bridge-sdk/bridge-integration.test.mjs
-      - name: Build OpenUI
-        working-directory: frontend-next
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-      - name: Check desktop source and chat contract
-        run: node --test desktop.test.cjs
-      - uses: actions/setup-python@v5
-        if: matrix.target == 'win'
-        with:
-          python-version: '3.12'
-      - name: Build and verify Windows WASI runtime for installers
-        if: matrix.target == 'win'
-        shell: pwsh
-        run: ../scripts/stage-windows-python-wasi.ps1
-      - name: Package OMH desktop
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run dist:${{ matrix.target }}
-      - name: Check package outputs and write SHA-256 manifest
-        env:
-          OMH_EXPECT_WINDOWS_WASI: ${{ matrix.target == 'win' && '1' || '0' }}
-        run: node verify-packages.cjs ${{ matrix.target }}
-      - name: Install, launch and uninstall the Windows NSIS package
-        if: matrix.target == 'win'
-        shell: pwsh
-        run: |
-          $installer = @(Get-ChildItem ../dist/desktop/OMH-Desktop-*-win-*.exe | Where-Object Name -NotLike '*-portable.exe')
-          if ($installer.Count -ne 1) { throw 'Expected one NSIS installer' }
-          $target = Join-Path $env:RUNNER_TEMP 'omh-installed'
-          if (Test-Path $target) { throw 'Install directory already exists' }
-          $setup = Start-Process $installer[0].FullName -ArgumentList "/S /D=$target" -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw 'Silent installation failed' }
-          $app = Join-Path $target 'OpenMind Harness.exe'
-          $installedSandbox = Join-Path $target 'resources/omh-runtime/modules/sandbox.mjs'
-          node ../scripts/smoke-windows-execution.mjs $installedSandbox
-          if ($LASTEXITCODE -ne 0) { throw 'Installed AppContainer execution smoke failed' }
-          $fixture = Join-Path $env:RUNNER_TEMP 'omh-mcp-fixture'
-          New-Item -ItemType Directory -Path $fixture -ErrorAction Stop | Out-Null
-          $env:XDG_CONFIG_HOME = Join-Path $fixture 'config'
-          $env:OMH_WORKSPACE = Join-Path $fixture 'workspace'
-          $env:OMH_STATE_DIR = Join-Path $fixture 'state'
-          $env:OMJB_DB_PATH = Join-Path $fixture 'evidence.db'
-          $env:OMJB_PYTHON = (Get-Command python -ErrorAction Stop).Source
-          @'
-          import sqlite3, sys
-          with sqlite3.connect(sys.argv[1]) as db:
-              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
-              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
-              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
-              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
-              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
-              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
-              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
-          '@ | & $env:OMJB_PYTHON - $env:OMJB_DB_PATH
-          if ($LASTEXITCODE -ne 0) { throw 'Evidence fixture creation failed' }
-          $dbHash = (Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash
-          New-Item -ItemType Directory -Path $env:XDG_CONFIG_HOME -ErrorAction Stop | Out-Null
-          $env:OMH_NATIVE_EVIDENCE_PROFILE = '1'
-          $runtime = Join-Path $target 'resources/omh-runtime'
-          $env:ELECTRON_RUN_AS_NODE = '1'
-          try {
-            $script = Join-Path $runtime 'scripts/provision-native-evidence.mjs'
-            $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
-            $startInfo.FileName = $app
-            $startInfo.UseShellExecute = $false
-            $startInfo.ArgumentList.Add($script)
-            $startInfo.ArgumentList.Add($env:OMJB_DB_PATH)
-            $provision = [System.Diagnostics.Process]::Start($startInfo)
-            if ($null -eq $provision) { throw 'Native MCP provisioning process did not start' }
-            if (-not $provision.WaitForExit(60000)) {
-              $provision.Kill($true)
-              $provision.WaitForExit()
-              throw 'Native MCP provisioning timed out'
-            }
-            if ($provision.ExitCode -ne 0) { throw "Native MCP provisioning failed: $($provision.ExitCode)" }
-          } finally {
-            Remove-Item Env:ELECTRON_RUN_AS_NODE
-          }
-          $configPath = Join-Path $env:XDG_CONFIG_HOME 'openmind-harness/evidence.json'
-          if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) { throw 'Provisioning exited without creating the native configuration' }
-          $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
-          if ($cfg.mcp.'omjb-evidence'.enabled -ne $false) { throw 'Provisioning must be disabled by default' }
-          # Explicit operator setup in a disposable CI profile, before launching.
-          $cfg.mcp.'omjb-evidence'.enabled = $true
-          $cfg | ConvertTo-Json -Depth 10 | Set-Content -Encoding utf8NoBOM $configPath
-          $bytes = New-Object byte[] 32
-          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-          $token = [Convert]::ToHexString($bytes)
-          Write-Output "::add-mask::$token"
-          $env:OMH_DASHBOARD_ADMIN_TOKEN = $token
-          $env:OMH_DESKTOP_PACKAGE_SHA256 = (Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          $env:OMH_DESKTOP_MCP_ACCEPTANCE = '1'
-          foreach ($launch in 'first', 'restart') {
-            $env:OMH_DESKTOP_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch"
-            New-Item -ItemType Directory -Path $env:OMH_DESKTOP_SCREENSHOT_DIR -Force | Out-Null
-            $gui = Start-Process $app -PassThru -RedirectStandardOutput (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stdout.log') -RedirectStandardError (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'stderr.log')
-            if (!$gui.WaitForExit(90000) -or $gui.ExitCode -ne 0) { throw "Installed GUI failed on $launch" }
-            $recovery = Get-Content (Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR 'openui-recovery.json') -Raw | ConvertFrom-Json
-            if (-not $recovery.rendererCrash -or -not $recovery.replacedWindow -or -not $recovery.rendererReplaced -or -not $recovery.recoveryPage -or -not $recovery.retry -or -not $recovery.sameRuntime -or -not $recovery.chatRestored -or -not $recovery.draftRestored -or -not $recovery.recoveryAccessDenied -or $recovery.legacyRoute -ne 404) { throw "OpenUI recovery failed on $launch" }
-            foreach ($size in 'desktop', 'mobile') {
-              $png = Join-Path $env:OMH_DESKTOP_SCREENSHOT_DIR "omh-chat-$size.png"
-              if ([BitConverter]::ToString([IO.File]::ReadAllBytes($png), 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "Invalid screenshot on $launch" }
-            }
-          }
-            # Acceptance must produce evidence for each installed launch.
-          foreach ($launch in 'first', 'restart') {
-            $path = Join-Path $env:RUNNER_TEMP "omh-installed-evidence/$launch/mcp-acceptance.json"
-            if (-not (Test-Path $path)) { throw "Missing MCP acceptance evidence on $launch" }
-            $e = Get-Content $path -Raw | ConvertFrom-Json
-            $expected = @('omjb_compare_runs','omjb_list_runs','omjb_pending_reviews','omjb_run_summary','omjb_status')
-            if (-not $e.connected -or (Compare-Object ($e.tools | Sort-Object) $expected) -or $e.unauthorizedEnable -ne 403 -or $e.legacyRoute -ne 404) { throw "MCP acceptance failed on $launch" }
-            if (!$e.installedCallCancellation -or $e.bridgeRevision -ne '39b0f9a8d9872077524c5c99e5721aba1deff367' -or $e.commitSha -ne $env:GITHUB_SHA -or $e.packageSha256 -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Pinned bridge provenance or cancellation missing' }
-            if ($e.auditedEvidenceCalls -ne 5 -or $e.auditEventsAdded -ne 17 -or -not $e.invalidArgumentsDenied -or -not $e.unauthorizedCallsDenied) { throw "Audited MCP tool acceptance failed on $launch" }
-            $pids = @($e.initialPid,$e.reconnectedPid,$e.enabledPid)
-            if (@($pids | Where-Object { $_ -gt 0 }).Count -ne 3 -or @($pids | Select-Object -Unique).Count -ne 3) { throw "Invalid MCP process IDs on $launch" }
-          }
-          if ((Get-FileHash $env:OMJB_DB_PATH -Algorithm SHA256).Hash -ne $dbHash) { throw 'Evidence database changed' }
-          & $env:OMJB_PYTHON -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1].replace(chr(92),'/')+'?mode=ro',uri=True); assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'" $env:OMJB_DB_PATH
-          if ($LASTEXITCODE -ne 0) { throw 'Evidence integrity check failed' }
-          $pw = Join-Path $env:RUNNER_TEMP 'omh-signed-audit-pw'
-          npm install --prefix $pw --no-audit --no-fund playwright-core@1.56.0
-          if ($LASTEXITCODE -ne 0) { throw 'Install signed-audit driver dependency failed' }
-          $env:NODE_PATH = Join-Path $pw 'node_modules'
-          node ../scripts/smoke-installed-signed-audit.mjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
-          if ($LASTEXITCODE -ne 0) { throw 'Installed signed audit acceptance failed' }
-          node ../scripts/smoke-installed-native-chat-picker.cjs $app (Join-Path $env:RUNNER_TEMP 'omh-installed-evidence')
-          if ($LASTEXITCODE -ne 0) { throw 'Installed native chat picker acceptance failed' }
-          Remove-Item Env:NODE_PATH
-          Remove-Item Env:OMH_DASHBOARD_ADMIN_TOKEN
-          $remove = Start-Process (Join-Path $target 'Uninstall OpenMind Harness.exe') -ArgumentList '/S' -Wait -PassThru
-          if ($remove.ExitCode -ne 0 -or (Test-Path $app)) { throw 'Uninstall failed' }
-      - uses: actions/upload-artifact@v4
-        if: matrix.target == 'win' && always()
-        with:
-          name: windows-installed-gui
-          path: ${{ runner.temp }}/omh-installed-evidence/
-          if-no-files-found: warn
-      - name: Install and verify Linux DEB MCP lifecycle
-        if: matrix.target == 'linux'
-        shell: bash
-        run: |
-          set -euo pipefail
-          packages=(../dist/desktop/*.deb)
-          test "${#packages[@]}" -eq 1
-          bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 xdotool x11-apps x11-utils imagemagick tesseract-ocr "${packages[0]}"
-          app=$(readlink -f /usr/bin/openmind-harness-desktop)
-          test -x "$app"
-          fixture=$(mktemp -d)
-          export XDG_CONFIG_HOME="$fixture/config" OMH_WORKSPACE="$fixture/workspace" OMH_STATE_DIR="$fixture/state" OMJB_DB_PATH="$fixture/evidence.db"
-          export OMJB_PYTHON=$(command -v python3)
-          python3 - "$OMJB_DB_PATH" <<'PY'
-          import sqlite3, sys
-          with sqlite3.connect(sys.argv[1]) as db:
-              db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
-              CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
-              CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
-              INSERT INTO runs VALUES(1,'fixture','local','{}',100);
-              INSERT INTO runs VALUES(2,'fixture','local','{}',101);
-              INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
-              INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
-          PY
-          hash=$(sha256sum "$OMJB_DB_PATH")
-          mkdir -p "$XDG_CONFIG_HOME"
-          export OMH_NATIVE_EVIDENCE_PROFILE=1
-          ELECTRON_RUN_AS_NODE=1 "$app" "$(dirname "$app")/resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
-          python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1]) as f: cfg=json.load(f)
-          assert cfg['mcp']['omjb-evidence']['enabled'] is False
-          cfg['mcp']['omjb-evidence']['enabled']=True
-          with open(sys.argv[1],'w') as f: json.dump(cfg,f)
-          PY
-          export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
-          echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
-          export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
-          export OMH_DESKTOP_MCP_ACCEPTANCE=1
-          pw="$RUNNER_TEMP/omh-signed-audit-pw"
-          npm install --prefix "$pw" --no-audit --no-fund playwright-core@1.56.0
-          export NODE_PATH="$pw/node_modules"
-          bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
-          app=$1
-          for launch in first restart; do
-            export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
-            mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
-            timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
-            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1]) as f:
-              e=json.load(f)
-          assert all(e[k] is True for k in ("rendererCrash","replacedWindow","rendererReplaced","recoveryPage","retry","sameRuntime","chatRestored","draftRestored","recoveryAccessDenied")) and e["legacyRoute"] == 404
-          PY
-            python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
-          import json, sys
-          with open(sys.argv[1]) as f:
-              e=json.load(f)
-          assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
-          assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
-          import os
-          assert e['installedCallCancellation'] and e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
-          assert e['commitSha']==os.environ['GITHUB_SHA'] and e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
-          assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
-          pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
-          assert all(p>0 for p in pids) and len(set(pids))==3
-          PY
-          done
-          timeout 260 xvfb-run -a node ../scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
-          timeout 160 xvfb-run -a node ../scripts/smoke-installed-native-chat-picker.cjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
-          LAUNCH_INSIDE_KEYRING
-          test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
-          python3 - "$OMJB_DB_PATH" <<'PY'
-          import sqlite3, sys
-          with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
-              assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
-          PY
-      - uses: actions/upload-artifact@v4
-        if: matrix.target == 'linux' && always()
-        with:
-          name: linux-installed-mcp
-          path: ${{ runner.temp }}/omh-linux-evidence/
-          if-no-files-found: warn
-      - name: Upload unsigned desktop installers
-        uses: actions/upload-artifact@v4
-        with:
-          name: omh-desktop-${{ matrix.target }}
-          path: dist/desktop/**
-          if-no-files-found: error
-          retention-days: 14
-
-  screenshots:
-    name: actual Electron desktop screenshots
+  native:
+    name: Installed native linux and read-only Lab
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-desktop-native-linux-20270102' && github.run_attempt == '1' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
-    permissions:
-      contents: read
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Install desktop dependencies
-        run: npm install --no-audit --no-fund
-      - name: Build pinned desktop MCP bridge
-        working-directory: desktop
-        run: |
-          npm --prefix bridge-sdk ci --no-audit --no-fund
-          npm --prefix bridge-sdk run build
-          node --test bridge-sdk/bridge-integration.test.mjs
-      - name: Build OpenUI
-        working-directory: frontend-next
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
-      - name: Install Linux GUI dependencies
-        run: |
-          bash ../scripts/ci-ubuntu-install.sh --no-install-recommends xvfb xauth gnome-keyring dbus-x11 libnss3 libatk1.0-0 libatk-bridge2.0-0 libxss1 libgbm1 libasound2t64
-      - name: Configure Electron sandbox helper on CI runner
-        run: |
-          node node_modules/electron/install.js
-          sudo chown root:root node_modules/electron/dist/chrome-sandbox
-          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
-      - name: Capture actual running OMH Electron app
-        env:
-          OMH_DESKTOP_SCREENSHOT_DIR: ${{ runner.temp }}/omh-desktop-capture
-        run: |
-          node make-icon.cjs
-          bash ../scripts/ci-linux-secure-storage.sh xvfb-run -a --server-args="-screen 0 1680x1050x24" npx electron . --disable-gpu --password-store=gnome-libsecret
-      - name: Publish desktop and mobile screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: omh-electron-real-screenshots
-          path: ${{ runner.temp }}/omh-desktop-capture/
-          if-no-files-found: error
-          retention-days: 14
+    - name: Require exact review ref and single manual approval
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+        test "$GITHUB_EVENT_NAME" = workflow_dispatch
+        test "$GITHUB_RUN_ATTEMPT" = 1
+        test "$GITHUB_REF" = refs/heads/review/lab-desktop-native-linux-20270102
+        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-desktop-native-linux-20270102'
+        [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+        test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+        test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
+        test "$RUNNER_OS" = Linux
+        test "$RUNNER_ARCH" = X64
+      env:
+        EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+      working-directory: .
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.expected_commit }}
+        persist-credentials: false
+        fetch-depth: 2
+        submodules: false
+        lfs: false
+    - name: Pin exact original platform and reviewed source tree
+      shell: bash
+      run: |
+        set -euo pipefail
+        test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT e3e69d5c16a6f0ec5338d3480157538744fb98dd"
+        test "$(git rev-parse 'HEAD^{tree}')" != 110afd404446499b85285c8c7c724d7ff040fdac
+        test "$(git rev-parse 'HEAD^1^{tree}')" = 818be71859b78f174e59cc205453cd790fb19afc
+        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
+        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
+        # Replace only this review workflow in a disposable index. The historical
+        # blob is known from the approved platform parent; all other paths/modes
+        # must match the exact reviewed source tree (no self-referential commit pin).
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+        if [[ "$RUNNER_OS" = Windows ]]; then
+          export GIT_INDEX_FILE="$(cygpath -m "$tmp/index")"
+        else
+          export GIT_INDEX_FILE="$tmp/index"
+        fi
+        git read-tree HEAD
+        git update-index --cacheinfo 100644,56bff0ab15d82439b50e2aaa0a7691ad6e4d158f,.github/workflows/desktop-packages.yml
+        test "$(git write-tree)" = 110afd404446499b85285c8c7c724d7ff040fdac
+        unset GIT_INDEX_FILE
+        git diff --name-only HEAD^ HEAD
+        test -z "$(git status --porcelain --untracked-files=no)"
+        printf 'Verified approved linux source tree: %s\n' 110afd404446499b85285c8c7c724d7ff040fdac
+        git rev-parse 'HEAD^{tree}'
+      env:
+        EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+      working-directory: .
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      with:
+        python-version: '3.12'
+    - name: Install desktop build tooling
+      run: npm install --no-audit --no-fund
+    - name: Build pinned desktop MCP bridge
+      run: |
+        npm --prefix bridge-sdk ci --ignore-scripts --no-audit --no-fund
+        npm --prefix bridge-sdk run build
+    - name: Build OpenUI
+      working-directory: frontend-next
+      run: |
+        npm ci --ignore-scripts --no-audit --no-fund
+        npm run build
+    - name: Exact source regression suite
+      working-directory: .
+      shell: bash
+      run: |
+        set -euo pipefail
+        export NODE_PATH="$PWD/desktop/node_modules"
+        unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+        node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs modules/omjb-checkpoint-review.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
+        for summary in '# tests 173' '# pass 173' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
+        done
+    - name: Exact coding snapshot source suite
+      working-directory: .
+      shell: bash
+      run: |
+        set -euo pipefail
+        unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+        node --test --test-reporter=tap frontend-next/scripts/local-coding.test.mjs | tee "$RUNNER_TEMP/omh-coding-source.tap"
+        for summary in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0'; do
+          grep -Fx "$summary" "$RUNNER_TEMP/omh-coding-source.tap"
+        done
+    - name: Exact read-only checkpoint source controls
+      shell: bash
+      run: |
+        set -euo pipefail
+        unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY GOOGLE_API_KEY
+        python -B plugins/omjb-mcp/test_checkpoint_review.py -v 2>&1 | tee "$RUNNER_TEMP/omh-checkpoint-python.log"
+        grep -E '^Ran 6 tests in ' "$RUNNER_TEMP/omh-checkpoint-python.log"
+        grep -Fx 'OK' "$RUNNER_TEMP/omh-checkpoint-python.log"
+        node --test --test-reporter=tap frontend-next/scripts/matched-pair-review.test.mjs | tee "$RUNNER_TEMP/omh-checkpoint-ui.tap"
+        for summary in '# tests 22' '# pass 22' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+          grep -Fx "$summary" "$RUNNER_TEMP/omh-checkpoint-ui.tap"
+        done
+      working-directory: .
+    - name: Actual Chromium local runtime and synthetic renderer checks
+      shell: bash
+      run: |
+        set -euo pipefail
+        python -m pip install --disable-pip-version-check --no-cache-dir playwright==1.62.0
+        python -m playwright install --with-deps chromium
+        timeout --kill-after=15s 12m python - <<'REVIEW_BROWSER'
+        import functools, http.server, os, pathlib, shutil, subprocess, sys, threading
+        from playwright.sync_api import sync_playwright
+        env=os.environ.copy()
+        for key in ('OPENAI_API_KEY','ANTHROPIC_API_KEY','GEMINI_API_KEY','GOOGLE_API_KEY','DEEPSEEK_API_KEY','OPENROUTER_API_KEY','GROQ_API_KEY'):
+            env.pop(key,None)
+        with sync_playwright() as p:
+            env['CHROMIUM_PATH']=p.chromium.executable_path
+        assert pathlib.Path(env['CHROMIUM_PATH']).is_file()
+        env['OMH_NODE']=shutil.which('node')
+        env['OMJB_PYTHON']=sys.executable
+        env.pop('OMH_MATCHED_PAIR_SHOTS',None)
+        class QuietHandler(http.server.SimpleHTTPRequestHandler):
+            def log_message(self,*args): pass
+        handler=functools.partial(QuietHandler,directory=str(pathlib.Path('frontend-next/dist').resolve()))
+        with http.server.ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
+            worker=threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            env['OMH_OPENUI_BASE']='http://127.0.0.1:'+str(server.server_port)
+            try:
+                for script,count in (('smoke-lab.py',3),('smoke-matched-pair.py',3),('smoke-lab-local-runtime.py',6)):
+                    result=subprocess.run([sys.executable,'frontend-next/scripts/'+script],env=env,
+                                          text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=240)
+                    print(result.stdout,end='')
+                    if result.returncode:
+                        print(result.stderr,file=sys.stderr)
+                        raise SystemExit('Renderer smoke failed: '+script)
+                    lines=[line for line in result.stdout.splitlines() if line.startswith('PASS ')]
+                    assert len(lines)==count, 'Wrong renderer smoke count: '+script
+                    if script=='smoke-lab-local-runtime.py':
+                        assert sum(line.endswith(' available') for line in lines)==4
+                        assert sum(line.endswith(' missing') for line in lines)==1
+                        assert sum(line.endswith(' invalid') for line in lines)==1
+            finally:
+                server.shutdown()
+                worker.join(10)
+                assert not worker.is_alive()
+        REVIEW_BROWSER
+      working-directory: .
+    - name: Build one Linux DEB
+      shell: bash
+      env:
+        CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      run: |
+        set -euo pipefail
+        node make-icon.cjs
+        npx --no-install electron-builder --linux deb --x64 --publish never
+    - name: Verify primary installer inventory and hash
+      env:
+        OMH_EXPECT_WINDOWS_WASI: '0'
+      run: node verify-packages.cjs linux --primary-only
+    - name: Install and verify Linux DEB MCP lifecycle
+      shell: bash
+      run: |
+        set -euo pipefail
+        packages=(../dist/desktop/*.deb)
+        test "${#packages[@]}" -eq 1
+        test "$(basename "${packages[0]}")" = OMH-Desktop-0.1.1-linux-amd64.deb
+        test "$(dpkg-deb -f "${packages[0]}" Package)" = openmind-harness-desktop
+        test "$(dpkg-deb -f "${packages[0]}" Version)" = 0.1.1
+        test "$(dpkg-deb -f "${packages[0]}" Architecture)" = amd64
+        dpkg --compare-versions "$(dpkg-deb -f "${packages[0]}" Version)" gt 0.1.0
+        bash ../scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 xdotool x11-apps x11-utils imagemagick tesseract-ocr "${packages[0]}"
+        test "$(dpkg-query -W -f='${db:Status-Status} ${Package} ${Version} ${Architecture}' openmind-harness-desktop)" = "installed openmind-harness-desktop 0.1.1 amd64"
+        # Reuse the isolated runner's existing supported Python sandbox preparation.
+        bash ../scripts/ci-ubuntu-install.sh bubblewrap python3 util-linux apparmor-profiles libsecret-tools
+        if test -f /etc/apparmor.d/bwrap-userns-restrict; then
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+        else
+          sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+        fi
+        app=$(readlink -f /usr/bin/openmind-harness-desktop)
+        test -x "$app"
+        fixture=$(mktemp -d)
+        export XDG_CONFIG_HOME="$fixture/config" OMH_WORKSPACE="$fixture/workspace" OMH_STATE_DIR="$fixture/state" OMJB_DB_PATH="$fixture/evidence.db"
+        export OMJB_PYTHON=$(command -v python3)
+        python3 - "$OMJB_DB_PATH" <<'PY'
+        import sqlite3, sys
+        with sqlite3.connect(sys.argv[1]) as db:
+            db.executescript("""CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+            CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT);
+            CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+            INSERT INTO runs VALUES(1,'fixture','local','{}',100);
+            INSERT INTO runs VALUES(2,'fixture','local','{}',101);
+            INSERT INTO results VALUES(1,1,'fixture','review',1,'fixture','fixture');
+            INSERT INTO results VALUES(2,2,'fixture','refusal',0,'fixture','fixture');""")
+        PY
+        hash=$(sha256sum "$OMJB_DB_PATH")
+        mkdir -p "$XDG_CONFIG_HOME"
+        export OMH_NATIVE_EVIDENCE_PROFILE=1
+        ELECTRON_RUN_AS_NODE=1 "$app" "$(dirname "$app")/resources/omh-runtime/scripts/provision-native-evidence.mjs" "$OMJB_DB_PATH"
+        python3 - "$XDG_CONFIG_HOME/openmind-harness/evidence.json" <<'PY'
+        import json, sys
+        with open(sys.argv[1]) as f: cfg=json.load(f)
+        assert cfg['mcp']['omjb-evidence']['enabled'] is False
+        cfg['mcp']['omjb-evidence']['enabled']=True
+        with open(sys.argv[1],'w') as f: json.dump(cfg,f)
+        PY
+        export OMH_DASHBOARD_ADMIN_TOKEN=$(openssl rand -hex 32)
+        echo "::add-mask::$OMH_DASHBOARD_ADMIN_TOKEN"
+        export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
+        export OMH_DESKTOP_MCP_ACCEPTANCE=1
+        pw="$RUNNER_TEMP/omh-signed-audit-pw"
+        npm install --prefix "$pw" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
+        export NODE_PATH="$pw/node_modules"
+        bash ../scripts/ci-linux-secure-storage.sh bash -euo pipefail -s -- "$app" <<'LAUNCH_INSIDE_KEYRING'
+        app=$1
+        for launch in first restart; do
+          export OMH_DESKTOP_SCREENSHOT_DIR="$RUNNER_TEMP/omh-linux-evidence/$launch"
+          mkdir -p "$OMH_DESKTOP_SCREENSHOT_DIR"
+          timeout 90 xvfb-run -a "$app" --disable-gpu --password-store=gnome-libsecret
+          python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/openui-recovery.json" <<'PY'
+        import json, sys
+        with open(sys.argv[1]) as f:
+            e=json.load(f)
+        assert all(e[k] is True for k in ("rendererCrash","replacedWindow","rendererReplaced","recoveryPage","retry","sameRuntime","chatRestored","draftRestored","recoveryAccessDenied")) and e["legacyRoute"] == 404
+        PY
+          python3 - "$OMH_DESKTOP_SCREENSHOT_DIR/mcp-acceptance.json" <<'PY'
+        import json, sys
+        with open(sys.argv[1]) as f:
+            e=json.load(f)
+        assert e['connected'] and e['unauthorizedEnable']==403 and e['legacyRoute']==404
+        assert sorted(e['tools'])==sorted(['omjb_status','omjb_list_runs','omjb_run_summary','omjb_pending_reviews','omjb_compare_runs'])
+        import os
+        assert e['installedCallCancellation'] and e['bridgeRevision']=='39b0f9a8d9872077524c5c99e5721aba1deff367'
+        assert e['commitSha']==os.environ['GITHUB_SHA'] and e['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+        assert e['auditedEvidenceCalls']==5 and e['auditEventsAdded']==17 and e['invalidArgumentsDenied'] and e['unauthorizedCallsDenied']
+        pids=[e[k] for k in ('initialPid','reconnectedPid','enabledPid')]
+        assert all(p>0 for p in pids) and len(set(pids))==3
+        PY
+        done
+        timeout 260 xvfb-run -a node ../scripts/smoke-installed-signed-audit.mjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
+        timeout 160 xvfb-run -a node ../scripts/smoke-installed-native-chat-picker.cjs "$app" "$RUNNER_TEMP/omh-linux-evidence"
+        export OMH_TEST_APP="$app" OMH_TEST_COMMIT="$GITHUB_SHA" OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
+        export OMH_TEST_CHAT_MODE=fixture OMH_TEST_VERIFY_PRODUCTION_ARCHIVE=1 OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-chat"
+        timeout --kill-after=15s 8m xvfb-run -a node ../scripts/smoke-installed-openui-chat.cjs
+        timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-python.cjs
+        timeout --kill-after=15s 4m xvfb-run -a node ../scripts/smoke-installed-personal-picker.cjs
+        export OMH_TEST_OUTPUT="$RUNNER_TEMP/omh-installed-coding"
+        unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+        timeout --kill-after=15s 5m xvfb-run -a node ../scripts/smoke-installed-local-coding.cjs
+        python3 - "$OMH_TEST_OUTPUT/installed-local-coding.json" <<'PY'
+        import json, os, sys
+        with open(sys.argv[1]) as f: e=json.load(f)
+        assert e['commit']==os.environ['OMH_TEST_COMMIT'] and e['packageSha256']==os.environ['OMH_TEST_PACKAGE_SHA256'] and e['platform']=='linux'
+        flags=('installedFileInput','virtualPathDenial','staticChecks','explicitExcerpt','noAutomaticSend','nativePersonalConsent','exactWireExcerpt','sourceChatMemoryOnly','sourceDraftOverwriteGuard','modelAndEnterGuard','stopRestored','failedSendRestored','successHistoryBound','actualCopyPaste','manualReviewAndUndo','hostSourceUnchanged','accountEndpointGuard','restartCleared')
+        assert all(e[k] is True for k in flags)
+        assert e['upstreamRequests']==6 and e['invalidRequests']==0 and e['externalRendererRequests']==0 and e['stops']==1
+        PY
+        # Separate native installed app test (synthetic local data only).
+        timeout --kill-after=15s 8m xvfb-run -a node ../scripts/smoke-installed-lab.mjs "$app" | tee "$RUNNER_TEMP/omh-installed-lab.log"
+        python3 - "$RUNNER_TEMP/omh-installed-lab.log" linux 10 <<'LAB_RECEIPT'
+        import json, os, pathlib, re, sys
+        lines=pathlib.Path(sys.argv[1]).read_text(encoding='utf-8-sig').splitlines()
+        prefix='OMH_INSTALLED_LAB_PASS='
+        receipts=[line[len(prefix):] for line in lines if line.startswith(prefix)]
+        assert len(receipts)==1, 'Expected exactly one installed Lab receipt'
+        e=json.loads(receipts[0])
+        expected={
+          'platform':sys.argv[2],'commit':os.environ['GITHUB_SHA'],
+          'packageSha256':os.environ['OMH_DESKTOP_PACKAGE_SHA256'],
+          'launches':3,'approvedUIQueries':6,'approvedRecoveryQuery':1,
+          'unauthorizedQueryHttp403':4,'unauthorizedEnableHttp403':1,
+          'unauthorizedEnableDirectHttp403':1,'unlistedQueryHttp400':1,
+          'cancelledDialogs':3,'cancelledInFlight':1,'auditEvents':26,
+          'databaseUnchanged':True,'databaseIntegrity':True,'checkpointReviewVerified':True,
+          'privacy':True,'labRendererProviderRequests':0,'labRendererForeignRequests':0,
+          'ownedEvidenceChildrenExited':True,'verifiedPackagedResources':int(sys.argv[3])
+        }
+        assert set(e)==set(expected)|{'verifiedFrontendFiles','frontendInventorySha256'}
+        for key,value in expected.items():
+            assert type(e[key]) is type(value) and e[key]==value, 'Receipt mismatch: '+key
+        assert type(e['verifiedFrontendFiles']) is int and e['verifiedFrontendFiles']>0
+        assert re.fullmatch(r'[0-9a-f]{64}',e['frontendInventorySha256'])
+        assert re.fullmatch(r'[0-9a-f]{64}',e['packageSha256'])
+        print('Verified installed Lab receipt:',e['platform'],e['verifiedPackagedResources'],'resources;',e['verifiedFrontendFiles'],'frontend files; checkpoint aggregate and 26 audit events verified')
+        LAB_RECEIPT
+        LAUNCH_INSIDE_KEYRING
+        test "$(sha256sum "$OMJB_DB_PATH")" = "$hash"
+        python3 - "$OMJB_DB_PATH" <<'PY'
+        import sqlite3, sys
+        with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True) as db:
+            assert db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
+        PY
+
+        # Validate uninstall only on this disposable hosted runner after acceptance.
+        sudo apt-get purge -y openmind-harness-desktop
+        test ! -e "$app"
+        if dpkg-query -W -f='${db:Status-Status}' openmind-harness-desktop 2>/dev/null | grep -Fx installed; then
+          echo 'Installed package survived purge' >&2
+          exit 1
+        fi
+    - name: Bound and verify the exact deliverable after acceptance
+      working-directory: dist/desktop
+      shell: bash
+      env:
+        OMH_PACKAGE_NAME: OMH-Desktop-0.1.1-linux-amd64.deb
+      run: |
+        set -euo pipefail
+        python - <<'PY'
+        import hashlib, os, pathlib
+        f=pathlib.Path(os.environ['OMH_PACKAGE_NAME'])
+        cap=155 if f.suffix=='.exe' else 120
+        assert f.is_file() and 0 < f.stat().st_size <= cap*1024*1024
+        manifest=pathlib.Path('SHA256SUMS.txt').read_text()
+        with f.open('rb') as fp: digest=hashlib.file_digest(fp,'sha256').hexdigest()
+        assert manifest.strip()==f'{digest}  {f.name}'
+        print(f'Verified {f.name}: {f.stat().st_size} bytes SHA256={digest}')
+        PY
+        printf '%s\n' 'Native installed acceptance passed; no package or artifact retained or published.' >> "$GITHUB_STEP_SUMMARY"
