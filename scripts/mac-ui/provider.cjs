@@ -62,25 +62,90 @@ function receiver(has, mark) {
 }
 
 async function main(root) {
-  const has = name => fs.existsSync(join(root,name));
-  const mark = (name,value='1') => fs.writeFileSync(join(root,name),value,{flag:'wx',mode:0o600});
-  assert(!['endpoint','catalog','replied','invalid','approve','send','finish'].some(has));
-  const fixture = receiver(has,mark);
-  const server = https.createServer({
+  const {binding,createMarkerStore,createGate}=require('./receipt-control.cjs');
+  const crypto=require('node:crypto');
+  const store=createMarkerStore(root);
+  const fixture=receiver(store.has,store.markProvider);
+  const publish=(name,value)=>fs.writeFileSync(join(root,name),value,{flag:'wx',mode:0o600});
+  assert(store.integrity());
+  assert(!['endpoint','finish','control-endpoint','control-nonce','final-evidence'].some(name=>fs.existsSync(join(root,name))));
+  const server=https.createServer({
     key:fs.readFileSync(join(root,'key.pem')),cert:fs.readFileSync(join(root,'cert.pem'))
   },fixture.receive);
-  server.on('clientError',(_,socket)=>{ fixture.reject(); socket.destroy(); });
-  server.listen(0,'127.0.0.1');
-  await once(server,'listening');
-  mark('endpoint','https://127.0.0.1:'+server.address().port+'/v1');
-  const deadline = setTimeout(()=>process.exit(1), 360000);
-  while (!has('finish') && !has('invalid')) await new Promise(resolve=>setTimeout(resolve,100));
-  const closed = once(server,'close');
-  server.close();
-  await closed;
-  fixture.verify();
+  server.on('clientError',(_,socket)=>{fixture.reject();socket.destroy();});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  const endpoint='https://127.0.0.1:'+server.address().port+'/v1';
+  let gate=null,controlBusy=false,controlCount=0,tcpCount=0,tlsCount=0;
+  function rejectControl(){if(gate)gate.poison();else{store.poison();fixture.reject();}}
+  const control=https.createServer({
+    key:fs.readFileSync(join(root,'control-leaf.key')),cert:fs.readFileSync(join(root,'control-leaf.pem')),
+    minVersion:'TLSv1.3',maxVersion:'TLSv1.3',requestCert:false,
+    requestTimeout:6000,headersTimeout:5000,keepAliveTimeout:1000,
+  },async(req,res)=>{
+    try{
+      assert(gate&&!gate.isInvalid()&&!controlBusy&&++controlCount<=6);
+      controlBusy=true;
+      assert(req.method==='POST'&&['/enroll','/receipt'].includes(req.url)&&req.httpVersion==='1.1');
+      assert(req.rawHeaders.length%2===0&&req.rawHeaders.length<=24);
+      const rawNames=req.rawHeaders.filter((_,i)=>i%2===0).map(name=>name.toLowerCase());
+      assert.equal(new Set(rawNames).size,rawNames.length); // normalized headers can hide duplicates
+      assert.equal(req.headers.host,'127.0.0.1:'+control.address().port);
+      assert.equal(req.headers['content-type'],'application/octet-stream');
+      assert(/^[1-9][0-9]{0,3}$/.test(req.headers['content-length']||''));
+      const size=Number(req.headers['content-length']);assert(size<=1024);
+      for(const name of ['authorization','proxy-authorization','cookie','transfer-encoding']){
+        assert(!rawNames.includes(name)&&!Object.hasOwn(req.headers,name));
+      }
+      assert(req.socket.remoteAddress==='127.0.0.1'&&req.socket.localAddress==='127.0.0.1'&&req.socket.getProtocol()==='TLSv1.3');
+      const chunks=[];let total=0;
+      for await(const chunk of req){total+=chunk.length;assert(total<=size);chunks.push(chunk);}
+      assert.equal(total,size);assert(!gate.isInvalid());
+      const raw=Buffer.concat(chunks);
+      const response=req.url==='/enroll'?gate.enroll(raw):gate.receipt(raw);
+      assert(!gate.isInvalid()&&response.length<=1024);
+      res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':response.length,
+        'Cache-Control':'no-store','Connection':'close'});
+      res.once('finish',()=>{controlBusy=false;});
+      res.end(response);
+    }catch{rejectControl();res.destroy();}
+  });
+  control.on('connection',socket=>{
+    if(++tcpCount>6||socket.remoteAddress!=='127.0.0.1'||socket.localAddress!=='127.0.0.1'){
+      rejectControl();socket.destroy();
+    }
+  });
+  control.on('secureConnection',socket=>{
+    if(++tlsCount>6||socket.getProtocol()!=='TLSv1.3'){rejectControl();socket.destroy();}
+  });
+  control.on('tlsClientError',()=>rejectControl());
+  control.on('clientError',(_,socket)=>{rejectControl();socket.destroy();});
+  control.listen(0,'127.0.0.1');await once(control,'listening');
+  const controlEndpoint='https://127.0.0.1:'+control.address().port;
+  const nonce=crypto.randomBytes(32).toString('hex');
+  // Servers already hold these synthetic private keys; the AUT never sees key files.
+  for(const name of ['key.pem','control-leaf.key','control-ca.key'])fs.unlinkSync(join(root,name));
+  assert(!['key.pem','control-leaf.key','control-ca.key'].some(name=>fs.existsSync(join(root,name))));
+  publish('control-endpoint',controlEndpoint);
+  publish('control-nonce',nonce);
+  gate=createGate({root,bind:binding(root,endpoint,controlEndpoint,nonce),nonce,store,reject:()=>fixture.reject()});
+  assert(!gate.isInvalid());
+  publish('endpoint',endpoint); // original readiness barrier; both servers and key cleanup complete
+  const deadline=setTimeout(()=>process.exit(1),360000);
+  while(!fs.existsSync(join(root,'finish'))&&!gate.isInvalid())await new Promise(resolve=>setTimeout(resolve,100));
+  await Promise.all([server,control].map(s=>new Promise((resolve,reject)=>{s.close(err=>err?reject(err):resolve());s.closeAllConnections();})));
+  assert(!gate.isInvalid()&&!controlBusy&&controlCount===6&&tcpCount===6&&tlsCount===6);
+  const finalPath=join(root,'final-evidence');
+  const fd=fs.openSync(finalPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  let final;
+  try {
+    const st=fs.fstatSync(fd);
+    assert(st.isFile()&&st.nlink===1&&st.size>0&&st.size<=1024&&(st.mode&0o777)===0o600);
+    final=fs.readFileSync(fd);assert.equal(final.length,st.size);
+  } finally {fs.closeSync(fd);}
+  gate.verifyFinal(final);fixture.verify();assert(store.integrity());
   clearTimeout(deadline);
   console.log('Loopback receiver verified one catalog and one exact chosen-model request.');
+  console.log('Native XCTest signed receipt transcript verified (post-click markers only).');
 }
 
 async function selfTest() {
@@ -111,6 +176,7 @@ async function selfTest() {
     console.log('PASS receiver '+mode);
   }
 }
-(process.argv[2]==='--self-test'?selfTest():main(process.argv[2])).catch(()=>{
+if(require.main===module)(process.argv[2]==='--self-test'?selfTest():main(process.argv[2])).catch(()=>{
   console.error('Loopback receiver failed.'); process.exit(1);
 });
+module.exports={receiver};

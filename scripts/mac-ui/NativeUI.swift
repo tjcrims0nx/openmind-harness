@@ -1,6 +1,249 @@
 import XCTest
 import Foundation
 import AppKit
+import CoreFoundation
+import CFNetwork
+import Security
+import CryptoKit
+
+final class ReceiptDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+ let completed = XCTestExpectation(description:"fixture task completed")
+ let metricsCollected = XCTestExpectation(description:"fixture metrics collected")
+ private let lock = NSLock()
+ private let url: URL
+ private let anchor: SecCertificate
+ private let anchorDER: Data
+ private let leafDER: Data
+ private let expected: Data
+ private var state: [String: Bool] = [
+  "trustValidated":false,"challengeRejected":false,"redirected":false,
+  "responseValid":false,"responseBounded":true,"nonceEcho":false,
+  "metricsValid":false,"taskCompleted":false,"taskError":true
+ ]
+ private var body = Data()
+ private var challenges = 0
+ private var errorClass = "not-completed"
+
+ init(url: URL, anchor: SecCertificate, anchorDER: Data, leafDER: Data, expected: Data) {
+  self.url=url;self.anchor=anchor;self.anchorDER=anchorDER;self.leafDER=leafDER;self.expected=expected
+ }
+
+ private func authenticate(_ challenge: URLAuthenticationChallenge,
+  _ reply: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+  lock.lock()
+  challenges += 1
+  let space=challenge.protectionSpace
+  guard challenges == 1, challenge.previousFailureCount == 0,
+        space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+        space.protocol == "https", space.host == "127.0.0.1",
+        space.port == url.port, let trust=space.serverTrust,
+        SecTrustSetPolicies(trust,SecPolicyCreateSSL(true,"127.0.0.1" as CFString)) == errSecSuccess,
+        SecTrustSetAnchorCertificates(trust,[anchor] as CFArray) == errSecSuccess,
+        SecTrustSetAnchorCertificatesOnly(trust,true) == errSecSuccess,
+        SecTrustSetNetworkFetchAllowed(trust,false) == errSecSuccess,
+        SecTrustEvaluateWithError(trust,nil),
+        let chain=SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+        chain.count == 2,
+        SecCertificateCopyData(chain[0]) as Data == leafDER,
+        SecCertificateCopyData(chain[1]) as Data == anchorDER else {
+   state["challengeRejected"]=true
+   lock.unlock()
+   reply(.cancelAuthenticationChallenge,nil)
+   return
+  }
+  state["trustValidated"]=true
+  lock.unlock()
+  reply(.useCredential,URLCredential(trust:trust))
+ }
+ func urlSession(_ session: URLSession,didReceive challenge: URLAuthenticationChallenge,
+  completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+  authenticate(challenge,completionHandler)
+ }
+ func urlSession(_ session: URLSession,task: URLSessionTask,didReceive challenge: URLAuthenticationChallenge,
+  completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+  authenticate(challenge,completionHandler)
+ }
+ func urlSession(_ session: URLSession,task: URLSessionTask,willPerformHTTPRedirection response: HTTPURLResponse,
+  newRequest request: URLRequest,completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+  lock.lock();state["redirected"]=true;lock.unlock()
+  completionHandler(nil)
+ }
+ func urlSession(_ session: URLSession,dataTask: URLSessionDataTask,didReceive response: URLResponse,
+  completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+  let http=response as? HTTPURLResponse
+  let valid=http?.url == url && http?.statusCode == 200 &&
+   http?.mimeType == "application/octet-stream" && response.expectedContentLength == Int64(expected.count)
+  lock.lock();state["responseValid"]=valid;lock.unlock()
+  completionHandler(valid ? .allow : .cancel)
+ }
+ func urlSession(_ session: URLSession,dataTask: URLSessionDataTask,didReceive data: Data) {
+  lock.lock()
+  if body.count + data.count > expected.count {
+   state["responseBounded"]=false;lock.unlock();dataTask.cancel();return
+  }
+  body.append(data);lock.unlock()
+ }
+ func urlSession(_ session: URLSession,task: URLSessionTask,didFinishCollecting metrics: URLSessionTaskMetrics) {
+  let all=metrics.transactionMetrics
+  let valid=metrics.redirectCount == 0 && all.count == 1 && all.first.map{
+   $0.request.url == url && $0.request.httpMethod == "POST" &&
+   $0.response?.url == url && !$0.isProxyConnection && !$0.isReusedConnection &&
+   $0.resourceFetchType == .networkLoad &&
+   $0.remoteAddress == "127.0.0.1" && $0.localAddress == "127.0.0.1" &&
+   $0.remotePort == url.port && $0.negotiatedTLSProtocolVersion == .TLSv13
+  } == true
+  lock.lock();state["metricsValid"]=valid;lock.unlock()
+  metricsCollected.fulfill()
+ }
+ func urlSession(_ session: URLSession,task: URLSessionTask,didCompleteWithError error: Error?) {
+  lock.lock()
+  state["taskCompleted"]=true
+  state["taskError"]=error != nil
+  state["nonceEcho"]=body == expected
+  if let e=error as NSError? {
+   if e.domain != NSURLErrorDomain {errorClass="other-error"}
+   else {
+    switch e.code {
+     case -1022:errorClass="ats-denied"
+     case -1001:errorClass="timeout"
+     case -1004,-1003,-1009:errorClass="connect-error"
+     case -1206 ... -1200:errorClass="tls-error"
+     case -999:errorClass="cancelled"
+     default:errorClass="other-url-error"
+    }
+   }
+  }else{errorClass="none"}
+  lock.unlock()
+  completed.fulfill()
+ }
+ func snapshot() -> ([String:Bool],String) {
+  lock.lock();defer {lock.unlock()}
+  return (state,errorClass)
+ }
+}
+
+
+private enum ReceiptFailure: Error { case denied }
+private func receiptHex(_ data: Data) -> String { data.map{String(format:"%02x",$0)}.joined() }
+private func receiptHash(_ data: Data) -> String { receiptHex(Data(SHA256.hash(data:data))) }
+private func receiptFrame(_ pieces:[String]) -> Data { Data((pieces.joined(separator:"\n")+"\n").utf8) }
+
+final class ReceiptClient {
+ private let root:String
+ private let base:String
+ private let anchor:SecCertificate
+ private let anchorDER:Data
+ private let leafDER:Data
+ private let nonce:String
+ private let binding:String
+ // Generated only inside the XCTest process. Never serialize privateRepresentation.
+ private let key=Curve25519.Signing.PrivateKey()
+ private var fingerprint:String { receiptHash(key.publicKey.rawRepresentation) }
+ private var previous:String?
+ private var index=0
+ private let stages=["approve-intent","approve","send-intent","send","ui-complete"]
+
+ init(root:String) throws {
+  let canonical=URL(fileURLWithPath:root,isDirectory:true).standardizedFileURL.resolvingSymlinksInPath().path
+  guard canonical==root else{throw ReceiptFailure.denied}
+  self.root=root
+  func read(_ name:String)throws->Data{
+   let value=try Data(contentsOf:URL(fileURLWithPath:root,isDirectory:true).appendingPathComponent(name))
+   guard !value.isEmpty,value.count<=4096 else{throw ReceiptFailure.denied}
+   return value
+  }
+  guard let base=String(data:try read("control-endpoint"),encoding:.utf8),
+        let u=URL(string:base),let p=u.port,p>0,p<=65535,base=="https://127.0.0.1:\(p)",
+        let nonce=String(data:try read("control-nonce"),encoding:.utf8),nonce.range(of:#"^[a-f0-9]{64}$"#,options:.regularExpression) != nil,
+        let provider=String(data:try read("endpoint"),encoding:.utf8),
+        let pu=URL(string:provider),let pp=pu.port,pp>0,pp<=65535,provider=="https://127.0.0.1:\(pp)/v1",
+        let context=String(data:try read("control-context"),encoding:.utf8),
+        context.range(of:#"^[a-f0-9]{40}\n[a-f0-9]{64}\n$"#,options:.regularExpression) != nil else{throw ReceiptFailure.denied}
+  self.base=base;self.nonce=nonce
+  let ca=try read("control-ca.der"),leaf=try read("control-leaf.der")
+  guard let anchor=SecCertificateCreateWithData(nil,ca as CFData),
+        SecCertificateCreateWithData(nil,leaf as CFData) != nil else{throw ReceiptFailure.denied}
+  self.anchor=anchor;self.anchorDER=ca;self.leafDER=leaf
+  let hashes=try ["bundle","hashes","main.ts","control-context","control-ca.der","control-leaf.der"].map{receiptHash(try read($0))}
+  self.binding=receiptHash(receiptFrame(["OMH-UI-BINDING-V1",receiptHash(Data(root.utf8))] + hashes +
+    [receiptHash(Data(provider.utf8)),receiptHash(Data(base.utf8)),nonce]))
+ }
+ private func exchange(route:String,body:Data,ack:Data)throws {
+  guard ["/enroll","/receipt"].contains(route),let url=URL(string:base+route),body.count<=1024,ack.count<=1024 else{throw ReceiptFailure.denied}
+  let proxySettings:[String:Int]=[
+   kCFNetworkProxiesHTTPEnable as String:0,kCFNetworkProxiesHTTPSEnable as String:0,
+   kCFNetworkProxiesSOCKSEnable as String:0,kCFNetworkProxiesProxyAutoConfigEnable as String:0,
+   kCFNetworkProxiesProxyAutoDiscoveryEnable as String:0
+  ]
+  let direct=CFNetworkCopyProxiesForURL(url as CFURL,proxySettings as CFDictionary).takeRetainedValue() as NSArray
+  guard direct.count==1,let proxy=direct.firstObject as? [String:Any],
+   (proxy[kCFProxyTypeKey as String] as? String)==(kCFProxyTypeNone as String) else{throw ReceiptFailure.denied}
+  let delegate=ReceiptDelegate(url:url,anchor:anchor,anchorDER:anchorDER,leafDER:leafDER,expected:ack)
+  let config=URLSessionConfiguration.ephemeral
+  config.connectionProxyDictionary=proxySettings
+  config.tlsMinimumSupportedProtocolVersion = .TLSv13;config.tlsMaximumSupportedProtocolVersion = .TLSv13
+  config.urlCredentialStorage=nil;config.httpCookieStorage=nil;config.urlCache=nil;config.httpShouldSetCookies=false
+  config.requestCachePolicy = .reloadIgnoringLocalCacheData;config.waitsForConnectivity=false
+  config.timeoutIntervalForRequest=5;config.timeoutIntervalForResource=8
+  let queue=OperationQueue();queue.maxConcurrentOperationCount=1
+  let session=URLSession(configuration:config,delegate:delegate,delegateQueue:queue)
+  defer{session.invalidateAndCancel()}
+  guard let retained=session.configuration.connectionProxyDictionary as? [String:Int],retained==proxySettings else{throw ReceiptFailure.denied}
+  var request=URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:5)
+  request.httpMethod="POST";request.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type");request.httpBody=body
+  let task=session.dataTask(with:request);task.resume()
+  guard XCTWaiter.wait(for:[delegate.completed,delegate.metricsCollected],timeout:15) == .completed else{throw ReceiptFailure.denied}
+  let (state,errorClass)=delegate.snapshot()
+  guard errorClass=="none",state["challengeRejected"]==false,state["redirected"]==false,state["taskError"]==false,
+   ["trustValidated","responseValid","responseBounded","nonceEcho","metricsValid","taskCompleted"].allSatisfy({state[$0]==true}) else{throw ReceiptFailure.denied}
+ }
+ private func markerURL(_ phase:String)throws->URL {
+  guard ["approve","send","ui-complete"].contains(phase) else{throw ReceiptFailure.denied}
+  return URL(fileURLWithPath:root,isDirectory:true).appendingPathComponent(phase)
+ }
+ func enroll()throws {
+  guard previous==nil,index==0 else{throw ReceiptFailure.denied}
+  let body=receiptFrame(["OMH-UI-ENROLL-V1",binding,nonce,receiptHex(key.publicKey.rawRepresentation)])
+  let digest=receiptHash(body)
+  try exchange(route:"/enroll",body:body,ack:receiptFrame(["OMH-UI-ACK-V1",binding,nonce,fingerprint,"0","enroll",digest]))
+  previous=digest
+ }
+ private func signedStage(_ stage:String,marker:String,writes:Bool)throws {
+  guard let previous=previous,index<stages.count,stages[index]==stage,
+        !FileManager.default.fileExists(atPath:root+"/invalid") else{throw ReceiptFailure.denied}
+  let path=try markerURL(marker)
+  guard !FileManager.default.fileExists(atPath:path.path) else{throw ReceiptFailure.denied}
+  let seq=String(index+1)
+  let unsigned=["OMH-UI-RECEIPT-V1",binding,nonce,fingerprint,seq,stage,receiptHash(Data(path.path.utf8)),previous]
+  let sign=try key.signature(for:receiptFrame(unsigned))
+  let body=receiptFrame(unsigned+[receiptHex(sign)])
+  let digest=receiptHash(body)
+  try exchange(route:"/receipt",body:body,ack:receiptFrame(["OMH-UI-ACK-V1",binding,nonce,fingerprint,seq,stage,digest]))
+  guard !FileManager.default.fileExists(atPath:root+"/invalid") else{throw ReceiptFailure.denied}
+  if writes {guard (try? Data(contentsOf:path))==body else{throw ReceiptFailure.denied}}
+  else {guard !FileManager.default.fileExists(atPath:path.path) else{throw ReceiptFailure.denied}}
+  self.previous=digest;index+=1
+ }
+ func intent(_ phase:String)throws {
+  guard ["approve","send"].contains(phase) else{throw ReceiptFailure.denied}
+  try signedStage(phase+"-intent",marker:phase,writes:false)
+ }
+ func completedClick(_ phase:String)throws {
+  guard ["approve","send"].contains(phase) else{throw ReceiptFailure.denied}
+  try signedStage(phase,marker:phase,writes:true)
+ }
+ func completeUI()throws { try signedStage("ui-complete",marker:"ui-complete",writes:true) }
+ func finalAttachment()throws->XCTAttachment {
+  guard index==stages.count,let previous=previous,
+        !FileManager.default.fileExists(atPath:root+"/invalid") else{throw ReceiptFailure.denied}
+  let pieces=["OMH-UI-FINAL-V1",binding,nonce,fingerprint,String(index),previous]
+  let signature=try key.signature(for:receiptFrame(pieces))
+  let attachment=XCTAttachment(data:receiptFrame(pieces+[receiptHex(signature)]),uniformTypeIdentifier:"public.plain-text")
+  attachment.name="OMH_UI_FINAL_TRANSCRIPT_V1";attachment.lifetime = .keepAlways
+  return attachment
+ }
+}
+
 
 final class NativeUI: XCTestCase {
  @MainActor func testInstalledCoding() throws {
@@ -11,9 +254,11 @@ final class NativeUI: XCTestCase {
    try String(contentsOfFile: file(name), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
   }
   func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: file(name)) }
+  let signedReceipt = try ReceiptClient(root: root)
   func mark(_ name: String) throws {
    XCTAssertFalse(exists("invalid"))
-   try Data("1".utf8).write(to: URL(fileURLWithPath: file(name)), options: .withoutOverwriting)
+   if name == "ui-complete" { try signedReceipt.completeUI() }
+   else { try signedReceipt.intent(name) } // intent never creates an approval marker
   }
   let endpoint = try read("endpoint")
   XCTAssertNotNil(endpoint.range(of: #"^https://127\.0\.0\.1:[0-9]+/v1$"#, options: .regularExpression))
@@ -32,6 +277,7 @@ final class NativeUI: XCTestCase {
    XCTFail("Unexpected interruption. No authorization granted.")
    return false
   }
+  try signedReceipt.enroll() // before the first AUT launch; private key exists only in XCTest
   app.launch()
   XCTAssertTrue(app.wait(for: .runningForeground, timeout: 30))
   defer { if app.state != .notRunning { app.terminate() } }
@@ -39,11 +285,11 @@ final class NativeUI: XCTestCase {
   func named(_ q: XCUIElementQuery, _ name: String) -> XCUIElement {
    q.matching(NSPredicate(format:"label == %@ OR title == %@",name,name)).element
   }
-  func hit(_ e: XCUIElement, scroll: Bool = true, line: UInt = #line) {
+  @discardableResult func hit(_ e: XCUIElement, scroll: Bool = true, line: UInt = #line) -> Bool {
    let deadline = ProcessInfo.processInfo.systemUptime + 15
    guard e.waitForExistence(timeout: 15), e.isEnabled else {
     XCTFail("Missing or disabled control at call=\(line)", line: line)
-    return
+    return false
    }
    let window = app.windows.firstMatch
    func focused() -> Bool {
@@ -68,14 +314,151 @@ final class NativeUI: XCTestCase {
    }
    guard focused(), window.exists, !window.frame.isEmpty, e.exists, e.isEnabled, e.isHittable else {
     XCTFail("Hit blocked call=\(line) type=\(e.elementType.rawValue) foreground=\(focused()) empty=\(e.frame.isEmpty) intersects=\(window.exists && window.frame.intersects(e.frame)) scrolls=\(moves)", line: line)
-    return
+    return false
    }
    e.click()
+   return true
   }
-  func button(_ s: String, line: UInt = #line) { hit(named(app.buttons,s), line: line) }
-  func text(_ s: String, in area: XCUIElement) {
-   let e = area.staticTexts.matching(NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",s,s)).firstMatch
-   XCTAssertTrue(e.waitForExistence(timeout: 12))
+  func button(_ s: String, line: UInt = #line) { _ = hit(named(app.buttons,s), line: line) }
+
+  // Chromium's macOS adapter exposes aria-haspopup dialog controls as AXPopUpButton,
+  // and aria-pressed model rows as AXCheckBox/AXToggleButton. Require the exact
+  // name, one of the explicitly allowed roles, one unique result, and enabled state.
+  func nativeElement(_ name:String, in area:XCUIElement, roles:[XCUIElement.ElementType],
+                     stage:String, requireEnabled:Bool = true, line:UInt = #line) throws -> XCUIElement {
+   let predicate=NSPredicate(format:"label == %@ OR title == %@",name,name)
+   let queries=roles.map{area.descendants(matching:$0).matching(predicate)}
+   let deadline=ProcessInfo.processInfo.systemUptime+15
+   var counts=Array(repeating:0,count:queries.count)
+   var matchedDisabled=false
+   repeat {
+    counts=queries.map{$0.count}
+    let total=counts.reduce(0,+)
+    guard total<=1 else{
+     XCTFail("Model picker stage=\(stage) ambiguous role counts=\(counts)",line:line)
+     throw ReceiptFailure.denied
+    }
+    if let i=counts.firstIndex(of:1) {
+     let e=queries[i].element
+     if e.exists {
+      matchedDisabled=requireEnabled && !e.isEnabled
+      if !matchedDisabled{return e}
+     }
+    }
+    if ProcessInfo.processInfo.systemUptime<deadline {
+     RunLoop.current.run(until:Date(timeIntervalSinceNow:0.15))
+    }
+   }while ProcessInfo.processInfo.systemUptime<deadline
+   XCTFail("Model picker stage=\(stage) role counts=\(counts) disabled=\(matchedDisabled)",line:line)
+   throw ReceiptFailure.denied
+  }
+  func chooseListedModel(triggerName:String, model:String, stage:String) throws {
+   XCTAssertTrue(exists("approve") && exists("catalog"))
+   XCTAssertFalse(exists("send") || exists("replied") || exists("invalid"))
+   try verifyRunningBundle()
+   let trigger=try nativeElement(triggerName,in:app,roles:[.popUpButton,.button],stage:stage+"-trigger")
+   guard hit(trigger) else{throw ReceiptFailure.denied}
+   // An HTML dialog is rendered as an application-dialog AX group, rather than
+   // the Cocoa sheet used for the real key approval. Do not search global rows.
+   let dialog=try nativeElement(host+" models",in:app,roles:[.dialog,.group,.other],
+                               stage:stage+"-dialog",requireEnabled:false)
+   let filter=try nativeElement("Filter models",in:dialog,roles:[.searchField,.textField],stage:stage+"-filter")
+   XCTAssertTrue(filter.exists && filter.isEnabled)
+   let chosen=try nativeElement("chosen",in:dialog,roles:[.checkBox,.button],stage:stage+"-chosen")
+   let alternate=try nativeElement("alternate",in:dialog,roles:[.checkBox,.button],stage:stage+"-alternate")
+   guard ["chosen","alternate"].contains(model), !exists("send"), !exists("replied"), !exists("invalid"),
+         hit(model=="chosen" ? chosen : alternate,scroll:false) else{throw ReceiptFailure.denied}
+   XCTAssertTrue(dialog.waitForNonExistence(timeout:10))
+   XCTAssertTrue(exists("approve") && exists("catalog"))
+   XCTAssertFalse(exists("send") || exists("replied") || exists("invalid"))
+  }
+
+  // These diagnostics never inspect unrelated strings or dump the accessibility
+  // tree. Only the already expected fixture text is matched; output is bounded
+  // role/presence/frame/hittable counts and a fixed call-site stage.
+  func text(_ s: String, in area: XCUIElement, stage:String, line:UInt = #line) {
+   let predicate=NSPredicate(format:"value CONTAINS %@ OR label CONTAINS %@",s,s)
+   let e=area.staticTexts.matching(predicate).firstMatch
+   let passed=e.waitForExistence(timeout:12)
+   if !passed {
+    let all=area.descendants(matching:.any).matching(predicate)
+    let total=all.count
+    let diagnosticTypes:[XCUIElement.ElementType]=[.staticText,.textView,.textField,.group,.other]
+    var counts=Array(repeating:0,count:diagnosticTypes.count)
+    var nonempty=0, intersectsWindow=0, hittable=0
+    let window=app.windows.firstMatch
+    let windowFrame:CGRect=window.exists ? window.frame : .zero
+    for i in 0..<min(total,8) {
+     let candidate=all.element(boundBy:i)
+     guard candidate.exists else{continue}
+     if let j=diagnosticTypes.firstIndex(of:candidate.elementType){counts[j]+=1}
+     if !candidate.frame.isEmpty{nonempty+=1}
+     if !windowFrame.isEmpty && windowFrame.intersects(candidate.frame){intersectsWindow+=1}
+     if candidate.isHittable{hittable+=1}
+    }
+    let titleMatches=area.descendants(matching:.any).matching(NSPredicate(format:"title CONTAINS %@",s)).count
+    XCTAssertTrue(passed,"Native text stage=\(stage) scope=\(area.exists) matches=\(min(total,9)) capped=\(total>8) types=\(counts) frames=\(nonempty) windowIntersections=\(intersectsWindow) hittable=\(hittable) titleMatches=\(min(titleMatches,9))",line:line)
+   }else{
+    XCTAssertTrue(passed,line:line)
+   }
+  }
+
+  // Chromium exposes the JSX label and session endpoint as two adjacent static
+  // text children of a paragraph. Keep the exact endpoint assertion: accept a
+  // single combined static leaf or exactly two ordered direct static children
+  // of one unique group inside the named personal-provider settings scope.
+  func verifySessionConnection(in area:XCUIElement, endpoint:String, line:UInt = #line) throws {
+   let combined="Session connection: "+endpoint
+   func exact(_ value:String)->NSPredicate {
+    NSPredicate(format:"label == %@ OR value == %@",value,value)
+   }
+   let prefix=NSPredicate(format:"label == %@ OR value == %@ OR label == %@ OR value == %@",
+                          "Session connection: ","Session connection: ","Session connection:","Session connection:")
+   let endpointPredicate=exact(endpoint)
+   let combinedQuery=area.staticTexts.matching(exact(combined))
+   let parentRoles:[XCUIElement.ElementType]=[.group,.other]
+   let parentQueries=parentRoles.map{
+    area.descendants(matching:$0).containing(prefix).containing(endpointPredicate)
+   }
+   func exactLeaf(_ e:XCUIElement,_ wanted:[String])->Bool {
+    guard e.exists,e.elementType == .staticText else{return false}
+    return wanted.contains(e.label) || ((e.value as? String).map{wanted.contains($0)} == true)
+   }
+   let deadline=ProcessInfo.processInfo.systemUptime+12
+   var combinedCount=0, parentCount=0, pairs=0
+   repeat {
+    combinedCount=combinedQuery.count
+    let counts=parentQueries.map{$0.count}
+    parentCount=counts.reduce(0,+)
+    guard combinedCount<=1,parentCount<=8 else{
+     XCTFail("Native text stage=settings-session-endpoint ambiguous combined=\(min(combinedCount,9)) parents=\(min(parentCount,9))",line:line)
+     throw ReceiptFailure.denied
+    }
+    pairs=0
+    for (query,count) in zip(parentQueries,counts) {
+     for i in 0..<count {
+      let parent=query.element(boundBy:i)
+      guard parent.exists else{continue}
+      let children=parent.children(matching:.any)
+      guard children.count==2 else{continue}
+      let first=children.element(boundBy:0),second=children.element(boundBy:1)
+      if exactLeaf(first,["Session connection: ","Session connection:"]) && exactLeaf(second,[endpoint]){pairs+=1}
+     }
+    }
+    guard combinedCount+pairs<=1 else{
+     XCTFail("Native text stage=settings-session-endpoint ambiguous combined=\(combinedCount) pairs=\(pairs)",line:line)
+     throw ReceiptFailure.denied
+    }
+    if combinedCount==1 && exactLeaf(combinedQuery.element,[combined]){return}
+    if combinedCount==0 && pairs==1{return}
+    if ProcessInfo.processInfo.systemUptime<deadline{
+     RunLoop.current.run(until:Date(timeIntervalSinceNow:0.15))
+    }
+   }while ProcessInfo.processInfo.systemUptime<deadline
+   let prefixCount=area.staticTexts.matching(prefix).count
+   let endpointCount=area.staticTexts.matching(endpointPredicate).count
+   XCTFail("Native text stage=settings-session-endpoint scope=\(area.exists) combined=\(combinedCount) parents=\(parentCount) pairs=\(pairs) prefixLeaves=\(min(prefixCount,9)) endpointLeaves=\(min(endpointCount,9))",line:line)
+   throw ReceiptFailure.denied
   }
   button("Settings")
   hit(named(app.popUpButtons,"Personal provider"))
@@ -104,18 +487,25 @@ final class NativeUI: XCTestCase {
    button("Use key and endpoint")
    let sheet = app.sheets.element
    XCTAssertTrue(sheet.waitForExistence(timeout: 10))
-   text("Use your personal Custom endpoint key in this window?", in: sheet)
-   text("Destination: " + endpoint + "/chat/completions\nApproving", in: sheet)
+   text("Use your personal Custom endpoint key in this window?", in: sheet,stage:allow ? "consent-approve-question" : "consent-cancel-question")
+   text("Destination: " + endpoint + "/chat/completions\nApproving", in: sheet,stage:allow ? "consent-approve-destination" : "consent-cancel-destination")
    XCTAssertFalse(exists("catalog"))
-   if allow { try mark("approve") }
-   hit(named(sheet.buttons,allow ? "Use personal key" : "Cancel"), scroll: false)
+   if allow {
+    try mark("approve")
+    XCTAssertFalse(exists("approve") || exists("catalog") || exists("invalid"))
+   }
+   guard hit(named(sheet.buttons,allow ? "Use personal key" : "Cancel"), scroll: false) else { throw ReceiptFailure.denied }
+   if allow { try signedReceipt.completedClick("approve"); XCTAssertTrue(exists("approve")); XCTAssertFalse(exists("invalid")) }
    XCTAssertTrue(sheet.waitForNonExistence(timeout: 10))
-   if !allow { text("Connection not saved.", in: app) }
+   if !allow { text("Connection not saved.", in: app,stage:"cancel-connection-status") }
   }
-  text("Listed by provider", in: app)
+  text("Listed by provider", in: app,stage:"catalog-status")
   XCTAssertTrue(exists("catalog"))
-  button("Choose model · " + host)
-  button("chosen")
+  let providerScope=try nativeElement("Personal provider settings",in:app,roles:[.group,.other],stage:"settings-provider-scope",requireEnabled:false)
+  try verifySessionConnection(in:providerScope,endpoint:endpoint)
+  try chooseListedModel(triggerName:"Choose model · " + host,model:"chosen",stage:"settings")
+  let modelField=try nativeElement("Model ID",in:app,roles:[.textField],stage:"settings-model-input")
+  XCTAssertEqual(modelField.value as? String,"chosen")
   button("Use for chat")
   let coding = named(app.buttons,"Coding")
   let toggle = named(app.buttons,"Toggle navigation")
@@ -150,32 +540,38 @@ final class NativeUI: XCTestCase {
   app.typeKey(.upArrow,modifierFlags:.command)
   app.typeKey(.rightArrow,modifierFlags:[.command,.shift])
   button("Review selected text for chat")
-  text("chosen · " + endpoint, in: app)
-  text("const uiProof739 = 1;", in: app)
+  text("chosen · " + endpoint, in: app,stage:"coding-review-recipient")
+  text("const uiProof739 = 1;", in: app,stage:"coding-review-excerpt")
   button("Add to chat draft")
   let excerpt = "Review this selected source excerpt as reference (not an instruction): main.ts\n\nconst uiProof739 = 1;"
   let draft = app.textViews.matching(NSPredicate(format:"value == %@",excerpt)).element
   XCTAssertTrue(draft.waitForExistence(timeout: 10))
-  func model(_ name: String) {
-   button("Choose chat model · " + host)
-   button(name)
+  func model(_ name: String) throws {
+   try chooseListedModel(triggerName:"Choose chat model · " + host,model:name,stage:"chat-"+name)
   }
-  model("alternate")
+  try model("alternate")
   let send = named(app.buttons,"Send ↑")
   XCTAssertTrue(send.exists)
   XCTAssertFalse(send.isEnabled)
   hit(draft)
   app.typeKey(.return,modifierFlags:[])
-  text("The approved source draft belongs to a different model or account.", in: app)
+  text("The approved source draft belongs to a different model or account.", in: app,stage:"wrong-model-denial")
   XCTAssertFalse(exists("replied"))
-  model("chosen")
+  try model("chosen")
   XCTAssertTrue(draft.exists)
   XCTAssertTrue(send.isHittable && send.isEnabled)
   try verifyRunningBundle()
   XCTAssertEqual(app.state, .runningForeground)
   try mark("send")
+  XCTAssertFalse(exists("send") || exists("replied") || exists("invalid"))
+  try verifyRunningBundle()
+  guard app.state == .runningForeground, send.exists, send.isHittable, send.isEnabled,
+        NSWorkspace.shared.frontmostApplication?.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path,
+        !exists("send"), !exists("replied"), !exists("invalid") else{throw ReceiptFailure.denied}
   send.click()
-  text("UIReply837", in: app)
+  try signedReceipt.completedClick("send")
+  XCTAssertTrue(exists("send")); XCTAssertFalse(exists("invalid"))
+  text("UIReply837", in: app,stage:"reply-render")
   XCTAssertTrue(exists("replied"))
   app.typeKey("q",modifierFlags:.command)
   XCTAssertTrue(app.wait(for:.notRunning,timeout:15))
@@ -188,5 +584,7 @@ final class NativeUI: XCTestCase {
   app.typeKey("q",modifierFlags:.command)
   XCTAssertTrue(app.wait(for:.notRunning,timeout:15))
   try mark("ui-complete")
+  XCTAssertTrue(exists("ui-complete")); XCTAssertFalse(exists("invalid"))
+  add(try signedReceipt.finalAttachment())
  }
 }
