@@ -9,12 +9,12 @@ name: Review-only installed desktop Lab (linux, no artifacts)
 permissions:
   contents: read
 concurrency:
-  group: omh-lab-native-linux-20270102
+  group: omh-lab-native-linux-alerts-20270102
   cancel-in-progress: false
 jobs:
   native:
     name: Installed native linux and read-only Lab
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-desktop-native-linux-20270102' && github.run_attempt == '1' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-desktop-native-linux-alerts-20270102' && github.run_attempt == '1' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     defaults:
@@ -28,8 +28,8 @@ jobs:
         test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
         test "$GITHUB_EVENT_NAME" = workflow_dispatch
         test "$GITHUB_RUN_ATTEMPT" = 1
-        test "$GITHUB_REF" = refs/heads/review/lab-desktop-native-linux-20270102
-        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-desktop-native-linux-20270102'
+        test "$GITHUB_REF" = refs/heads/review/lab-desktop-native-linux-alerts-20270102
+        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-desktop-native-linux-alerts-20270102'
         [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
         test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
         test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
@@ -50,11 +50,11 @@ jobs:
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT e3e69d5c16a6f0ec5338d3480157538744fb98dd"
-        test "$(git rev-parse 'HEAD^{tree}')" != 110afd404446499b85285c8c7c724d7ff040fdac
-        test "$(git rev-parse 'HEAD^1^{tree}')" = 818be71859b78f174e59cc205453cd790fb19afc
-        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
-        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
+        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT 93693800cd55682982db4a6086c944ac1ef6c2ff"
+        test "$(git rev-parse 'HEAD^{tree}')" != fada5b0642e727349358f490c72e5d77e44f82e9
+        test "$(git rev-parse 'HEAD^1^{tree}')" = 8314b7e979f3e10ad40d454e06df1ff1b697ceb3
+        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 3e6417626df331ccc3e784f25253c136fb0d5662
+        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 3e6417626df331ccc3e784f25253c136fb0d5662
         # Replace only this review workflow in a disposable index. The historical
         # blob is known from the approved platform parent; all other paths/modes
         # must match the exact reviewed source tree (no self-referential commit pin).
@@ -66,12 +66,12 @@ jobs:
           export GIT_INDEX_FILE="$tmp/index"
         fi
         git read-tree HEAD
-        git update-index --cacheinfo 100644,56bff0ab15d82439b50e2aaa0a7691ad6e4d158f,.github/workflows/desktop-packages.yml
-        test "$(git write-tree)" = 110afd404446499b85285c8c7c724d7ff040fdac
+        git update-index --cacheinfo 100644,3e6417626df331ccc3e784f25253c136fb0d5662,.github/workflows/desktop-packages.yml
+        test "$(git write-tree)" = fada5b0642e727349358f490c72e5d77e44f82e9
         unset GIT_INDEX_FILE
         git diff --name-only HEAD^ HEAD
         test -z "$(git status --porcelain --untracked-files=no)"
-        printf 'Verified approved linux source tree: %s\n' 110afd404446499b85285c8c7c724d7ff040fdac
+        printf 'Verified approved linux source tree: %s\n' fada5b0642e727349358f490c72e5d77e44f82e9
         git rev-parse 'HEAD^{tree}'
       env:
         EXPECTED_COMMIT: ${{ inputs.expected_commit }}

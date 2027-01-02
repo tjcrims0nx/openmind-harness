@@ -1,5 +1,6 @@
 """Actual renderer, strictly synthetic HTTP fixture; never opens a real evidence DB."""
 import os
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright, expect
@@ -54,9 +55,20 @@ def run(browser,width,height,native):
         expect(dialog.locator('#runtime-admin-token')).to_have_value('')
         if token is None: dialog.get_by_role('button',name='Cancel',exact=True).click()
         else: dialog.locator('#runtime-admin-token').fill(token);dialog.get_by_role('button',name='Confirm action',exact=True).click()
-    consent(None);assert not requests;expect(matched).to_have_count(0)
-    consent('fixture-wrong');expect(page.get_by_role('alert')).to_contain_text('Read-only evidence request unavailable');expect(matched).to_have_count(0);assert len(requests)==1;private()
+    # The fixture deliberately reports a separate bridge registration error.
+    # Scope both alerts by their exact public text and preserve both checks.
+    main_alerts=page.get_by_role('main').get_by_role('alert')
+    bridge_alert=panel.get_by_role('alert').filter(has_text=re.compile(r'^Bridge reported an error\. Check local registration\.$'))
+    denial_alert=main_alerts.filter(has_text=re.compile(r'^Read-only evidence request unavailable\. Check registration and authorization\.$'))
+    expect(bridge_alert).to_be_visible();expect(denial_alert).to_have_count(0);expect(main_alerts).to_have_count(1);private()
+    consent(None);assert not requests;expect(matched).to_have_count(0);expect(denial_alert).to_have_count(0);expect(bridge_alert).to_be_visible()
+    with page.expect_response(lambda response: response.url==BASE+'/api/plugins/omjb/call' and response.request.method=='POST') as denied_response:
+        consent('fixture-wrong')
+    assert denied_response.value.status==403
+    expect(denial_alert).to_be_visible();expect(bridge_alert).to_be_visible();expect(main_alerts).to_have_count(2)
+    expect(matched).to_have_count(0);assert len(requests)==1;private()
     consent('fixture-admin');expect(matched).to_be_visible();expect(matched.get_by_text('Producer-reported · unverified',exact=True)).to_be_visible()
+    expect(denial_alert).to_have_count(0);expect(bridge_alert).to_be_visible();expect(main_alerts).to_have_count(1)
     expect(matched.get_by_text('not independently verified findings',exact=False)).to_be_visible()
     assert matched.get_by_role('listitem').count()==6
     for label,count in [('Reported reviews',12),('Factual consistency needs review',2),('Blocked reviews',3),('Incomplete or error',1),('Control checks need review',2),('Other reviewed',4)]:
