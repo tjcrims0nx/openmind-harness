@@ -1,4 +1,4 @@
-name: "Mac receipt diagnostic only (NO native consent gate)"
+name: "Mac pinned TLS fixture qualification only (NO native consent gate)"
 'on':
   workflow_dispatch:
     inputs:
@@ -14,10 +14,10 @@ name: "Mac receipt diagnostic only (NO native consent gate)"
 permissions:
   contents: read
 concurrency:
-  group: omh-mac-receipt-diagnostic-only
+  group: omh-mac-tls-fixture-qualification-only
   cancel-in-progress: false
 jobs:
-  receipt-diagnostic-only:
+  tls-fixture-qualification-only:
     runs-on: macos-15
     timeout-minutes: 8
     steps:
@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: "Verified diagnostic only: no native consent, no artifacts"
+      - name: "Pinned TLS fixture only: no app, consent or artifacts"
         shell: bash
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
@@ -33,12 +33,12 @@ jobs:
           EXPECTED_SCRIPT: ${{ inputs.expected_script_sha256 }}
           OMH_REPOSITORY_PRIVATE: ${{ toJSON(github.event.repository.private) }}
           OMH_RUNNER_KIND: ${{ runner.environment }}
-          OMH_RECEIPT_DIAGNOSTIC_ONLY: '1'
+          OMH_TLS_QUALIFICATION_ONLY: '1'
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
           test "$OMH_REPOSITORY_PRIVATE" = false
-          test "$GITHUB_REF" = refs/heads/review/mac-receipt-diagnostic-20270102
+          test "$GITHUB_REF" = refs/heads/review/mac-pinned-tls-qualification-20270102
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$OMH_RUNNER_KIND" = github-hosted
@@ -47,9 +47,9 @@ jobs:
           [[ "$EXPECTED_SCRIPT" =~ ^[a-f0-9]{64}$ ]]
           test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          test "$(git rev-parse HEAD^)" = 017d5f3ca8d4fe5fd9c23c51c663144ac1e7e9e1
+          test "$(git rev-parse HEAD^)" = a1fd06bc8ba3680b75808078f77aa9daf0d5cec0
           test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
-          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = $'.github/workflows/desktop-packages.yml\nscripts/mac-ui/receipt-diagnostic.sh'
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = $'.github/workflows/desktop-packages.yml\nscripts/mac-ui/tls-fixture-qualification.sh'
           echo "$EXPECTED_WORKFLOW  .github/workflows/desktop-packages.yml" | shasum -a 256 -c - >/dev/null
-          echo "$EXPECTED_SCRIPT  scripts/mac-ui/receipt-diagnostic.sh" | shasum -a 256 -c - >/dev/null
-          bash scripts/mac-ui/receipt-diagnostic.sh
+          echo "$EXPECTED_SCRIPT  scripts/mac-ui/tls-fixture-qualification.sh" | shasum -a 256 -c - >/dev/null
+          bash scripts/mac-ui/tls-fixture-qualification.sh
