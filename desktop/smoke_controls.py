@@ -62,12 +62,12 @@ def exercise_controls(page, evidence, admin_token):
         confirmation.get_by_role("button", name="Cancel", exact=True).click()
         expect(confirmation).to_have_count(0)
     settings_page.get_by_role("button", name="Done", exact=True).click()
-    labels = ["Chat", "Workspace", "Agents", "Tasks", "Memory", "Workflows", "Plugins", "Logs", "Schedules", "Skills"]
+    labels = ["Chat", "Workspace", "Agents", "Tasks", "Memory", "Workflows", "Plugins", "Lab", "Logs", "Schedules", "Skills"]
     expect(nav.get_by_role("button")).to_have_count(len(labels))
     for label in labels[1:]:
         nav.get_by_role("button", name=label, exact=True).click()
         expect(page.get_by_role("heading", name=label, exact=True)).to_be_visible()
-        records = page.get_by_role("region", name=label+" records", exact=True)
+        records = page.get_by_role("region", name="OpenMind Jailbreak Lab evidence dashboard", exact=True) if label == "Lab" else page.get_by_role("region", name=label+" records", exact=True)
         expect(records).to_be_visible()
         with page.expect_response(lambda r: urlsplit(r.url).path == "/api/state") as result:
             page.get_by_role("button", name=re.compile("Refresh")).click()
@@ -101,6 +101,9 @@ def exercise_controls(page, evidence, admin_token):
             expect(plugin.get_by_role("button", name="Enable", exact=True)).to_be_disabled()
             expect(plugin.get_by_role("button", name="Retry connection")).to_be_disabled()
             page.screenshot(path=evidence / "plugins.png")
+        elif label == "Lab":
+            expect(records.get_by_role("button", name="Enable", exact=True)).to_be_disabled()
+            expect(records.get_by_role("button", name="Review status and guard evaluation", exact=True)).to_be_disabled()
         elif label == "Schedules":
             pause = records.get_by_role("button", name="Pause schedule", exact=True)
             pause.click()
@@ -133,5 +136,5 @@ def exercise_controls(page, evidence, admin_token):
     page.set_viewport_size(size)
     expect(message).to_be_visible()
     assert not errors, "Uncaught renderer error during installed controls test"
-    print("Verified ten navigation views, runtime refresh, workspace records, schedule pause/cancel, "
+    print("Verified eleven navigation views, runtime refresh, workspace records, schedule pause/cancel, "
           "settings, connection controls, three chat suggestions, new chat, and compact navigation.")

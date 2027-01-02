@@ -7,8 +7,12 @@ on:
         description: Run only the read-only Lab source/runtime verification; no installers or artifacts
         type: boolean
         default: false
+      lab_native_verify_only:
+        description: Run only Windows/Linux installed Lab verification; no screenshots or artifacts
+        type: boolean
+        default: false
       expected_commit:
-        description: Required full candidate commit SHA for Lab verify-only
+        description: Required full candidate commit SHA for Lab verification
         type: string
         required: false
   push:
@@ -36,7 +40,7 @@ permissions:
   contents: read
 jobs:
   package:
-    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && (github.event_name != 'workflow_dispatch' || !inputs.lab_verify_only) }}
+    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && github.ref != 'refs/heads/review/lab-native-installed-20270101' && (github.event_name != 'workflow_dispatch' || (!inputs.lab_verify_only && !inputs.lab_native_verify_only)) }}
     strategy:
       fail-fast: false
       matrix:
@@ -293,7 +297,7 @@ jobs:
           retention-days: 14
 
   screenshots:
-    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && (github.event_name != 'workflow_dispatch' || !inputs.lab_verify_only) }}
+    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && github.ref != 'refs/heads/review/lab-native-installed-20270101' && (github.event_name != 'workflow_dispatch' || (!inputs.lab_verify_only && !inputs.lab_native_verify_only)) }}
     name: actual Electron desktop screenshots
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -435,3 +439,219 @@ jobs:
             test "$(grep -c "^PASS $transport " "$RUNNER_TEMP/lab-browser.log")" = 2
           done
           printf '%s\n' 'Lab source/local runtime verification passed. No installer or artifact was built/uploaded.' >> "$GITHUB_STEP_SUMMARY"
+  lab-native-installed:
+    name: Installed read-only Lab workspace (${{ matrix.target }}, no artifacts)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-native-installed-20270101' && inputs.lab_native_verify_only && !inputs.lab_verify_only }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux
+            os: ubuntu-24.04
+          - target: win
+            os: windows-2022
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    steps:
+      - name: Require exact review branch and a single manual native attempt
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/review/lab-native-installed-20270101
+          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-native-installed-20270101'
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+          GIT_CONFIG_KEY_1: core.eol
+          GIT_CONFIG_VALUE_1: lf
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Verify exact reviewed sources and installed test driver
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          sha256sum --check --strict <<'APPROVED_LAB_NATIVE_FILES'
+          43ebf53f71439346f66e7091257db2cb359a186ff446c8b602e752d93a6a873c  plugins/omjb-mcp/query.py
+          b45c52e7376f2928ccc7310366f5592e9843714fea0e7ae40091ceb732d78551  plugins/omjb-mcp/server.mjs
+          8eeb0487828b9961f93ec98425dc20f923b5ac19ef05ddaaba8e40d408660195  plugins/omjb-mcp/README.md
+          3e37b0eed52d21c596972ab1caf1b74d4cdc9bf814e69d626589a5ae654d3dd3  modules/omjb-mcp.test.mjs
+          88ef28d120a6944293134f534400146216130d6b2510656a6c8f3eb1d4bab6e4  desktop/bridge-sdk/bridge-integration.test.mjs
+          6e8356ce8d0f2bc76572d1afc220d245fe44ff2638953f312fd34afa572c8f3d  frontend-next/src/App.tsx
+          3411b7bd875723622434bac8d6d1ece8fed31650b787b6e5bb5c55d8f9b6694b  frontend-next/src/RuntimeView.tsx
+          86ff573ba0790ef476558971b6bd05f6abe24c8058b34ccf9a51e9026e728f83  frontend-next/src/evidenceReports.ts
+          9cea69f08813f61452d8ff00c59ae0be8de3ddfdc073db1acb4a50cbe4b909c9  frontend-next/src/styles.css
+          f42911feb33e4d052346ec316e1078a7f78625fe8c48137fe6f0791ccfec8479  frontend-next/scripts/smoke-lab.py
+          6074d1a63f2691c588b00ebc438d5c58a6c4cee2aca692dbff9473220f2a54b8  frontend-next/scripts/smoke-lab-local-runtime.py
+          4dfb1d8292a3a9f2f64c246a0a338a3d77e1f4f7788be8c0385f0c638b9475be  scripts/smoke-installed-lab.mjs
+          e696d33e2e32c492981684016575614644603d29d4a56d49f67ee9de324aa686  desktop/smoke_controls.py
+          APPROVED_LAB_NATIVE_FILES
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build existing desktop source, pinned SDK and frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          python --version
+          node --check scripts/smoke-installed-lab.mjs
+          python -m py_compile desktop/smoke_controls.py
+          npm --prefix desktop install --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk run build
+          node --test desktop/bridge-sdk/bridge-integration.test.mjs
+          npm --prefix frontend-next ci --no-audit --no-fund
+          npm --prefix frontend-next run build
+          (cd desktop && node --test desktop.test.cjs)
+      - name: Build the pinned Windows WASI resources
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & ./scripts/stage-windows-python-wasi.ps1
+          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw 'Windows WASI preparation failed' }
+      - name: Build unsigned native candidate without publishing
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          OMH_EXPECT_WINDOWS_WASI: ${{ matrix.target == 'win' && '1' || '0' }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          test "$TARGET" = linux || test "$TARGET" = win
+          npm --prefix desktop run "dist:$TARGET"
+          node desktop/verify-packages.cjs "$TARGET"
+      - name: Install and exercise the exact Linux DEB, restart, then uninstall
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=("$PWD"/dist/desktop/*-linux-amd64.deb)
+          test "${#packages[@]}" = 1
+          test -f "${packages[0]}"
+          test ! -e /usr/bin/openmind-harness-desktop
+          test ! -L /usr/bin/openmind-harness-desktop
+          if dpkg-query -s openmind-harness-desktop >/dev/null 2>&1; then
+            echo 'Unexpected existing OpenMind installation' >&2
+            exit 1
+          fi
+          cleanup() {
+            local rc=$?
+            trap - EXIT
+            if dpkg-query -s openmind-harness-desktop >/dev/null 2>&1; then
+              sudo apt-get purge -y openmind-harness-desktop || rc=1
+            fi
+            test ! -e /usr/bin/openmind-harness-desktop && test ! -L /usr/bin/openmind-harness-desktop || rc=1
+            test ! -e '/opt/OpenMind Harness/openmind-harness-desktop' || rc=1
+            test ! -e '/opt/OpenMind Harness/resources/omh-runtime' || rc=1
+            test ! -e /usr/share/applications/openmind-harness-desktop.desktop || rc=1
+            exit "$rc"
+          }
+          trap cleanup EXIT
+          bash scripts/ci-ubuntu-install.sh xvfb xauth gnome-keyring dbus-x11 "${packages[0]}"
+          test "$(dpkg-query -W -f='${Status}' openmind-harness-desktop)" = 'install ok installed'
+          app=$(readlink -f /usr/bin/openmind-harness-desktop)
+          test -x "$app"
+          export OMH_DESKTOP_PACKAGE_SHA256=$(sha256sum "${packages[0]}" | cut -d' ' -f1)
+          export OMJB_PYTHON=$(command -v python3)
+          npm install --prefix "$RUNNER_TEMP/lab-driver" --no-audit --no-fund --ignore-scripts playwright-core@1.56.0
+          export NODE_PATH="$RUNNER_TEMP/lab-driver/node_modules"
+          bash scripts/ci-linux-secure-storage.sh xvfb-run -a --server-args="-screen 0 1440x900x24" timeout 240 node scripts/smoke-installed-lab.mjs "$app" | tee "$RUNNER_TEMP/lab-native-linux.log"
+          python3 - "$RUNNER_TEMP/lab-native-linux.log" "$GITHUB_SHA" "$OMH_DESKTOP_PACKAGE_SHA256" <<'PYTHON'
+          import json,sys
+          from pathlib import Path
+          prefix='OMH_INSTALLED_LAB_PASS='
+          lines=[line[len(prefix):] for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith(prefix)]
+          assert len(lines)==1
+          p=json.loads(lines[0])
+          assert p['platform']=='linux' and p['commit']==sys.argv[2] and p['packageSha256']==sys.argv[3]
+          assert p['launches']==3 and p['approvedUIQueries']==6 and p['approvedRecoveryQuery']==1
+          assert p['unauthorizedQueryHttp403']==4 and p['unauthorizedEnableHttp403']==1 and p['unlistedQueryHttp400']==1
+          assert p['cancelledDialogs']==3 and p['cancelledInFlight']==1 and p['auditEvents']==26
+          assert p['databaseUnchanged'] is True and p['databaseIntegrity'] is True and p['privacy'] is True
+          assert p['ownedEvidenceChildrenExited'] is True and p['verifiedPackagedResources']==9 and p['verifiedFrontendFiles']>0
+          import re
+          assert re.fullmatch(r'[0-9a-f]{64}',p['frontendInventorySha256'])
+          assert p['labRendererProviderRequests']==0 and p['labRendererForeignRequests']==0
+          PYTHON
+          test "$(sha256sum "${packages[0]}" | cut -d' ' -f1)" = "$OMH_DESKTOP_PACKAGE_SHA256"
+          sudo apt-get purge -y openmind-harness-desktop
+          test ! -e /usr/bin/openmind-harness-desktop
+          test ! -L /usr/bin/openmind-harness-desktop
+          test ! -e '/opt/OpenMind Harness/openmind-harness-desktop'
+          test ! -e '/opt/OpenMind Harness/resources/omh-runtime'
+          test ! -e /usr/share/applications/openmind-harness-desktop.desktop
+          echo 'PASS: exact Linux DEB installed, launched/restarted, and uninstalled'
+      - name: Install and exercise the exact Windows NSIS, restart, then uninstall
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem dist/desktop/OMH-Desktop-*-win-x64.exe)
+          if ($packages.Count -ne 1) { throw 'Expected exactly one native NSIS installer' }
+          $target = Join-Path $env:RUNNER_TEMP 'omh-lab-native-installed'
+          if (Test-Path -LiteralPath $target) { throw 'Unexpected existing target' }
+          $app = Join-Path $target 'OpenMind Harness.exe'
+          $uninstall = Join-Path $target 'Uninstall OpenMind Harness.exe'
+          $runtime = Join-Path $target 'resources/omh-runtime'
+          $query = Join-Path $runtime 'plugins/omjb-mcp/query.py'
+          $env:OMH_DESKTOP_PACKAGE_SHA256 = (Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:OMJB_PYTHON = (Get-Command python -ErrorAction Stop).Source
+          $driver = Join-Path $env:RUNNER_TEMP 'lab-driver'
+          npm install --prefix $driver --no-audit --no-fund --ignore-scripts playwright-core@1.56.0
+          if ($LASTEXITCODE -ne 0) { throw 'Install driver dependency failed' }
+          $env:NODE_PATH = Join-Path $driver 'node_modules'
+          try {
+            $setup = Start-Process $packages[0].FullName -ArgumentList "/S /D=$target" -PassThru
+            if (!$setup.WaitForExit(120000)) { $setup.Kill($true); $setup.WaitForExit(); throw 'Native NSIS installation timed out' }
+            if ($setup.ExitCode -ne 0) { throw 'Native NSIS installation failed' }
+            $deadline = [DateTime]::UtcNow.AddSeconds(15)
+            while ((!(Test-Path -LiteralPath $app -PathType Leaf) -or !(Test-Path -LiteralPath $query -PathType Leaf)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            if (!(Test-Path -LiteralPath $app -PathType Leaf) -or !(Test-Path -LiteralPath $query -PathType Leaf)) { throw 'Native NSIS payload missing after installation' }
+            $log = Join-Path $env:RUNNER_TEMP 'lab-native-win.log'
+            node scripts/smoke-installed-lab.mjs $app | Tee-Object -FilePath $log
+            if ($LASTEXITCODE -ne 0) { throw 'Installed Lab acceptance failed' }
+            $prefix = 'OMH_INSTALLED_LAB_PASS='
+            $lines = @(Get-Content -LiteralPath $log | Where-Object { $_.StartsWith($prefix) })
+            if ($lines.Count -ne 1) { throw 'Missing or duplicate installed Lab receipt' }
+            $receipt = $lines[0].Substring($prefix.Length) | ConvertFrom-Json
+            if ($receipt.platform -ne 'win32' -or $receipt.commit -ne $env:GITHUB_SHA -or $receipt.packageSha256 -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Installed Lab receipt platform/source/package identity mismatch' }
+            if ($receipt.launches -ne 3 -or $receipt.approvedUIQueries -ne 6 -or $receipt.approvedRecoveryQuery -ne 1 -or $receipt.unauthorizedQueryHttp403 -ne 4 -or $receipt.unauthorizedEnableHttp403 -ne 1 -or $receipt.unlistedQueryHttp400 -ne 1 -or $receipt.cancelledDialogs -ne 3 -or $receipt.cancelledInFlight -ne 1 -or $receipt.auditEvents -ne 26) { throw 'Installed Lab receipt missing required operations' }
+            if ($receipt.databaseUnchanged -ne $true -or $receipt.databaseIntegrity -ne $true -or $receipt.privacy -ne $true -or $receipt.labRendererProviderRequests -ne 0 -or $receipt.labRendererForeignRequests -ne 0) { throw 'Installed Lab privacy or read-only evidence invariant failed' }
+            if ($receipt.ownedEvidenceChildrenExited -ne $true -or $receipt.verifiedPackagedResources -ne 9 -or $receipt.verifiedFrontendFiles -le 0 -or $receipt.frontendInventorySha256 -notmatch '^[0-9a-f]{64}$') { throw 'Installed resource provenance or managed-process cleanup missing' }
+            if ((Get-FileHash -LiteralPath $packages[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:OMH_DESKTOP_PACKAGE_SHA256) { throw 'Candidate package changed during acceptance' }
+          } finally {
+            Remove-Item Env:NODE_PATH -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $uninstall -PathType Leaf) {
+              $removed = Start-Process $uninstall -ArgumentList '/S' -PassThru
+              if (!$removed.WaitForExit(120000)) { $removed.Kill($true); $removed.WaitForExit(); throw 'Native NSIS uninstall timed out' }
+              if ($removed.ExitCode -ne 0) { throw 'Native NSIS uninstall failed' }
+            }
+            $deadline = [DateTime]::UtcNow.AddSeconds(30)
+            while (((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstall) -or (Test-Path -LiteralPath $runtime)) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 200 }
+            if ((Test-Path -LiteralPath $app) -or (Test-Path -LiteralPath $uninstall) -or (Test-Path -LiteralPath $runtime)) { throw 'Installed executable, uninstaller or runtime remains' }
+          }
+          Write-Output 'PASS: exact Windows NSIS installed, launched/restarted, and uninstalled'
