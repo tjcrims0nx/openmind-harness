@@ -599,8 +599,8 @@ export function App(){
             onChange={id=>chooseModel(managedSelected,id)}/>:
           <button type="button" className="composer-model" onClick={openSettings} disabled={busy||personalWork}><span>{selectedModel||'Models'}</span>⌄</button>}
          </div>
-        {busy?<button type="button" onClick={event=>{event.preventDefault();abort.current?.abort();}}>Stop</button>:
-       <button type="submit" disabled={!modelReady||readingFiles||codingRecipientChanged||(!draft.trim()&&!files.length)}>Send ↑</button>}</div>
+        {busy?<button type="button" className={nativeDesign?"composer-send composer-stop":undefined} aria-label="Stop" title="Stop response" onClick={event=>{event.preventDefault();abort.current?.abort();}}>{nativeDesign?<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>:"Stop"}</button>:
+       <button type="submit" className={nativeDesign?"composer-send":undefined} aria-label="Send ↑" title="Send message" disabled={!modelReady||readingFiles||codingRecipientChanged||(!draft.trim()&&!files.length)}>{nativeDesign?<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>:"Send ↑"}</button>}</div>
      </form>
      <div className="privacy-note">{personalApi?'Personal keys are session-only. Runtime keys remain private. Messages are sent only to your selected provider.':'Keys stay on your server. Messages are sent only to the provider you select.'}</div>
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}

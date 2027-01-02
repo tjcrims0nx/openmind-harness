@@ -136,7 +136,7 @@ async function main(){
  assert.equal(await realpath(created.command[1]),await realpath(join(runtime,'plugins','omjb-mcp','server.mjs')),'Provision must use packaged evidence server');
  assert.equal(await realpath(created.environment.OMJB_DB_PATH),await realpath(db));
  let seenProviderPost=0, foreignRequests=0, rendererErrors=0;
- let origin, page, panel, dialog, calls, enables;
+ let origin, page, panel, dialog, calls, enables, retries;
  async function launch(){
   app=await _electron.launch({executablePath:executable,args:['--disable-gpu','--user-data-dir='+profile],env,timeout:45000});
   assert.equal(await app.evaluate(({app})=>app.isPackaged),true,'Unpackaged development runtime is not native installer evidence');
@@ -148,7 +148,7 @@ async function main(){
   // From before Lab navigation, record any HTTP(S) request outside the
   // installed app origin and refuse it. Local requests run unmodified.
   await page.route('**/*',route=>{const url=new URL(route.request().url());return ['http:','https:'].includes(url.protocol)&&url.origin!==origin?route.abort():route.continue();});
-  calls=[];enables=[];
+  calls=[];enables=[];retries=[];
   page.on('pageerror',()=>rendererErrors++);
   page.on('request',request=>{
    const u=new URL(request.url());
@@ -156,6 +156,7 @@ async function main(){
    if(endpoint(request,'/api/chat'))seenProviderPost++;
    if(endpoint(request))calls.push(request.postDataJSON());
    if(endpoint(request,'/api/plugins/omjb/enable'))enables.push(1);
+   if(endpoint(request,'/api/plugins/omjb/retry'))retries.push(1);
   });
   const toggle=page.getByRole('button',{name:'Toggle navigation',exact:true});
   if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
@@ -178,12 +179,13 @@ async function main(){
   return value;
  }
  async function consent(control,token,path,expected){
-  const operation=path===requestPath?'query':path==='/api/plugins/omjb/enable'?'enable':'disable';
+  const operation=path===requestPath?'query':path==='/api/plugins/omjb/enable'?'enable':path==='/api/plugins/omjb/retry'?'retry':'disable';
   const variant=expected===null?'cancel':expected===403?'denied':'approved';
   mark(operation+'-'+variant+'-dialog');
   await control.click();await dialog.waitFor();
   const field=dialog.getByLabel('Local administrator token');
-  if(token!==undefined){await field.waitFor();assert.equal(await field.getAttribute('type'),'password');assert.equal(await field.inputValue(),'');}
+  if(path===requestPath||path==='/api/plugins/omjb/enable'){await field.waitFor();assert.equal(await field.getAttribute('type'),'password');assert.equal(await field.inputValue(),'');}
+  else assert.equal(await field.count(),0,'Token field must not appear in non-admin lifecycle confirmation');
   if(token===null){await dialog.getByRole('button',{name:'Cancel',exact:true}).click();await dialog.waitFor({state:'detached'});return null;}
   if(token!==undefined)await field.fill(token);
   mark(operation+'-'+variant+'-response');
@@ -304,6 +306,30 @@ async function main(){
  }
  assert.equal(calls.length,6,'Expected one rejected and exactly five approved renderer queries');
  assert.equal((await status()).pid,first.pid,'Evidence queries must retain the same supervised server');
+ mark('header-refresh-native');
+ const refresh=page.getByRole('main').getByRole('button',{name:/Refresh$/});
+ const snapshot=page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname==='/api/state',{timeout:15000});
+ const priorRefreshCalls=calls.length;
+ await refresh.click();assert.equal((await snapshot).status(),200);
+ await refresh.waitFor();
+ await panel.getByText('Select Review status and guard evaluation to load the latest counts after approval.',{exact:true}).waitFor();
+ assert.equal(await panel.getByRole('region',{name:'Lab status and guard evaluation'}).count(),0);
+ assert.equal(await panel.getByRole('region',{name:'Matched-pair review aggregate'}).count(),0);
+ assert.equal(await panel.getByRole('status',{name:'Evidence report result'}).count(),0);
+ assert.equal(await panel.getByText('Last read-only evidence check passed.',{exact:true}).count(),0);
+ assert.equal((await status()).pid,first.pid,'Header refresh restarted the bridge');
+ assert.equal(calls.length,priorRefreshCalls);assert.equal((await journal()).raw,before.raw);
+ await privacyCheck();await dbUnchanged();
+ mark('navigate-away-and-back-native');
+ const nav=page.getByRole('navigation',{name:'Main navigation'});
+ await nav.getByRole('button',{name:'Chat',exact:true}).click();
+ await page.locator('.omh-shell .composer #message').waitFor();
+ await panel.waitFor({state:'detached'});
+ await nav.getByRole('button',{name:'Lab',exact:true}).click();
+ await panel.getByText('Select Review status and guard evaluation to load the latest counts after approval.',{exact:true}).waitFor();
+ assert.equal(await panel.getByRole('region',{name:'Matched-pair review aggregate'}).count(),0);
+ assert.equal((await status()).pid,first.pid);assert.equal(calls.length,priorRefreshCalls);
+ assert.equal((await journal()).raw,before.raw);await privacyCheck();await dbUnchanged();
  mark('deny-unlisted-query');
  const rejected=await post(headers,'unlisted_evidence_query',{});assert.equal(rejected.status,400);await privateText(await rejected.text());
  before=await journalDelta(before,'unknown',['attempted','denied']);
@@ -346,9 +372,48 @@ async function main(){
  await verifyMatched(secondResponse);
  before=await journalDelta(before,'omjb_status',['attempted','permitted','completed']);
  assert.equal(calls.length,1);
+ mark('retry-cancel-native');
+ const retry=panel.getByRole('button',{name:'Retry connection',exact:true});
+ await consent(retry,null,'/api/plugins/omjb/retry',null);
+ assert.equal(retries.length,0);assert.equal(calls.length,1);assert.equal((await status()).pid,second.pid);
+ assert.equal((await journal()).raw,before.raw);
+ await panel.getByText('Select Review status and guard evaluation to load the latest counts after approval.',{exact:true}).waitFor();
+ assert.equal(await panel.getByRole('region',{name:'Matched-pair review aggregate'}).count(),0);
+ mark('retry-confirm-native');
+ await consent(retry,undefined,'/api/plugins/omjb/retry',200);
+ await panel.getByText('Select Review status and guard evaluation to load the latest counts after approval.',{exact:true}).waitFor();
+ const retried=await connected(true);
+ assert.equal(retried.enabled,true);
+ assert.ok(retried.pid>0&&retried.pid!==second.pid,'Confirmed retry must establish a new managed server');
+ await pidExited(second.pid);
+ assert.equal(retries.length,1);assert.equal(calls.length,1);assert.equal((await journal()).raw,before.raw);
+ assert.equal(await panel.getByRole('region',{name:'Lab status and guard evaluation'}).count(),0);
+ assert.equal(await panel.getByRole('region',{name:'Matched-pair review aggregate'}).count(),0);
+ assert.equal(await panel.getByRole('status',{name:'Evidence report result'}).count(),0);
+ await privacyCheck();await dbUnchanged();
+ mark('retry-fresh-approval-native');
+ const retryResponse=await consent(panel.getByRole('button',{name:'Review status and guard evaluation'}),admin,requestPath,200);
+ await afterCall(retryResponse,r=>r.read_only===true&&r.runs===2&&r.guard_evaluation?.pending_review===1);
+ await panel.getByRole('region',{name:'Lab status and guard evaluation'}).getByText('Guard observations awaiting review: 1',{exact:true}).waitFor();
+ await verifyMatched(retryResponse);
+ before=await journalDelta(before,'omjb_status',['attempted','permitted','completed']);
+ assert.equal(calls.length,2);assert.equal((await status()).pid,retried.pid);
+ await privacyCheck();await dbUnchanged();
+ mark('lab-activity-disclosure-native');
+ const activityDisclosure=panel.getByText('MCP activity · this session',{exact:true});
+ const activityRows=panel.getByRole('list',{name:'MCP activity'});
+ assert.equal(await activityRows.isVisible(),false);
+ await activityDisclosure.click();await activityRows.waitFor({state:'visible'});
+ for(const expected of ['retry · Cancelled','retry · Approved','retry · Completed']){
+  assert.equal(await activityRows.getByRole('listitem').filter({hasText:expected}).count(),1,'Incorrect native lifecycle activity entry');
+ }
+ await privateText(await activityRows.innerText());await activityDisclosure.click();
+ await activityRows.waitFor({state:'hidden'});
+ assert.equal(calls.length,2);assert.equal(retries.length,1);
+ assert.equal((await journal()).raw,before.raw);await privacyCheck();await dbUnchanged();
  mark('disable-persistence');
  await consent(panel.getByRole('button',{name:'Disable',exact:true}),undefined,'/api/plugins/omjb/disable',200);
- await connected(false);await pidExited(second.pid);assert.equal((await readConfig()).enabled,false);
+ await connected(false);await pidExited(retried.pid);assert.equal((await readConfig()).enabled,false);
  await closeApp();await launch();assert.equal((await connected(false)).enabled,false);
  assert.equal(await panel.getByRole('button',{name:'Review status and guard evaluation'}).isDisabled(),true);
  assert.equal(calls.length,0);assert.equal((await journal()).raw,before.raw);
@@ -358,7 +423,7 @@ async function main(){
  await run(python,['-c','import pathlib,sqlite3,sys; c=sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri()+"?mode=ro",uri=True); assert c.execute("PRAGMA integrity_check").fetchone()[0]=="ok"; c.close()',db],{env,cwd:root,timeout:15000,windowsHide:true});
  await dbUnchanged();await closeApp();
  // Provenance is reported by the workflow after actual install and package hash.
- receipt={platform:process.platform,commit:process.env.GITHUB_SHA,packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256,launches:3,approvedUIQueries:6,approvedRecoveryQuery:1,unauthorizedQueryHttp403:4,unauthorizedEnableHttp403:1,unauthorizedEnableDirectHttp403:1,unlistedQueryHttp400:1,cancelledDialogs:3,cancelledInFlight:1,auditEvents:before.count,databaseUnchanged:true,databaseIntegrity:true,privacy:true,labRendererProviderRequests:0,labRendererForeignRequests:0,ownedEvidenceChildrenExited:true,verifiedPackagedResources:exactResources.length,verifiedFrontendFiles:sourceInventory.length,frontendInventorySha256:frontendSha,macOwnerMatcherSha256:helperSha,matchedPairAggregateChecks:2};
+ receipt={platform:process.platform,commit:process.env.GITHUB_SHA,packageSha256:process.env.OMH_DESKTOP_PACKAGE_SHA256,launches:3,approvedUIQueries:7,approvedRecoveryQuery:1,unauthorizedQueryHttp403:4,unauthorizedEnableHttp403:1,unauthorizedEnableDirectHttp403:1,unlistedQueryHttp400:1,cancelledDialogs:4,headerRefreshes:1,labReturnNavigation:1,cancelledRetryDialogs:1,confirmedRetries:1,freshUIQueriesAfterRetry:1,activityDisclosureToggles:2,cancelledInFlight:1,auditEvents:before.count,databaseUnchanged:true,databaseIntegrity:true,privacy:true,labRendererProviderRequests:0,labRendererForeignRequests:0,ownedEvidenceChildrenExited:true,verifiedPackagedResources:exactResources.length,verifiedFrontendFiles:sourceInventory.length,frontendInventorySha256:frontendSha,macOwnerMatcherSha256:helperSha,matchedPairAggregateChecks:3};
 }
 try{await main();}catch(error){console.error('OMH_INSTALLED_LAB_FAIL='+stage+':'+(error?.name==='AssertionError'?'assertion':error?.name==='TimeoutError'?'timeout':'startup-or-transport'));process.exitCode=1;}finally{
  try{await closeApp();}catch{console.error('OMH_INSTALLED_LAB_FAIL=close');process.exitCode=1;}
