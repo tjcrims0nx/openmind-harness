@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
           test "$REPOSITORY_PRIVATE" = false
-          test "$GITHUB_REF" = refs/heads/review/lab-mac-native-20270102
+          test "$GITHUB_REF" = refs/heads/review/lab-composer-native-mac-coding-nav-20270102
           test "$GITHUB_EVENT_NAME" = workflow_dispatch
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$OMH_RUNNER_KIND" = github-hosted
@@ -38,56 +38,51 @@ jobs:
           [[ "$EXPECTED_WORKFLOW" =~ ^[a-f0-9]{64}$ ]]
           test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
           test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          test "$(git rev-parse HEAD^)" = f6635f26341567f93519fd2afb3cfa2ca18e3eb6
+          test "$(git rev-parse HEAD^)" = 017d5f3ca8d4fe5fd9c23c51c663144ac1e7e9e1
           test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
           test "$(uname -m)" = arm64
           test "$(uname -s)" = Darwin
+          if ! { test "${ImageVersion:-}" = '20261215.0602.1' &&
+                 test "$(sw_vers -buildVersion)" = '24H241' &&
+                 test "$(xcodebuild -version)" = $'Xcode 16.4\nBuild version 16F6'; }; then
+            echo 'Qualified macOS receipt runner mismatch; candidate build not started'
+            exit 1
+          fi
           echo "$EXPECTED_WORKFLOW  .github/workflows/desktop-reviewed-macos.yml" | shasum -a 256 -c -
           cat > "$RUNNER_TEMP/mac-lab-reviewed-paths.txt" <<'PATHS'
           .github/workflows/desktop-packages.yml
           .github/workflows/desktop-reviewed-macos.yml
-          desktop/bridge-sdk/bridge-integration.test.mjs
-          desktop/smoke_controls.py
-          frontend-next/scripts/matched-pair-review.test.mjs
-          frontend-next/scripts/smoke-lab-local-runtime.py
-          frontend-next/scripts/smoke-lab.py
-          frontend-next/scripts/smoke-matched-pair.py
+          frontend-next/scripts/smoke-desktop-circular-composer.py
           frontend-next/src/App.tsx
-          frontend-next/src/RuntimeView.tsx
-          frontend-next/src/evidenceReports.ts
-          frontend-next/src/matchedPairReview.ts
-          frontend-next/src/styles.css
-          modules/omjb-checkpoint-review.test.mjs
-          modules/omjb-lifecycle.test.mjs
-          modules/omjb-mcp.test.mjs
-          plugins/omjb-mcp/README.md
-          plugins/omjb-mcp/query.py
-          plugins/omjb-mcp/server.mjs
-          plugins/omjb-mcp/test_checkpoint_review.py
+          frontend-next/src/FileTools.tsx
+          frontend-next/src/native-design.css
+          scripts/mac-ui/NativeUI.swift
+          scripts/mac-ui/provider.cjs
+          scripts/mac-ui/receipt-control.cjs
+          scripts/mac-ui/receipt-control.test.cjs
+          scripts/mac-ui/receipt-result.py
+          scripts/mac-ui/receipt-result.test.py
+          scripts/mac-ui/run.sh
           scripts/smoke-installed-macos-lab.mjs
+          scripts/smoke-installed-openui-chat.cjs
           PATHS
           git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/mac-lab-actual-paths.txt"
           cmp "$RUNNER_TEMP/mac-lab-reviewed-paths.txt" "$RUNNER_TEMP/mac-lab-actual-paths.txt"
           shasum -a 256 -c - <<'SHA256'
-          88ef28d120a6944293134f534400146216130d6b2510656a6c8f3eb1d4bab6e4  desktop/bridge-sdk/bridge-integration.test.mjs
-          4e6a5187e72bad93342f7afc793770ef043befce389ddfa3f6f4882b30952cac  desktop/smoke_controls.py
-          9a209ea1ca834dce903fbb717a87c201cce089d854eb278fee30245de4f9044c  frontend-next/scripts/matched-pair-review.test.mjs
-          23e25a8df976d2ab8c66c822a86460ca542f72f0ecfecbb70d2611da7ff2f92c  frontend-next/scripts/smoke-lab-local-runtime.py
-          f42911feb33e4d052346ec316e1078a7f78625fe8c48137fe6f0791ccfec8479  frontend-next/scripts/smoke-lab.py
-          9217ea95cd579607d3bb81a229fb845ec116e0aaff8696c612bf8b89c770bd9e  frontend-next/scripts/smoke-matched-pair.py
-          f6e40603a7b1113bd8851ef569058a5ed93deda61564380b6fe457ef627bdf7a  frontend-next/src/App.tsx
-          6fc23fb84a997c29b139703b8905f2197a091a048231882b92efa3fd55e8359a  frontend-next/src/RuntimeView.tsx
-          86ff573ba0790ef476558971b6bd05f6abe24c8058b34ccf9a51e9026e728f83  frontend-next/src/evidenceReports.ts
-          18518145efa1bd0ae136f18d07bd8afc1eea19e9382e63083dd5c98d5b33903b  frontend-next/src/matchedPairReview.ts
-          f110e2fae453ae262898fd58dfc7033d9e93dde44f4e16ab5dd3787cb95ee24f  frontend-next/src/styles.css
-          5578ba6d20b912f98a0ac82dd55afaa81a118fbbec91d09c451989aa07443910  modules/omjb-checkpoint-review.test.mjs
-          0770474f1f2b485b8a1bbd85bb25871c28831290b2b89810dc04a5b23f99b13d  modules/omjb-lifecycle.test.mjs
-          758aaeed1a671a19bff3ad10d8f4e1bce671c13e4c2a38cc232fbde0d3fab880  modules/omjb-mcp.test.mjs
-          27024ca0203cfacf71448f26ae38d5c9fcfa069af18da707c13c24039913c698  plugins/omjb-mcp/README.md
-          d01d30a4a3345fc5c87e3feb43f1643314c1538b64b131cabb0313c65b522fa1  plugins/omjb-mcp/query.py
-          ad6d7968f41dd7e59ad03ca48842971824caabf975fa64d4301c4fe1c08bde8e  plugins/omjb-mcp/server.mjs
-          4c998886b96844be751f3d4da2c3977372b8bee84e2e4148460c70e6440c4552  plugins/omjb-mcp/test_checkpoint_review.py
-          859e145b19710410ef6c6b84651a941a19dc6fadc9363e4df7a94e996b09a05b  scripts/smoke-installed-macos-lab.mjs
+          0a7f3d7f6e299127c4e230534ffb626d61566e01c23ff4728b18f03be9f96221  .github/workflows/desktop-packages.yml
+          d3a104eb5ce28d46d71a9420bc1b07d311871562fa5eb0020f5d054189654752  frontend-next/scripts/smoke-desktop-circular-composer.py
+          2f1343723000b6742a5f93692c438b25ada276aecc65f63412c1bfb36c620c00  frontend-next/src/App.tsx
+          2fdd71c17a87e85ffc8d1ef72bbedea76fc8bcac1042753fb2a8bfeda60567ea  frontend-next/src/FileTools.tsx
+          70f02bfb914a769ef44eb83f4b9cb4997ce6490a0ff99bb6fe0fa791165ca790  frontend-next/src/native-design.css
+          27384cb2888d918156062c7f9a17aeebcf0b6fbde107eb60a0b28178e8e63ada  scripts/mac-ui/NativeUI.swift
+          28b5c23ed26949e3e8ff5ae5609051b2a801fbf33bce9c865686278f56cf180d  scripts/mac-ui/provider.cjs
+          40a2a1481cb26d22ff3a059fdd7d53e2ce3d756e360ed848fd4e764bcd3eed4f  scripts/mac-ui/receipt-control.cjs
+          3ecb6e730f14ea5626f5773b63e1c6487282b6e613acf8153665f2fe4b06008a  scripts/mac-ui/receipt-control.test.cjs
+          55c4b712c9f1b4f23c1c6d3e1e94d56fc73c8dc116bb2a597285c1efe991d19e  scripts/mac-ui/receipt-result.py
+          7d5e85725d6db1331763009c6331432e46fe3f96d6a39a6336b7611fd5062147  scripts/mac-ui/receipt-result.test.py
+          e6cd47bf8a735f458f7603f4f2c5eca76a834893c6dc4f849bc46eaeb49f3d0a  scripts/mac-ui/run.sh
+          8eb9c9efe817ae1cb5ee2e5c950ca7acadd5df4cf35eea1e2a2b462df461ac0b  scripts/smoke-installed-macos-lab.mjs
+          4b6cb8c5f08b10eb0e94efdbd5e061e3f5fc2e83abce86aae66373f942b0fbe2  scripts/smoke-installed-openui-chat.cjs
           SHA256
           git rev-parse 'HEAD^{tree}'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -101,6 +96,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash -n scripts/mac-ui/run.sh
+          node scripts/mac-ui/provider.cjs --self-test | tee "$RUNNER_TEMP/mac-receipt-original.tap"
+          test "$(grep -c '^PASS receiver ' "$RUNNER_TEMP/mac-receipt-original.tap")" = 9
+          TMPDIR="$(cd "$RUNNER_TEMP" && pwd -P)" node --test --test-reporter=tap scripts/mac-ui/receipt-control.test.cjs | tee "$RUNNER_TEMP/mac-receipt-control.tap"
+          for summary in '# tests 39' '# pass 39' '# fail 0' '# cancelled 0' '# skipped 0'; do
+            grep -Fx "$summary" "$RUNNER_TEMP/mac-receipt-control.tap"
+          done
+          python3 -B scripts/mac-ui/receipt-result.test.py -v 2>&1 | tee "$RUNNER_TEMP/mac-receipt-extraction.log"
+          grep -Fx 'OK' "$RUNNER_TEMP/mac-receipt-extraction.log"
+          grep -E '^Ran 7 tests in [0-9.]+s$' "$RUNNER_TEMP/mac-receipt-extraction.log"
           npm --prefix frontend-next ci --no-audit --no-fund
           npm --prefix frontend-next run build
           npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
@@ -254,6 +259,13 @@ jobs:
           set -euo pipefail
           export OMH_TEST_PACKAGE_SHA256="$OMH_DESKTOP_PACKAGE_SHA256"
           node scripts/smoke-installed-openui-chat.cjs
+          python3 - "$OMH_TEST_OUTPUT/result.json" <<'CHAT_RECEIPT'
+          import json,os,sys
+          with open(sys.argv[1]) as f: e=json.load(f)
+          assert e['commit']==os.environ['OMH_TEST_COMMIT'] and e['installerSha256']==os.environ['OMH_TEST_PACKAGE_SHA256']
+          assert e['platform']=='darwin' and e['mode']=='fixture' and e['controlledProvider']=='ollama'
+          assert all(e[k] is True for k in ('controlledReplyRendered', 'upstreamCancellationObserved', 'circularComposerVisualAndAccessible', 'attachmentMenuKeyboardFocus', 'modelPickerKeyboardFocus', 'circularStopObserved'))
+          CHAT_RECEIPT
           node scripts/smoke-installed-macos-attachment.cjs "$OMH_TEST_APP" "$RUNNER_TEMP/omh-mac-evidence"
           echo 'UNTESTED: native macOS file dialog and native personal-provider consent; this is not a complete release gate.'
           echo 'UNTESTED: notarization, Developer ID signing, physical-device operation and live paid provider calls.'
@@ -302,15 +314,18 @@ jobs:
           receipt=json.loads(lines[0].split('=',1)[1])
           assert receipt['platform']=='darwin' and receipt['commit']==os.environ['GITHUB_SHA']
           assert receipt['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
-          expected={'launches':3,'approvedUIQueries':6,'approvedRecoveryQuery':1,
+          expected={'launches':3,'approvedUIQueries':7,'approvedRecoveryQuery':1,
                     'unauthorizedQueryHttp403':4,'unauthorizedEnableHttp403':1,
                     'unauthorizedEnableDirectHttp403':1,'unlistedQueryHttp400':1,
-                    'cancelledDialogs':3,'cancelledInFlight':1,'auditEvents':26,
+                    'cancelledDialogs':4,'cancelledInFlight':1,'auditEvents':29,
+                    'headerRefreshes':1,'labReturnNavigation':1,'cancelledRetryDialogs':1,'confirmedRetries':1,'freshUIQueriesAfterRetry':1,'activityDisclosureToggles':2,
                     'labRendererProviderRequests':0,'labRendererForeignRequests':0,
-                    'verifiedPackagedResources':10,'matchedPairAggregateChecks':2}
-          assert all(receipt[k]==v for k,v in expected.items())
-          assert all(receipt[k] is True for k in ('databaseUnchanged','databaseIntegrity','privacy','ownedEvidenceChildrenExited'))
-          assert receipt['verifiedFrontendFiles']>0
+                    'verifiedPackagedResources':10,'matchedPairAggregateChecks':3}
+          flags=('databaseUnchanged','databaseIntegrity','privacy','ownedEvidenceChildrenExited')
+          assert set(receipt)==set(expected)|set(flags)|{'platform','commit','packageSha256','verifiedFrontendFiles','frontendInventorySha256','macOwnerMatcherSha256'}
+          assert all(type(receipt[k]) is type(v) and receipt[k]==v for k,v in expected.items())
+          assert all(receipt[k] is True for k in flags)
+          assert type(receipt['verifiedFrontendFiles']) is int and receipt['verifiedFrontendFiles']>0
           assert re.fullmatch('[0-9a-f]{64}',receipt['frontendInventorySha256'])
           assert re.fullmatch('[0-9a-f]{64}',receipt['macOwnerMatcherSha256'])
           print('PASS: mounted read-only Lab, aggregate validation, authorization, cancellation, persistence and exact package provenance')

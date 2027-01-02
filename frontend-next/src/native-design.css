@@ -242,3 +242,29 @@
 .native-settings .settings-providers li strong{font-size:13px;white-space:nowrap}
 .native-settings .settings-providers li em{font-size:12px}
 .native-settings .web-settings-inner>p{margin-bottom:14px}
+
+/* Compact, consistently circular composer controls. The 44px surface is the
+   actual tap target; the glyph does not change the control's accessible name. */
+.native-design form.composer .compose-row .file-actions button.add-file,
+.native-design form.composer .compose-row>button.composer-send{
+ box-sizing:border-box;flex:0 0 44px;inline-size:44px;block-size:44px;min-inline-size:44px;min-block-size:44px;
+ display:grid;place-items:center;padding:0;border-radius:50%;line-height:1;transform:none;
+ transition:background-color .15s,border-color .15s,box-shadow .15s,color .15s;
+}
+.native-design form.composer .compose-row :is(.add-file,.composer-send) svg{width:20px;height:20px;display:block;flex:none;pointer-events:none}
+.native-design form.composer .compose-row .file-actions button.add-file{
+ border:1px solid #6f5d82;background:linear-gradient(145deg,#292230,#20182a);color:#f3e9ff;box-shadow:inset 0 1px 0 #ffffff12;
+}
+.native-design form.composer .compose-row .file-actions button.add-file:not(:disabled):is(:hover,[aria-expanded=true]){
+ background:#33273e;border-color:#b892d8;color:#f5effc;transform:none;
+}
+.native-design form.composer .compose-row>button.composer-send{
+ background:linear-gradient(145deg,#c6a2ee,#bd91e8);border:1px solid #c59de8;color:#211329;box-shadow:inset 0 1px 0 #ffffff20;
+}
+.native-design form.composer .compose-row>button.composer-send:not(:disabled):hover{
+ background:#d5a4ff;border-color:#e2c0ff;color:#211329;transform:none;
+}
+.native-design form.composer .compose-row>button.composer-stop{background:#bd91e8}
+.native-design form.composer .compose-row .file-actions button.add-file:disabled{opacity:.46;cursor:not-allowed}
+.native-design form.composer .compose-row>button.composer-send:disabled{background:#544163;border-color:#715980;color:#c8b7d3;box-shadow:none;opacity:.72;cursor:not-allowed}
+.native-design form.composer .compose-row :is(.add-file,.composer-send):focus-visible{outline:2px solid var(--preview-accent,#d5a4ff);outline-offset:3px}
