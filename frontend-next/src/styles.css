@@ -310,3 +310,9 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 .analysis textarea{width:100%;box-sizing:border-box;resize:vertical;background:var(--panel,#191523);color:inherit;border:1px solid #62546f;border-radius:.5rem;padding:.6rem;font:inherit}
 .analysis p{font-size:.875rem}
 .analysis-chart{margin:1rem 0;min-width:0;max-width:100%}.analysis-chart figcaption{margin-bottom:.5rem;font-weight:600}.analysis input[type=file]{max-width:100%}
+
+/* Dedicated read-only evidence workspace, using existing runtime surfaces. */
+.lab-note{padding-top:14px;line-height:1.6}
+.lab-report{margin:12px 19px;padding:14px;border:1px solid #654078;background:#20192b;border-radius:12px;overflow-wrap:anywhere}
+.lab-report h2{margin:0 0 8px;font-size:14px}
+.lab-report li{font-size:13px;line-height:1.6;color:#eadcf4}

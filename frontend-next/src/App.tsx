@@ -29,7 +29,7 @@ function restoreDesktopChat():DesktopSnapshot|null{
 }
 
 type Provider={id:string;label:string;model:string;available:boolean};
-const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Logs','Schedules','Skills'] as const;
+const MENU=['Chat','Workspace','Agents','Tasks','Memory','Workflows','Plugins','Lab','Logs','Schedules','Skills'] as const;
 
 function sameOriginChat(){
  const host=window.location.hostname;
@@ -314,8 +314,8 @@ export function App(){
    <div className="brand"><img src="/app-icon.webp" alt="OpenMind Harness"/><div><strong>OMH</strong><span>OPENMIND HARNESS</span></div></div>
    <div className="sidebar-label">WORKSPACE</div>
    <nav aria-label="Main navigation">
-    {MENU.map((item,index)=><button key={item} className={!nativeSettings&&view===item?'selected':''} onClick={()=>selectView(item)}>
-      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','≋','◷','✦'][index]}</span>{item}
+    {MENU.map((item,index)=><button key={item} className={!nativeSettings&&view===item?'selected':''} aria-current={!nativeSettings&&view===item?'page':undefined} onClick={()=>selectView(item)}>
+      <span className="nav-symbol" aria-hidden>{['◇','▣','♙','☷','▤','⎇','⬡','⛨','≋','◷','✦'][index]}</span>{item}
     </button>)}
    </nav>
    <div className="sidebar-foot"><span className="small-dot"/> Local-first runtime<br/><small>Providers remain under your control.</small></div>
@@ -404,7 +404,7 @@ export function App(){
      {privacy?.restoreBlocked&&<p role="alert">Saved chats could not be loaded. Open Settings to retry.</p>}
      {checkpointError&&<p role="alert">Chat recovery checkpoint unavailable. Recent text may not survive a renderer restart.</p>}
     </div>
-   </main>:<RuntimeView view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
+   </main>:<RuntimeView key={view==='Lab'?'Lab':'Runtime'} view={view} token={token} local={local} onConnect={()=>setShowConnect(true)}/>}
   </div>
   {showConnect&&<Modal title="connect-title" onDismiss={()=>setShowConnect(false)}>
     <section className="connect-dialog">

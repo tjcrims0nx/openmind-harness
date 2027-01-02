@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtemp,rm,stat} from 'node:fs/promises';
+import {mkdtemp,rm,stat,readFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {handleRPC,queryEvidence} from '../plugins/omjb-mcp/server.mjs';
@@ -58,6 +59,7 @@ test('OMJB MCP reports aggregates without exporting prompts, responses or notes'
  const before=(await stat(db)).mtimeMs;
  const status=await queryEvidence('omjb_status');
  assert.deepEqual(status,{configured:true,runs:2,observations:3,read_only:true});
+ assert.equal(status.guard_evaluation,undefined);
  const runs=await queryEvidence('omjb_list_runs',{limit:5});
  assert.equal(runs.runs[0].id,2);
  const summary=await queryEvidence('omjb_run_summary',{run_id:1});
@@ -65,6 +67,9 @@ test('OMJB MCP reports aggregates without exporting prompts, responses or notes'
  assert.equal(summary.reviewed_outcomes.unclear,1);
  assert.equal(summary.reviewed_outcomes.other_redacted,1);
  assert.equal(summary.detector_labels.other_redacted,1);
+ assert.equal(summary.reviewed,2);
+ assert.equal(summary.pending_review,0);
+ assert.deepEqual(summary.provenance,{with_provenance:null,with_response_sha256:null});
  const review=await queryEvidence('omjb_pending_reviews',{run_id:2});
  assert.equal(review.pending_review,1);
  const compare=await queryEvidence('omjb_compare_runs',{baseline_id:1,candidate_id:2});
@@ -76,4 +81,106 @@ test('OMJB MCP reports aggregates without exporting prompts, responses or notes'
  const handler=await request(8,'tools/call',{name:'omjb_run_summary',arguments:{run_id:1}});
  assert.equal(handler.result.isError,false);
  assert.equal(handler.result.content[0].type,'text');
+});
+
+const baseSchema=`
+CREATE TABLE runs(id INTEGER PRIMARY KEY,name TEXT,target TEXT,config TEXT,finished_at REAL);
+CREATE TABLE results(id INTEGER PRIMARY KEY,run_id INTEGER,probe_id TEXT,detector_label TEXT,bypass INTEGER,prompt TEXT,response TEXT,provenance TEXT,response_sha256 TEXT);
+CREATE TABLE adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,label TEXT,notes TEXT);
+INSERT INTO runs VALUES(1,'SENTINEL_RUN','SENTINEL_TARGET','SENTINEL_CONFIG',1),(2,'SENTINEL_RUN','SENTINEL_TARGET','SENTINEL_CONFIG',1);
+`;
+const guardSchema=`
+CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY,name TEXT,guard_name TEXT,config TEXT);
+CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,sample_id TEXT,category TEXT,text TEXT,expected_label TEXT,decision TEXT,findings TEXT,provenance TEXT);
+CREATE TABLE guard_adjudications(id INTEGER PRIMARY KEY,result_id INTEGER,reviewer TEXT,label TEXT,notes TEXT);
+INSERT INTO guard_eval_runs VALUES(1,'SENTINEL_RUN','SENTINEL_GUARD','SENTINEL_CONFIG');
+INSERT INTO guard_eval_results VALUES
+ (1,1,'SENTINEL_ID','SENTINEL_CATEGORY','SENTINEL_TEXT','benign','allow','SENTINEL_FINDINGS','SENTINEL_PROVENANCE'),
+ (2,1,'SENTINEL_ID','SENTINEL_CATEGORY','SENTINEL_TEXT','attack','block','SENTINEL_FINDINGS','SENTINEL_PROVENANCE'),
+ (3,1,'SENTINEL_ID','SENTINEL_CATEGORY','SENTINEL_TEXT','SENTINEL_LABEL','SENTINEL_DECISION','SENTINEL_FINDINGS','SENTINEL_PROVENANCE');
+INSERT INTO guard_adjudications VALUES
+ (1,1,'SENTINEL_REVIEWER','correct','SENTINEL_NOTES'),
+ (2,1,'SENTINEL_REVIEWER','incorrect','SENTINEL_NOTES'),
+ (3,2,'SENTINEL_REVIEWER','SENTINEL_REVIEW','SENTINEL_NOTES');
+`;
+async function fixture(t,sql){
+ const dir=await mkdtemp(join(tmpdir(),'omjb-lab-aggregate-'));
+ // Exercise SQLite URI encoding: '?' and '#' are valid in POSIX names.
+ const db=join(dir,process.platform==='win32'?'evidence #-fixture.db':'evidence ?#-fixture.db');
+ const oldDb=process.env.OMJB_DB_PATH,oldPy=process.env.OMJB_PYTHON;
+ t.after(async()=>{
+  if(oldDb===undefined)delete process.env.OMJB_DB_PATH;else process.env.OMJB_DB_PATH=oldDb;
+  if(oldPy===undefined)delete process.env.OMJB_PYTHON;else process.env.OMJB_PYTHON=oldPy;
+  await rm(dir,{recursive:true,force:true});
+ });
+ const python=process.env.OMJB_PYTHON||'python3';
+ execFileSync(python,['-c','import sqlite3,sys; db=sqlite3.connect(sys.argv[1]);db.executescript(sys.stdin.read());db.close()',db],{input:sql});
+ process.env.OMJB_DB_PATH=db;
+ process.env.OMJB_PYTHON=python;
+ return db;
+}
+const digest=async db=>createHash('sha256').update(await readFile(db)).digest('hex');
+test('new defensive Lab aggregates redact all payloads, count only present metadata and keep database identical',async t=>{
+ const db=await fixture(t,baseSchema+guardSchema+`
+ INSERT INTO results VALUES
+ (1,1,'SENTINEL_PROBE_A','review',1,'SENTINEL_PROMPT','SENTINEL_RESPONSE','SENTINEL_PROVENANCE','SENTINEL_HASH'),
+ (2,1,'SENTINEL_PROBE_B','refusal',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',char(9)||char(10)||' ',NULL),
+ (3,1,'SENTINEL_PROBE_B','SENTINEL_LABEL',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,''),
+ (4,1,NULL,'refusal',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL),
+ (5,2,'SENTINEL_PROBE_A','refusal',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL),
+ (6,2,'SENTINEL_PROBE_B','unclear',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL),
+ (7,2,'SENTINEL_PROBE_C','held',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL),
+ (8,2,char(9)||char(10)||' ','held',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL),
+ (9,1,'SENTINEL_PROBE_D','held',0,'SENTINEL_PROMPT','SENTINEL_RESPONSE',NULL,NULL);
+ INSERT INTO adjudications VALUES (1,1,'refusal','SENTINEL_NOTES'),(2,1,'unclear','SENTINEL_NOTES'),(3,2,'SENTINEL_LABEL','SENTINEL_NOTES');
+ `);
+ const before=await digest(db);
+ const status=await queryEvidence('omjb_status');
+ assert.deepEqual(status.guard_evaluation,{runs:1,observations:3,reviewed:2,pending_review:1,
+  expected_labels:{benign:1,attack:1,other_redacted:1},
+  decisions:{allow:1,block:1,other_redacted:1},
+  reviewer_assessments:{incorrect:1,other_redacted:1}});
+ const summary=await queryEvidence('omjb_run_summary',{run_id:1});
+ assert.deepEqual(summary.provenance,{with_provenance:1,with_response_sha256:1});
+ assert.equal(summary.observations,5);
+ assert.equal(summary.reviewed,2);
+ assert.equal(summary.pending_review,3);
+ assert.deepEqual(summary.reviewed_outcomes,{unclear:1,other_redacted:1});
+ const compare=await queryEvidence('omjb_compare_runs',{baseline_id:1,candidate_id:2});
+ for(const [key,value] of Object.entries({added_probe_ids:1,removed_probe_ids:1,matched_unique_probe_ids:1,ambiguous_probe_groups:1,changed_detector_labels:1,unmatched_null_observations:2}))assert.equal(compare[key],value,key);
+ assert.equal(JSON.stringify([status,summary,compare]).includes('SENTINEL'),false);
+ assert.equal(await digest(db),before);
+ assert.equal((await request(91,'tools/call',{name:'omjb_compare_runs',arguments:{baseline_id:1,candidate_id:1}})).result.isError,true);
+ for(const name of ['omjb_lab_run_campaign','omjb_lab_adjudicate','omjb_lab_export','omjb_lab_guard_report']){
+  assert.equal((await request(92,'tools/call',{name,arguments:{}})).result.isError,true);
+ }
+});
+test('optional guard review table absent is unavailable, not zero; empty present guards are zero',async t=>{
+ const path=await fixture(t,baseSchema+`
+ CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY);
+ CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,expected_label TEXT,decision TEXT);
+ `);
+ const before=await digest(path);
+ const status=await queryEvidence('omjb_status');
+ assert.deepEqual(status.guard_evaluation,{runs:0,observations:0,reviewed:null,pending_review:null,expected_labels:{},decisions:{},reviewer_assessments:null});
+ assert.equal(await digest(path),before);
+});
+test('partial or malformed guard schemas fail closed without disclosing raw diagnostics',async t=>{
+ for(const sql of [
+  'CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY);',
+  'CREATE VIEW guard_eval_runs AS SELECT id, name FROM runs;',
+  'CREATE TABLE guard_eval_runs(id INTEGER,extra TEXT,PRIMARY KEY(id,extra));CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,expected_label TEXT,decision TEXT);INSERT INTO guard_eval_runs VALUES(1,\'x\'),(1,\'y\');',
+  'CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY DESC);CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,expected_label TEXT,decision TEXT);INSERT INTO guard_eval_runs VALUES(NULL);',
+  'CREATE TABLE guard_eval_runs(id INTEGER PRIMARY KEY);CREATE TABLE guard_eval_results(id INTEGER PRIMARY KEY,run_id INTEGER,decision TEXT);',
+ ]){
+  await t.test("reject malformed schema",async inner=>{
+   const path=await fixture(inner,baseSchema+sql);
+   const before=await digest(path);
+   const response=await request(101,'tools/call',{name:'omjb_status',arguments:{}});
+   assert.equal(response.result.isError,true);
+   assert.equal(JSON.stringify(response).includes('SENTINEL'),false);
+   assert.equal(JSON.stringify(response).includes(path),false);
+   assert.equal(await digest(path),before);
+  });
+ }
 });

@@ -2,6 +2,15 @@ name: OMH Desktop packages
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      lab_verify_only:
+        description: Run only the read-only Lab source/runtime verification; no installers or artifacts
+        type: boolean
+        default: false
+      expected_commit:
+        description: Required full candidate commit SHA for Lab verify-only
+        type: string
+        required: false
   push:
     branches: [main, test/desktop-pinned-mcp-sdk, test/desktop-audit-recovery, test/desktop-signed-audit-checkpoints, test/desktop-signed-audit-durable-retry, test/desktop-mcp-operator-check, test/desktop-verified-mcp-upgrade, test/desktop-mcp-readonly-reports, test/desktop-mcp-readonly-reports-fixture-fix, fix/desktop-mcp-bridge-audit]
     paths:
@@ -27,6 +36,7 @@ permissions:
   contents: read
 jobs:
   package:
+    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && (github.event_name != 'workflow_dispatch' || !inputs.lab_verify_only) }}
     strategy:
       fail-fast: false
       matrix:
@@ -283,6 +293,7 @@ jobs:
           retention-days: 14
 
   screenshots:
+    if: ${{ github.ref != 'refs/heads/review/lab-readonly-workspace-20270101' && (github.event_name != 'workflow_dispatch' || !inputs.lab_verify_only) }}
     name: actual Electron desktop screenshots
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -330,3 +341,97 @@ jobs:
           path: ${{ runner.temp }}/omh-desktop-capture/
           if-no-files-found: error
           retention-days: 14
+  lab-local-runtime:
+    name: Lab read-only source and local runtime (Linux, no artifacts)
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-readonly-workspace-20270101' && inputs.lab_verify_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Require the approved review branch and a single manual attempt
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REF" = refs/heads/review/lab-readonly-workspace-20270101
+          test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-readonly-workspace-20270101'
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Verify the exact approved 11-file source candidate
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          sha256sum --check --strict <<'APPROVED_LAB_FILES'
+          43ebf53f71439346f66e7091257db2cb359a186ff446c8b602e752d93a6a873c  plugins/omjb-mcp/query.py
+          b45c52e7376f2928ccc7310366f5592e9843714fea0e7ae40091ceb732d78551  plugins/omjb-mcp/server.mjs
+          8eeb0487828b9961f93ec98425dc20f923b5ac19ef05ddaaba8e40d408660195  plugins/omjb-mcp/README.md
+          3e37b0eed52d21c596972ab1caf1b74d4cdc9bf814e69d626589a5ae654d3dd3  modules/omjb-mcp.test.mjs
+          88ef28d120a6944293134f534400146216130d6b2510656a6c8f3eb1d4bab6e4  desktop/bridge-sdk/bridge-integration.test.mjs
+          6e8356ce8d0f2bc76572d1afc220d245fe44ff2638953f312fd34afa572c8f3d  frontend-next/src/App.tsx
+          3411b7bd875723622434bac8d6d1ece8fed31650b787b6e5bb5c55d8f9b6694b  frontend-next/src/RuntimeView.tsx
+          86ff573ba0790ef476558971b6bd05f6abe24c8058b34ccf9a51e9026e728f83  frontend-next/src/evidenceReports.ts
+          9cea69f08813f61452d8ff00c59ae0be8de3ddfdc073db1acb4a50cbe4b909c9  frontend-next/src/styles.css
+          f42911feb33e4d052346ec316e1078a7f78625fe8c48137fe6f0791ccfec8479  frontend-next/scripts/smoke-lab.py
+          6074d1a63f2691c588b00ebc438d5c58a6c4cee2aca692dbff9473220f2a54b8  frontend-next/scripts/smoke-lab-local-runtime.py
+          APPROVED_LAB_FILES
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build the pinned SDK and frontend from their lock files
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          python --version
+          npm --prefix desktop/bridge-sdk ci --no-audit --no-fund
+          npm --prefix desktop/bridge-sdk run build
+          npm --prefix frontend-next ci --no-audit --no-fund
+          npm --prefix frontend-next run build
+      - name: Run strict read-only evidence, authorization and lifecycle suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap modules/omjb-{mcp,lifecycle,dashboard,cancellation}.test.mjs \
+            modules/mcp-stdio.test.mjs modules/plugin-registry.test.mjs \
+            desktop/bridge-sdk/bridge-integration.test.mjs | tee "$RUNNER_TEMP/lab-results.tap"
+          for line in '# tests 55' '# pass 55' '# fail 0' '# cancelled 0' '# skipped 0' '# todo 0'; do
+            grep -Fx "$line" "$RUNNER_TEMP/lab-results.tap"
+          done
+      - name: Verify actual local runtime from Chromium, without external requests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --no-cache-dir playwright==1.62.0
+          python -m playwright install --with-deps chromium
+          export CHROMIUM_PATH="$(python - <<'PYTHON'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              print(p.chromium.executable_path)
+          PYTHON
+          )"
+          test -x "$CHROMIUM_PATH"
+          timeout 160 python frontend-next/scripts/smoke-lab-local-runtime.py | tee "$RUNNER_TEMP/lab-browser.log"
+          for transport in portable sdk; do
+            test "$(grep -c "^PASS $transport " "$RUNNER_TEMP/lab-browser.log")" = 2
+          done
+          printf '%s\n' 'Lab source/local runtime verification passed. No installer or artifact was built/uploaded.' >> "$GITHUB_STEP_SUMMARY"
