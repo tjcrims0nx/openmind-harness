@@ -413,7 +413,7 @@ test('settings and evidence survive a crash and restart unchanged',async t=>{
  process.env.OMJB_PYTHON=python;
  try{
   const status=await queryEvidence('omjb_status');
-  assert.deepEqual(status,{configured:true,runs:1,observations:1,read_only:true});
+  assert.deepEqual(status,{configured:true,runs:1,observations:1,read_only:true,matched_pair_review:{state:'invalid',source_kind:'checkpoint_counts'}});
  }finally{
   if(oldDb===undefined)delete process.env.OMJB_DB_PATH;else process.env.OMJB_DB_PATH=oldDb;
   if(oldPy===undefined)delete process.env.OMJB_PYTHON;else process.env.OMJB_PYTHON=oldPy;

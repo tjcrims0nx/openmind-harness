@@ -327,3 +327,85 @@ button:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-vis
 .personal-provider-form{display:grid;gap:.6rem}
 .personal-provider-form button{justify-self:start}
 .personal-provider-actions{display:flex;flex-wrap:wrap;gap:.5rem}
+
+/* Dedicated read-only evidence workspace, using existing runtime surfaces. */
+.lab-note{padding-top:14px;line-height:1.6}
+.lab-report{margin:12px 19px;padding:14px;border:1px solid #654078;background:#20192b;border-radius:12px;overflow-wrap:anywhere}
+.lab-report h2{margin:0 0 8px;font-size:14px}
+.lab-report li{font-size:13px;line-height:1.6;color:#eadcf4}
+
+/* Isolated Lab visual candidate: existing purple identity and trust gates. */
+.lab-page{--lab-ink:var(--preview-ink,#f5f1fb);--lab-muted:var(--preview-muted,#c7b8d7);--lab-accent:var(--preview-accent,#d5a4ff);--lab-line:rgba(174,134,213,.24);--lab-fill:rgba(34,24,49,.76);--lab-surface:rgba(20,15,30,.94);min-width:0}
+.lab-page .runtime-heading{margin-bottom:24px}
+.lab-page .runtime-heading h1{font-weight:690;letter-spacing:-.045em}
+.lab-page .runtime-heading p{color:var(--lab-muted);max-width:54ch;line-height:1.5}
+.lab-page .runtime-refresh{min-height:44px;background:var(--lab-fill);border-color:var(--lab-line);color:var(--lab-ink);border-radius:10px}
+.lab-page .runtime-refresh:disabled{opacity:.55}
+.lab-page [role=alert]{border:1px solid rgba(230,160,198,.32);background:rgba(91,32,67,.36);color:#f9d7e7;padding:12px 16px;border-radius:12px;line-height:1.5;font-size:13px;overflow-wrap:anywhere}
+.lab-card{background:linear-gradient(145deg,rgba(42,26,59,.82),rgba(17,13,26,.97) 46%);border-color:var(--lab-line);border-radius:18px;box-shadow:0 16px 42px #05030955;min-width:0;color:var(--lab-ink)}
+.lab-card .runtime-list-title{gap:12px;flex-wrap:wrap;padding:20px 22px 14px;border-bottom:0}
+.lab-card .runtime-list-title strong{font-size:clamp(16px,2.6vw,21px);font-weight:700;letter-spacing:-.025em}
+.lab-card .runtime-list-title span,.lab-source-badge{display:inline-flex;padding:6px 10px;background:#8a52bb20;color:var(--lab-accent);border:1px solid #b17fdf43;border-radius:999px;font-size:11px;line-height:1.2}
+.lab-access{display:flex;gap:6px 14px;flex-wrap:wrap;padding:0 22px 16px;color:var(--lab-muted);font-size:12px}
+.lab-access span{display:inline-flex;align-items:center;gap:6px;line-height:1.4}
+.lab-access span::before{content:"";width:5px;height:5px;flex:none;border-radius:50%;background:var(--lab-accent)}
+.lab-card .runtime-record{margin:0 16px 0;padding:16px 12px;gap:12px;border:0;border-top:1px solid var(--lab-line);border-bottom:1px solid var(--lab-line)}
+.lab-card .runtime-record strong{font-size:14px;font-weight:650}
+.lab-card .runtime-record p{font-size:12px;line-height:1.5;color:var(--lab-muted);margin-top:6px}
+.lab-card .runtime-status{border-color:var(--lab-line);background:#100c1a99;color:var(--lab-muted);font-weight:650}
+.lab-card .runtime-status.connected{color:#dbc0fa;border-color:#b88be566;background:#5b317039;box-shadow:none}
+.lab-intro{padding:16px 22px 0;min-width:0}
+.lab-intro h2,.lab-card .lab-report-heading h2,.lab-card .lab-report h2{margin:0 0 5px;font-size:15px;letter-spacing:-.015em;font-weight:680;color:var(--lab-ink)}
+.lab-card .lab-note{padding:0;margin:0;color:var(--lab-muted);font-size:12px;line-height:1.6;max-width:78ch}
+.lab-card .evidence-actions{border-color:transparent;padding:12px 22px 18px;gap:8px;min-width:0}
+.lab-card .evidence-actions button{min-height:44px;padding:10px 13px;border:1px solid var(--lab-line);border-radius:10px;background:var(--lab-fill);color:var(--lab-ink);font-size:13px;white-space:normal;line-height:1.35}
+.lab-card .evidence-actions button.lab-primary{background:var(--lab-accent);color:#211329;font-weight:700;border-color:transparent}
+.lab-card .evidence-actions button.lab-primary:not(:disabled):hover{background:#e9ccff;color:#211329}
+.lab-card .evidence-actions button:disabled{opacity:.46;cursor:not-allowed}
+.lab-card .lab-empty{margin:0 16px 16px;padding:15px 16px;border-radius:13px;border:1px dashed var(--lab-line);background:#7b4a9910;color:var(--lab-muted)}
+.lab-card .lab-empty strong{font-size:14px;color:var(--lab-ink);font-weight:650}
+.lab-card .lab-empty p,.lab-card .lab-report p,.lab-card .lab-report-heading p{font-size:12px;color:var(--lab-muted);line-height:1.5;margin:5px 0 0}
+.lab-card .lab-report{background:var(--lab-surface);border-color:var(--lab-line);margin:0 16px 16px;border-radius:14px;padding:16px;min-width:0;color:var(--lab-ink)}
+.lab-card .lab-report>strong{display:block;font-size:15px;font-weight:680;margin:0 0 11px;line-height:1.4}
+.lab-card .lab-report ul{margin:12px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:8px}
+.lab-card .lab-report li{border-radius:9px;border:1px solid var(--lab-line);background:var(--lab-fill);padding:12px 13px;min-width:0;color:var(--lab-ink);font-size:13px;line-height:1.45;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.lab-card .lab-overview li:nth-child(-n+2){font-size:17px;font-weight:670;letter-spacing:-.015em;color:var(--lab-accent)}
+.lab-card .lab-review-title{display:flex;align-items:start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lab-card .lab-review-title h2{margin:0}
+.lab-card .lab-pair-counts{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
+.lab-card .lab-pair-counts li{display:grid;gap:7px;grid-template-rows:auto 1fr;align-items:start}
+.lab-card .lab-pair-counts li span{font-size:12px;color:var(--lab-muted);line-height:1.4}
+.lab-card .lab-pair-counts li strong{font-size:24px;line-height:1.25;letter-spacing:-.025em;font-weight:680}
+.lab-card .lab-pair-total strong{color:var(--lab-accent)}
+.lab-card .lab-missing-note{padding:12px;border:1px dashed var(--lab-line);border-radius:9px;margin:12px 0 0;background:#7b4a9910;color:var(--lab-muted);font-size:13px;line-height:1.5}
+.lab-card .evidence-reports{margin:0 16px 16px;padding:16px;display:flex;flex-wrap:wrap;align-items:end;gap:12px;background:var(--lab-surface);border:1px solid var(--lab-line);border-radius:14px}
+.lab-card .lab-report-heading{flex:1 0 100%}
+.lab-card .evidence-reports label{gap:7px;min-width:0;flex:1 1 9rem;color:var(--lab-muted);font-size:12px}
+.lab-card .evidence-reports :is(select,input){height:44px;min-height:44px;max-width:100%;width:100%;box-sizing:border-box;border-color:var(--lab-line);background:#16101f;color:var(--lab-ink);border-radius:9px;padding:8px 10px;font-size:14px}
+.lab-card .evidence-reports button{flex:1 1 9rem}
+.lab-card .lab-boundary{border-top:1px solid var(--lab-line);margin:4px 16px 0;padding:14px 6px 8px;font-size:12px;line-height:1.5;color:var(--lab-muted)}
+.lab-card .lab-audit-note,.lab-card>p[role=status]{padding:0 22px 12px;color:var(--lab-muted);line-height:1.5;font-size:12px}
+.lab-card>p[role=status]{color:var(--lab-accent)}
+.lab-page :is(button,input,select):focus-visible{outline:2px solid var(--lab-accent);outline-offset:3px}
+@media(max-width:600px){
+ .lab-page .runtime-heading{gap:8px;align-items:start;margin-bottom:14px}
+ .lab-page .runtime-heading p{font-size:12px}
+ .lab-page .runtime-refresh{min-height:40px;padding-inline:10px}
+ .lab-card .runtime-list-title{padding:16px 14px 12px;gap:8px}
+ .lab-card .runtime-list-title span,.lab-source-badge{padding:5px 8px;font-size:10px}
+ .lab-access{padding:0 14px 12px;gap:4px 10px;font-size:11px}
+ .lab-card .runtime-record{margin:0 10px;padding:14px 4px}
+ .lab-intro{padding:14px 14px 0}
+ .lab-card .evidence-actions{padding:12px 14px 14px}
+ .lab-card .evidence-actions button{flex:1 1 100px}
+ .lab-card .evidence-actions:not(.evidence-reports) button.lab-primary{flex:1 0 100%}
+ .lab-card .evidence-reports :is(label,button){flex:1 0 100%}
+ .lab-card .evidence-reports :is(select,input){font-size:16px}
+ .lab-card .lab-empty,.lab-card .lab-report,.lab-card .evidence-reports{margin:0 10px 12px;padding:12px}
+ .lab-card .lab-report li{font-size:13px;padding:10px}
+ .lab-card .lab-overview li:nth-child(-n+2){font-size:16px}
+ .lab-card .lab-pair-counts{grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr))}
+ .lab-card .lab-pair-counts li strong{font-size:21px}
+ .lab-card .lab-boundary{margin:4px 10px;padding:12px 4px 6px}
+ .lab-card .lab-audit-note,.lab-card>p[role=status]{padding:0 14px 12px}
+}

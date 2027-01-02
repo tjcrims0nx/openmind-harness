@@ -1,10 +1,13 @@
-name: Reviewed desktop Apple Silicon DMG
+name: Read-only Lab mounted Apple Silicon DMG (review only)
 'on':
   workflow_call:
     inputs:
-      retain-installer:
-        type: boolean
-        default: false
+      expected-commit:
+        type: string
+        required: true
+      expected-workflow-sha256:
+        type: string
+        required: true
 permissions:
   contents: read
 jobs:
@@ -16,18 +19,76 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
-      - name: Exact reviewed branch and standard Apple Silicon runner
+      - name: Exact reviewed branch, source manifest, and standard Apple Silicon runner
         shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected-commit }}
+          EXPECTED_WORKFLOW: ${{ inputs.expected-workflow-sha256 }}
+          REPOSITORY_PRIVATE: ${{ toJSON(github.event.repository.private) }}
+          OMH_RUNNER_KIND: ${{ runner.environment }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
-          test "$GITHUB_REF" = refs/heads/build/updated-desktop-20261229-mac
-          test "$GITHUB_EVENT_NAME" = push
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test "$(git rev-parse HEAD^)" = c7223f9d50342ab4ff39c9221cbc2523ab5fdf82
-          test "$(git rev-parse 'HEAD^1^{tree}')" = 581ca56bb0d3f2b1a646bca778be972b6f240c60
-          test "$(git rev-parse HEAD:frontend-next/src)" = e79b0adf65cdb088840bf76dce998072e143ad43
+          test "$REPOSITORY_PRIVATE" = false
+          test "$GITHUB_REF" = refs/heads/review/lab-mac-native-20270102
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$OMH_RUNNER_KIND" = github-hosted
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_WORKFLOW" =~ ^[a-f0-9]{64}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD^)" = f6635f26341567f93519fd2afb3cfa2ca18e3eb6
+          test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
           test "$(uname -m)" = arm64
+          test "$(uname -s)" = Darwin
+          echo "$EXPECTED_WORKFLOW  .github/workflows/desktop-reviewed-macos.yml" | shasum -a 256 -c -
+          cat > "$RUNNER_TEMP/mac-lab-reviewed-paths.txt" <<'PATHS'
+          .github/workflows/desktop-packages.yml
+          .github/workflows/desktop-reviewed-macos.yml
+          desktop/bridge-sdk/bridge-integration.test.mjs
+          desktop/smoke_controls.py
+          frontend-next/scripts/matched-pair-review.test.mjs
+          frontend-next/scripts/smoke-lab-local-runtime.py
+          frontend-next/scripts/smoke-lab.py
+          frontend-next/scripts/smoke-matched-pair.py
+          frontend-next/src/App.tsx
+          frontend-next/src/RuntimeView.tsx
+          frontend-next/src/evidenceReports.ts
+          frontend-next/src/matchedPairReview.ts
+          frontend-next/src/styles.css
+          modules/omjb-checkpoint-review.test.mjs
+          modules/omjb-lifecycle.test.mjs
+          modules/omjb-mcp.test.mjs
+          plugins/omjb-mcp/README.md
+          plugins/omjb-mcp/query.py
+          plugins/omjb-mcp/server.mjs
+          plugins/omjb-mcp/test_checkpoint_review.py
+          scripts/smoke-installed-macos-lab.mjs
+          PATHS
+          git diff --name-only HEAD^ HEAD | LC_ALL=C sort > "$RUNNER_TEMP/mac-lab-actual-paths.txt"
+          cmp "$RUNNER_TEMP/mac-lab-reviewed-paths.txt" "$RUNNER_TEMP/mac-lab-actual-paths.txt"
+          shasum -a 256 -c - <<'SHA256'
+          88ef28d120a6944293134f534400146216130d6b2510656a6c8f3eb1d4bab6e4  desktop/bridge-sdk/bridge-integration.test.mjs
+          4e6a5187e72bad93342f7afc793770ef043befce389ddfa3f6f4882b30952cac  desktop/smoke_controls.py
+          9a209ea1ca834dce903fbb717a87c201cce089d854eb278fee30245de4f9044c  frontend-next/scripts/matched-pair-review.test.mjs
+          23e25a8df976d2ab8c66c822a86460ca542f72f0ecfecbb70d2611da7ff2f92c  frontend-next/scripts/smoke-lab-local-runtime.py
+          f42911feb33e4d052346ec316e1078a7f78625fe8c48137fe6f0791ccfec8479  frontend-next/scripts/smoke-lab.py
+          9217ea95cd579607d3bb81a229fb845ec116e0aaff8696c612bf8b89c770bd9e  frontend-next/scripts/smoke-matched-pair.py
+          f6e40603a7b1113bd8851ef569058a5ed93deda61564380b6fe457ef627bdf7a  frontend-next/src/App.tsx
+          6fc23fb84a997c29b139703b8905f2197a091a048231882b92efa3fd55e8359a  frontend-next/src/RuntimeView.tsx
+          86ff573ba0790ef476558971b6bd05f6abe24c8058b34ccf9a51e9026e728f83  frontend-next/src/evidenceReports.ts
+          18518145efa1bd0ae136f18d07bd8afc1eea19e9382e63083dd5c98d5b33903b  frontend-next/src/matchedPairReview.ts
+          f110e2fae453ae262898fd58dfc7033d9e93dde44f4e16ab5dd3787cb95ee24f  frontend-next/src/styles.css
+          5578ba6d20b912f98a0ac82dd55afaa81a118fbbec91d09c451989aa07443910  modules/omjb-checkpoint-review.test.mjs
+          0770474f1f2b485b8a1bbd85bb25871c28831290b2b89810dc04a5b23f99b13d  modules/omjb-lifecycle.test.mjs
+          758aaeed1a671a19bff3ad10d8f4e1bce671c13e4c2a38cc232fbde0d3fab880  modules/omjb-mcp.test.mjs
+          27024ca0203cfacf71448f26ae38d5c9fcfa069af18da707c13c24039913c698  plugins/omjb-mcp/README.md
+          d01d30a4a3345fc5c87e3feb43f1643314c1538b64b131cabb0313c65b522fa1  plugins/omjb-mcp/query.py
+          ad6d7968f41dd7e59ad03ca48842971824caabf975fa64d4301c4fe1c08bde8e  plugins/omjb-mcp/server.mjs
+          4c998886b96844be751f3d4da2c3977372b8bee84e2e4148460c70e6440c4552  plugins/omjb-mcp/test_checkpoint_review.py
+          859e145b19710410ef6c6b84651a941a19dc6fadc9363e4df7a94e996b09a05b  scripts/smoke-installed-macos-lab.mjs
+          SHA256
           git rev-parse 'HEAD^{tree}'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -48,8 +109,8 @@ jobs:
           bash scripts/build-macos-evidence-owner.sh
           export NODE_PATH="$PWD/desktop/node_modules"
           unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
-          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-owner-control,omjb-mac-legacy-record,omjb-mcp,mcp-stdio,mcp,model-default}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/personal-provider-settings.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
-          for summary in '# tests 178' '# pass 177' '# fail 0' '# cancelled 0' '# skipped 1'; do
+          node --test --test-concurrency=2 --test-reporter=tap modules/{desktop-personal-providers,desktop-provider-models,provider-auth,provider-config,provider-routing,provider-connectors,chat-files,chat-stream,omh-chat,omjb-cancellation,omjb-dashboard,omjb-lifecycle,omjb-owner-control,omjb-mac-legacy-record,omjb-mcp,mcp-stdio,mcp,model-default,omjb-checkpoint-review}.test.mjs desktop/bridge-sdk/bridge-integration.test.mjs frontend-next/scripts/{personal-provider-settings,matched-pair-review}.test.mjs desktop/desktop.test.cjs | tee "$RUNNER_TEMP/omh-source-suite.tap"
+          for summary in '# tests 209' '# pass 208' '# fail 0' '# cancelled 0' '# skipped 1'; do
             grep -Fx "$summary" "$RUNNER_TEMP/omh-source-suite.tap"
           done
           grep -F '# SKIP Linux procfs environment inspection' "$RUNNER_TEMP/omh-source-suite.tap"
@@ -57,6 +118,7 @@ jobs:
           for summary in '# tests 8' '# pass 8' '# fail 0' '# cancelled 0' '# skipped 0'; do
             grep -Fx "$summary" "$RUNNER_TEMP/omh-coding-core.tap"
           done
+          python3 -B plugins/omjb-mcp/test_checkpoint_review.py -v
           node scripts/smoke-native-evidence-owner.mjs
           npm install --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-audit --no-fund playwright-core@1.56.0 @electron/asar@3.4.1
       - name: Package ad-hoc Apple Silicon DMG and verify full runtime inventory
@@ -82,8 +144,9 @@ jobs:
           test "${#packages[@]}" = 1
           dmg="${packages[0]}"
           umask 077
-          root=$(mktemp -d)
+          root=$(mktemp -d "$RUNNER_TEMP/omh-mac-review.XXXXXXXX")
           root=$(cd "$root" && pwd -P)
+          printf 'OMH_MAC_REVIEW_ROOT=%s\n' "$root" >> "$GITHUB_ENV"
           mkdir -p "$root/mount" "$root/install" "$root/profile" "$root/config" "$RUNNER_TEMP/omh-mac-evidence"
           hdiutil verify "$dmg"
           hdiutil attach -readonly -nobrowse -mountpoint "$root/mount" "$dmg"
@@ -217,37 +280,61 @@ jobs:
           assert all(result[k]==0 for k in ('rendererChatRequests','externalRendererRequests','upstreamRequests'))
           print('PASS: mounted local Coding editor receipts bound to exact candidate SHA; native personal source request remains untested.')
           PYRECEIPT
+      - name: Mounted package read-only Lab acceptance (synthetic evidence)
+        shell: bash
+        timeout-minutes: 8
+        env:
+          NODE_PATH: ${{ runner.temp }}/driver/node_modules
+        run: |
+          set -euo pipefail
+          unset OPENAI_API_KEY GEMINI_API_KEY ANTHROPIC_API_KEY
+          export OMJB_PYTHON=$(command -v python3)
+          shopt -s nullglob
+          packages=(dist/desktop/OMH-Desktop-*-mac-arm64.dmg)
+          test "${#packages[@]}" = 1
+          printf '%s  %s\n' "$OMH_DESKTOP_PACKAGE_SHA256" "${packages[0]}" | shasum -a 256 -c -
+          codesign --verify --deep --strict "${OMH_TEST_APP%/Contents/MacOS/*}"
+          node scripts/smoke-installed-macos-lab.mjs "$OMH_TEST_APP" | tee "$RUNNER_TEMP/omh-mac-lab.log"
+          python3 - "$RUNNER_TEMP/omh-mac-lab.log" <<'PYLAB'
+          import json, os, pathlib, re, sys
+          lines=[line for line in pathlib.Path(sys.argv[1]).read_text().splitlines() if line.startswith('OMH_INSTALLED_LAB_PASS=')]
+          assert len(lines)==1
+          receipt=json.loads(lines[0].split('=',1)[1])
+          assert receipt['platform']=='darwin' and receipt['commit']==os.environ['GITHUB_SHA']
+          assert receipt['packageSha256']==os.environ['OMH_DESKTOP_PACKAGE_SHA256']
+          expected={'launches':3,'approvedUIQueries':6,'approvedRecoveryQuery':1,
+                    'unauthorizedQueryHttp403':4,'unauthorizedEnableHttp403':1,
+                    'unauthorizedEnableDirectHttp403':1,'unlistedQueryHttp400':1,
+                    'cancelledDialogs':3,'cancelledInFlight':1,'auditEvents':26,
+                    'labRendererProviderRequests':0,'labRendererForeignRequests':0,
+                    'verifiedPackagedResources':10,'matchedPairAggregateChecks':2}
+          assert all(receipt[k]==v for k,v in expected.items())
+          assert all(receipt[k] is True for k in ('databaseUnchanged','databaseIntegrity','privacy','ownedEvidenceChildrenExited'))
+          assert receipt['verifiedFrontendFiles']>0
+          assert re.fullmatch('[0-9a-f]{64}',receipt['frontendInventorySha256'])
+          assert re.fullmatch('[0-9a-f]{64}',receipt['macOwnerMatcherSha256'])
+          print('PASS: mounted read-only Lab, aggregate validation, authorization, cancellation, persistence and exact package provenance')
+          PYLAB
+          printf '%s  %s\n' "$OMH_DESKTOP_PACKAGE_SHA256" "${packages[0]}" | shasum -a 256 -c -
+          codesign --verify --deep --strict "${OMH_TEST_APP%/Contents/MacOS/*}"
       - name: Native Cocoa chooser and synthetic recipient verification
         shell: bash
         timeout-minutes: 7
         env:
           OMH_RUNNER_KIND: ${{ runner.environment }}
         run: bash scripts/mac-ui/run.sh
-      - name: Stage only verified exact candidate installer
-        if: inputs.retain-installer
+      - name: Cleanup disposable mounted review
+        if: always()
         shell: bash
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          packages=(dist/desktop/OMH-Desktop-*-mac-arm64.dmg)
-          test "${#packages[@]}" = 1
-          dmg="${packages[0]}"
-          test "$(shasum -a 256 "$dmg" | awk '{print $1}')" = "$OMH_DESKTOP_PACKAGE_SHA256"
-          bytes=$(stat -f '%z' "$dmg")
-          test "$bytes" -gt 0
-          test "$bytes" -le 157286400
-          mkdir -p mac-output
-          cp "$dmg" dist/desktop/SHA256SUMS.txt mac-output/
-          (cd mac-output && shasum -a 256 -c SHA256SUMS.txt)
-          printf 'Exact tested candidate bytes: %s\n' "$bytes"
-      - name: Retain test candidate, not a release
-        if: inputs.retain-installer
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: omh-desktop-macos-arm64-candidate
-          path: |
-            mac-output/OMH-Desktop-*-mac-arm64.dmg
-            mac-output/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+          if [[ -n "${OMH_MAC_REVIEW_ROOT:-}" ]]; then
+            base=$(cd "$RUNNER_TEMP" && pwd -P)
+            case "$OMH_MAC_REVIEW_ROOT" in "$base"/omh-mac-review.*) ;; *) exit 1 ;; esac
+            test -d "$OMH_MAC_REVIEW_ROOT" && test ! -L "$OMH_MAC_REVIEW_ROOT"
+            if test -d "$OMH_MAC_REVIEW_ROOT/mount/OpenMind Harness.app"; then
+              hdiutil detach "$OMH_MAC_REVIEW_ROOT/mount"
+            fi
+            rm -rf -- "$OMH_MAC_REVIEW_ROOT"
+          fi
+          echo 'No upload or release; runner-local synthetic evidence only. Overall success requires native Cocoa consent.'

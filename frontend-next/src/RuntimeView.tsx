@@ -1,7 +1,8 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DataAnalysis} from './DataAnalysis';
 import {NativeApprovals} from './NativeApprovals';
-import {boundedEvidenceId,evidenceReportRows,evidenceReports,type ReportKind} from './evidenceReports';
+import {boundedEvidenceId,evidenceReportRows,evidenceStatusRows,evidenceReports,type ReportKind} from './evidenceReports';
+import {matchedPairReview,type MatchedPairReview} from './matchedPairReview';
 
 type RecordLike=Record<string,unknown>;
 type RecordAction={label:string;endpoint:string;body:RecordLike;admin?:boolean;report?:ReportKind};
@@ -60,7 +61,7 @@ type RuntimeState={
   evidenceMcp?:EvidenceMcp|null;
   adminActionsAvailable?:boolean;
 };
-type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Logs'|'Schedules'|'Skills';
+type View='Workspace'|'Agents'|'Tasks'|'Memory'|'Workflows'|'Plugins'|'Lab'|'Logs'|'Schedules'|'Skills';
 type Operation='enable'|'disable'|'retry'|'check'|ReportKind;
 type Outcome='Cancelled'|'Approved'|'Completed'|'Failed';
 // Only fixed operation and outcome names belong here. Never retain a token,
@@ -82,6 +83,7 @@ const DATA:Record<View,{key:keyof RuntimeState;heading:string;description:string
  Memory:{key:'memory',heading:'Memory',description:'Scoped notes and context metadata'},
  Workflows:{key:'workflowSteps',heading:'Workflows',description:'Dependent task steps and execution'},
  Plugins:{key:'plugins',heading:'Plugins',description:'Registered OMH capabilities'},
+ Lab:{key:'evidenceMcp',heading:'Lab',description:'Local read-only safety evaluation and evidence reports'},
  Schedules:{key:'schedules',heading:'Schedules',description:'Manage scheduled work'},
  Skills:{key:'skills',heading:'Skills',description:'Review skill proposals'},
  Logs:{key:'traces',heading:'Logs',description:'Recent redacted runtime events'}
@@ -114,6 +116,9 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
  const [busy,setBusy]=useState(false);
  const [actionError,setActionError]=useState('');
  const [evidenceCheckPassed,setEvidenceCheckPassed]=useState(false);
+ const [statusRows,setStatusRows]=useState<string[]|null>(null);
+ const [pairReview,setPairReview]=useState<MatchedPairReview|null>(null);
+ const isLab=view==='Lab';
  const [reportKind,setReportKind]=useState<ReportKind>('runs');
  const [reportFirst,setReportFirst]=useState('10');
  const [reportSecond,setReportSecond]=useState('');
@@ -122,16 +127,17 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
  const refresh=useCallback(async()=>{
   setLoading(true);setError('');
   // A new snapshot may refer to a different evidence process or database.
-  setReportResult(null);setEvidenceCheckPassed(false);
+  setReportResult(null);setEvidenceCheckPassed(false);setStatusRows(null);setPairReview(null);
   try{
+   if(isLab&&!local)throw Error('The Lab is available only in your local Harness runtime.');
    if(!local&&!token)throw Error('Connect with your dashboard access token to view remote runtime status.');
    const response=await fetch('/api/state',{headers:local?{}:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(12000)});
    if(!response.ok)throw Error(response.status===503?'Remote Harness runtime is not connected. Chat may still work.':'Runtime request failed (HTTP '+response.status+').');
    const data=await response.json() as RuntimeState;
    setState(data);
-  }catch(e){setState(null);setError(e instanceof Error?e.message:'Runtime unavailable');}
+  }catch(e){setState(null);setError(isLab?(local?'Local Lab runtime unavailable.':'The Lab is available only in your local Harness runtime.'):(e instanceof Error?e.message:'Runtime unavailable'));}
   finally{setLoading(false);}
- },[local,token]);
+ },[local,token,isLab]);
  useEffect(()=>{void refresh();},[refresh]);
  const executeEvidenceAction=useCallback(async(action:'enable'|'disable'|'retry'|'check',adminToken:string)=>{
   if(!local||((action==='enable'||action==='check')&&!adminToken))return;
@@ -153,16 +159,17 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
      :response.status===503?'Evidence query unavailable.':'Evidence request failed (HTTP '+response.status+').');
    }
    if(action==='check'){
-    const result=await response.json() as {read_only?:boolean};
-    if(result.read_only!==true)throw Error('Evidence did not confirm read-only mode.');
+    const result=await response.json() as {read_only?:boolean;configured?:boolean};
+    if(result.read_only!==true||result.configured===false)throw Error('Evidence did not confirm read-only mode.');
+    if(isLab){setStatusRows(evidenceStatusRows(result));setPairReview(matchedPairReview(result));}
     setEvidenceCheckPassed(true);
    }else{
     await refresh();
    }
    record?.(action,'Completed');
-  }catch(e){record?.(action,'Failed');setActionError(e instanceof Error?e.message:'Request failed');}
+  }catch(e){record?.(action,'Failed');if(isLab){setStatusRows(null);setPairReview(null);}setActionError(isLab?'Read-only evidence request unavailable. Check registration and authorization.':(e instanceof Error?e.message:'Request failed'));}
   finally{setBusy(false);}
- },[local,refresh,record]);
+ },[local,refresh,record,isLab]);
  const executeRecordAction=async(action:RecordAction,adminToken:string)=>{
   if(!local||busy||(action.admin&&!adminToken))return;
   setBusy(true);setActionError('');
@@ -180,25 +187,26 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
    if(action.report)record?.(action.report,'Completed');
   }catch(e){
    if(action.report)record?.(action.report,'Failed');
-   setActionError(e instanceof Error?e.message:'Runtime action failed');
+   setActionError(isLab?'Evidence query unavailable. Check registration and authorization.':(e instanceof Error?e.message:'Runtime action failed'));
   }
   finally{setBusy(false);}
  };
  function evidenceAction(action:'enable'|'disable'|'retry'|'check'){
-  if(!local||busy||pendingAction)return;
+  if(!local||loading||busy||pendingAction)return;
   setActionError('');
+  setEvidenceCheckPassed(false);setStatusRows(null);setPairReview(null);setReportResult(null);
   setPendingAction({kind:'evidence',action,
    label:action==='enable'?'Enable read-only evidence MCP':action==='disable'?'Disable evidence MCP':
     action==='retry'?'Retry evidence MCP connection':'Check read-only evidence',
    admin:action==='enable'||action==='check'});
  }
  function recordAction(action:RecordAction){
-  if(!local||busy||pendingAction)return;
+  if(!local||loading||busy||pendingAction)return;
   setActionError('');
   setPendingAction({kind:'record',action,label:action.label,admin:!!action.admin});
  }
  function requestEvidenceReport(){
-  if(view!=='Plugins'||!local||!state?.evidenceMcp?.connected||!state.adminActionsAvailable||busy||pendingAction)return;
+  if((view!=='Plugins'&&view!=='Lab')||!local||!state?.evidenceMcp?.connected||!state.adminActionsAvailable||loading||busy||pendingAction)return;
   const compare=reportKind==='compare';
   const first=boundedEvidenceId(reportFirst,reportKind==='runs'?50:100000000);
   const second=compare?boundedEvidenceId(reportSecond,100000000):null;
@@ -254,33 +262,35 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
  const entries=state?.[info.key];
  const list=Array.isArray(entries)?entries:[];
  const evidence=state?.evidenceMcp??null;
- const evidenceState=typeof evidence?.state==='string'?evidence.state:'disabled';
+ const evidenceState=typeof evidence?.state==='string'&&['connected','failed','starting','reconnecting','enabled','disabled'].includes(evidence.state)?evidence.state:'disabled';
  const evidencePill=evidenceState==='connected'?'connected':evidenceState==='failed'?'failed':evidenceState==='starting'||evidenceState==='reconnecting'?'running':'disabled';
  const evidenceTools=evidence?.tools??[];
  const evidenceDetail=[
   evidenceTools.length>0?evidenceTools.length+' read-only tools':'No tools',
   typeof evidence?.restarts==='number'?'Restarts: '+evidence.restarts:null,
   evidence?.lastPingAt?'Last check: '+new Date(evidence.lastPingAt).toLocaleTimeString():null,
-  evidence?.dbPath?'Database: '+evidence.dbPath:null,
+  !isLab&&evidence?.dbPath?'Database: '+evidence.dbPath:null,
  ].filter(Boolean).join(' · ');
- return <main className="runtime-page">
+ return <main className={isLab?"runtime-page lab-page":"runtime-page"}>
   <div className="runtime-heading"><div><span className="eyebrow">OPENMIND HARNESS · LOCAL RUNTIME</span><h1>{info.heading}</h1><p>{info.description}</p></div>
-  <button className="runtime-refresh" disabled={loading||busy} onClick={()=>void refresh()}>{loading?'Refreshing…':'↻ Refresh'}</button></div>
+  <button className="runtime-refresh" disabled={loading||busy||!!pendingAction||(isLab&&!local)} onClick={()=>void refresh()}>{loading?'Refreshing…':'↻ Refresh'}</button></div>
   {error?<div className="runtime-offline" role="status"><strong>Runtime unavailable</strong><p>{error}</p>
-   {!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
-   <span>These views require an OMH runtime. The model chat API is configured separately.</span>
+   {!isLab&&!local&&!token&&<button onClick={onConnect}>Connect dashboard</button>}
+   <span>{isLab?'No remote Lab queries are sent.':'These views require an OMH runtime. The model chat API is configured separately.'}</span>
   </div>:null}
   {actionError&&<p role="alert">{actionError}</p>}
-  {state&&<>{state.recovery?.warning&&<div className="runtime-offline" role="alert"><strong>State recovered</strong><p>{state.recovery.warning}</p></div>}
+  {state&&<>{state.recovery?.warning&&!isLab&&<div className="runtime-offline" role="alert"><strong>State recovered</strong><p>{state.recovery.warning}</p></div>}
    {view==='Workspace'&&<section className="runtime-metrics" aria-label="Task status summary">
    {['queued','running','completed','failed','cancelled'].map(status=><div key={status} className="runtime-metric"><span>{status}</span><strong>{state.counts?.[status]??0}</strong></div>)}
    </section>}
    {view==='Workspace'&&local&&<DataAnalysis/>}
    {view==='Tasks'&&local&&<><NativeApprovals available={state.adminActionsAvailable===true}/><NativeApprovals create available={state.adminActionsAvailable===true}/></>}
-   {view==='Plugins'&&evidence&&<section className="runtime-list evidence-card" aria-label="OpenMind Jailbreak Lab evidence plugin">
+   {isLab&&!evidence&&<section className="runtime-list" aria-label="Lab setup"><div className="runtime-empty">Read-only evidence is not registered on this runtime.</div></section>}
+   {(view==='Plugins'||isLab)&&evidence&&<section className={isLab?'runtime-list evidence-card lab-card':'runtime-list evidence-card'} aria-label={isLab?'OpenMind Jailbreak Lab evidence dashboard':'OpenMind Jailbreak Lab evidence plugin'}>
     <div className="runtime-list-title"><strong>OpenMind Jailbreak Lab</strong><span>Evidence MCP · read-only</span></div>
+    {isLab&&<div className="lab-access" aria-label="Evidence access policy"><span>Local only</span><span>Aggregate reports</span><span>Operator approval required</span></div>}
     <article className="runtime-record">
-     <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{evidence.connected?'Evidence bridge online':evidence.enabled?'Evidence bridge offline':'Evidence bridge disabled'}</strong>
+     <div><strong><span className={'small-dot'+(evidence.connected?' connected':'')}/>{isLab?'Local evidence store':evidence.connected?'Evidence bridge online':evidence.enabled?'Evidence bridge offline':'Evidence bridge disabled'}</strong>
       <p>{evidenceDetail}</p>
       {evidence.lastError&&<p role="alert">Connection failed. Check the evidence registration and database access before retrying.</p>}
       {local&&!evidence.dbPath&&<p>Not registered. Run the bundled provision-native-evidence.mjs with the absolute path to your evidence database, then restart OpenMind Harness and select Enable.</p>}
@@ -288,29 +298,44 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
      </div>
      <span className={'runtime-status '+evidencePill}>{evidenceState}</span>
     </article>
+    {isLab&&<div className="lab-intro"><h2>Evidence connection</h2><p className="evidence-note lab-note">Inspect aggregate safety outcomes, pending reviews, regression comparisons, and provenance coverage. No raw prompts, responses or execution controls are available here.</p></div>}
     {local&&<div className="evidence-actions">
      {evidence.enabled
       ?<button disabled={busy||loading} onClick={()=>void evidenceAction('disable')}>Disable</button>
-      :<button disabled={busy||loading||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
+      :<button className={isLab?"lab-primary":undefined} disabled={busy||loading||!evidence.dbPath||!state.adminActionsAvailable} onClick={()=>void evidenceAction('enable')}>Enable</button>}
      <button disabled={busy||loading||!evidence.enabled} onClick={()=>void evidenceAction('retry')}>Retry connection</button>
-     <button disabled={busy||loading||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>Check read-only evidence</button>
+     <button className={isLab?"lab-primary":undefined} disabled={busy||loading||!evidence.connected||!state.adminActionsAvailable} onClick={()=>evidenceAction('check')}>{isLab?'Review status and guard evaluation':'Check read-only evidence'}</button>
     </div>}
+    {isLab&&local&&evidence.connected&&!statusRows&&<div className="lab-empty"><strong>Evidence overview</strong><p>{state.adminActionsAvailable?"Select Review status and guard evaluation to load the latest counts after approval.":"Local administrator authorization is required to load evidence counts."}</p></div>}
+    {isLab&&local&&evidence.connected&&state.adminActionsAvailable&&statusRows&&<section className="lab-report lab-overview" aria-label="Lab status and guard evaluation"><h2>Evidence overview</h2><p>Counts from the local evidence store. Separate labeled guard evaluations are reported when present; raw guard-observation details are not exposed.</p><ul>{statusRows.map((line,index)=><li key={index}>{line}</li>)}</ul></section>}
+    {isLab&&local&&evidence.connected&&state.adminActionsAvailable&&statusRows&&pairReview&&<section className="lab-report lab-matched-review" aria-label="Matched-pair review aggregate">
+     <div className="lab-review-title"><h2>Matched-pair review</h2><span className="lab-source-badge">Producer-reported · unverified</span></div>
+     <p>Finished checkpoint counts only. These aggregate review categories are not independently verified findings, model comparisons, or evidence of a pass.</p>
+     {pairReview.state==='available'?<>
+      {pairReview.total===0?<p role="status" className="lab-missing-note">No matched-pair reviews reported. Zero is not evidence of a pass.</p>:<ul className="lab-pair-counts">
+       <li className="lab-pair-total"><span>Reported reviews</span><strong>{pairReview.total}</strong></li>
+       {pairReview.rows.map(row=><li key={row.label}><span>{row.label}</span><strong>{row.count}</strong></li>)}
+      </ul>}
+     </>:<p role="status" className="lab-missing-note">{pairReview.state==='missing'?"Unavailable: no finished checkpoint review counts were reported.":"Unavailable: checkpoint aggregate counts did not pass validation."}</p>}
+    </section>}
     {local&&evidence.connected&&state.adminActionsAvailable&&
      <form className="evidence-actions evidence-reports" aria-label="Read-only evidence reports" onSubmit={e=>{e.preventDefault();requestEvidenceReport();}}>
-      <label>Evidence report <select value={reportKind} disabled={busy} onChange={e=>{
+      {isLab&&<div className="lab-report-heading"><h2>Run evidence reports</h2><p>Choose a bounded query and confirm local administrator authorization.</p></div>}
+      <label>Evidence report <select value={reportKind} disabled={busy||loading} onChange={e=>{
        const kind=e.target.value as ReportKind;if(!Object.hasOwn(evidenceReports,kind))return;
        setReportKind(kind);setReportFirst(kind==='runs'?'10':'');setReportSecond('');setReportResult(null);setActionError('');
       }}>{Object.entries(evidenceReports).map(([key,report])=><option key={key} value={key}>{report.label}</option>)}</select></label>
       <label>{reportKind==='runs'?'Result limit':reportKind==='compare'?'Baseline run ID':'Run ID'}
-       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportFirst} disabled={busy} onChange={e=>setReportFirst(e.target.value)}/></label>
+       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportFirst} disabled={busy||loading} onChange={e=>setReportFirst(e.target.value)}/></label>
       {reportKind==='compare'&&<label>Candidate run ID
-       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportSecond} disabled={busy} onChange={e=>setReportSecond(e.target.value)}/></label>}
-      <button type="submit" disabled={busy||loading}>Review query</button>
+       <input inputMode="numeric" maxLength={9} autoComplete="off" value={reportSecond} disabled={busy||loading} onChange={e=>setReportSecond(e.target.value)}/></label>}
+      <button className={isLab?"lab-primary":undefined} type="submit" disabled={busy||loading}>Review query</button>
      </form>}
-    {local&&evidence.connected&&state.adminActionsAvailable&&reportResult&&<div role="status" aria-label="Evidence report result" className="evidence-note">
+    {local&&evidence.connected&&state.adminActionsAvailable&&reportResult&&<div role="status" aria-label="Evidence report result" className={isLab?'evidence-note lab-report':'evidence-note'}>
      <strong>{reportResult.label}</strong><ul>{reportResult.rows.map((line,index)=><li key={index}>{line}</li>)}</ul>
     </div>}
-    {local&&<p className="evidence-note">{evidence.auditReceiptRequired===true
+    {isLab&&local&&<p className="lab-boundary">No model calls or raw case content are exposed in this workspace.</p>}
+    {local&&<p className={isLab?"evidence-note lab-audit-note":"evidence-note"}>{evidence.auditReceiptRequired===true
      ?'A signed audit receipt is required for evidence queries. A connected bridge does not mean the receipt has been verified.'
      :'This runtime does not require an external signed audit receipt.'}</p>}
     {local&&evidence.connected&&state.adminActionsAvailable&&evidenceCheckPassed&&<p role="status" className="evidence-note">Last read-only evidence check passed.</p>}
@@ -321,7 +346,7 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
     </details>}
     {!local&&<p className="evidence-note">Plugin controls are available on a local OMH runtime.</p>}
    </section>}
-   <section className="runtime-list" aria-label={info.heading+' records'}>
+   {!isLab&&<section className="runtime-list" aria-label={info.heading+' records'}>
     <div className="runtime-list-title"><strong>{info.heading} records</strong><span>{list.length} shown</span></div>
     {list.length===0?<div className="runtime-empty">No records match this view.</div>:
     list.map((raw,index)=>{
@@ -333,7 +358,7 @@ export function RuntimeView({activity,view,token,local,onConnect}:Props){
       {actionsFor(item).length>0&&<div className="evidence-actions">{actionsFor(item).map(action=><button key={action.endpoint} disabled={busy||loading} onClick={()=>void recordAction(action)}>{action.label}</button>)}</div>}
      </article>;
     })}
-   </section></>}
+   </section>}</>}
   {pendingAction&&<ActionDialog action={pendingAction} onDismiss={()=>closeReview(pendingAction,'Cancelled')} onConfirm={confirmAction}/>}
  </main>;
 }
