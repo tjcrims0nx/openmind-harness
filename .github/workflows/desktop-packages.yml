@@ -13,10 +13,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: omh-mac-lab-native-review
+  group: omh-mac-composer-native-model-role-review
   cancel-in-progress: false
 jobs:
   mac-native:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-composer-native-mac-model-role-20270102' && github.run_attempt == '1' }}
     uses: ./.github/workflows/desktop-reviewed-macos.yml
     with:
       expected-commit: ${{ inputs.expected_commit }}
