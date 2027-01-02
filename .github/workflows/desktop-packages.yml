@@ -1,23 +1,63 @@
-name: OMH Desktop packages (Mac Lab native review only)
-on:
+name: "Mac file-selection qualification only (NO Harness acceptance)"
+'on':
   workflow_dispatch:
     inputs:
       expected_commit:
-        description: 'Exact approved review candidate commit SHA'
-        type: string
+        description: "Exact approved qualification candidate commit SHA"
         required: true
+        type: string
       expected_workflow_sha256:
-        description: 'Exact approved reusable Mac workflow SHA-256'
-        type: string
+        description: "Exact approved standalone qualification workflow SHA-256"
         required: true
+        type: string
+      expected_script_sha256:
+        description: "Exact approved standalone qualification script SHA-256"
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: omh-mac-lab-native-review
+  group: omh-mac-file-selection-qualification-only
   cancel-in-progress: false
 jobs:
-  mac-native:
-    uses: ./.github/workflows/desktop-reviewed-macos.yml
-    with:
-      expected-commit: ${{ inputs.expected_commit }}
-      expected-workflow-sha256: ${{ inputs.expected_workflow_sha256 }}
+  selection-qualification-only:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: "Exact standalone AppKit qualification only: no Harness, consent, or artifacts"
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EXPECTED_WORKFLOW: ${{ inputs.expected_workflow_sha256 }}
+          EXPECTED_SCRIPT: ${{ inputs.expected_script_sha256 }}
+          OMH_REPOSITORY_PRIVATE: ${{ toJSON(github.event.repository.private) }}
+          OMH_RUNNER_KIND: ${{ runner.environment }}
+          OMH_SELECTION_QUALIFICATION_ONLY: '1'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
+          test "$OMH_REPOSITORY_PRIVATE" = false
+          test "$GITHUB_REF" = refs/heads/review/mac-file-selection-qualification-20270102
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$OMH_RUNNER_KIND" = github-hosted
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          test "${ImageVersion:-}" = 20261215.0602.1
+          test "$(sw_vers -buildVersion)" = 24H241
+          test "$(xcodebuild -version 2>/dev/null)" = $'Xcode 16.4\nBuild version 16F6'
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_WORKFLOW" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$EXPECTED_SCRIPT" =~ ^[a-f0-9]{64}$ ]]
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD^)" = 017d5f3ca8d4fe5fd9c23c51c663144ac1e7e9e1
+          test "$(git rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" = 2
+          test "$(git diff --name-only HEAD^ HEAD | LC_ALL=C sort)" = $'.github/workflows/desktop-packages.yml\nscripts/mac-ui/selection-qualification-app.swift\nscripts/mac-ui/selection-qualification-result.py\nscripts/mac-ui/selection-qualification-result.test.py\nscripts/mac-ui/selection-qualification-ui.swift\nscripts/mac-ui/selection-qualification.sh'
+          printf '%s  %s\n' "$EXPECTED_WORKFLOW" .github/workflows/desktop-packages.yml | shasum -a 256 -c - >/dev/null
+          printf '%s  %s\n' "$EXPECTED_SCRIPT" scripts/mac-ui/selection-qualification.sh | shasum -a 256 -c - >/dev/null
+          bash scripts/mac-ui/selection-qualification.sh
