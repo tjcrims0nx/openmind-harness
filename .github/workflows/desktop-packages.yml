@@ -14,7 +14,7 @@ concurrency:
 jobs:
   native:
     name: Installed native win and read-only Lab
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-desktop-native-win-20270102' && github.run_attempt == '1' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/review/lab-composer-native-win-20270102' && github.run_attempt == '1' }}
     runs-on: windows-2022
     timeout-minutes: 55
     defaults:
@@ -28,8 +28,8 @@ jobs:
         test "$GITHUB_REPOSITORY" = tjcrims0nx/openmind-harness
         test "$GITHUB_EVENT_NAME" = workflow_dispatch
         test "$GITHUB_RUN_ATTEMPT" = 1
-        test "$GITHUB_REF" = refs/heads/review/lab-desktop-native-win-20270102
-        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-desktop-native-win-20270102'
+        test "$GITHUB_REF" = refs/heads/review/lab-composer-native-win-20270102
+        test "$GITHUB_WORKFLOW_REF" = 'tjcrims0nx/openmind-harness/.github/workflows/desktop-packages.yml@refs/heads/review/lab-composer-native-win-20270102'
         [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
         test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
         test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_COMMIT"
@@ -50,11 +50,11 @@ jobs:
       run: |
         set -euo pipefail
         test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT 04024073c8448d90d31468470b270b020451d701"
-        test "$(git rev-parse 'HEAD^{tree}')" != 821615d8ef3eecdf9c6b51caef353b38c920b9d5
-        test "$(git rev-parse 'HEAD^1^{tree}')" = 3d73ad0d2389b434d7a7fdc9050a60fd85299581
-        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
-        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 56bff0ab15d82439b50e2aaa0a7691ad6e4d158f
+        test "$(git rev-list --parents -n 1 HEAD)" = "$EXPECTED_COMMIT b65916afd42a917c892234339eba5a9c629ea70b"
+        test "$(git rev-parse 'HEAD^{tree}')" != 8e7ed5ac77d1261f8c72dce818d6ce3720eeb5f9
+        test "$(git rev-parse 'HEAD^1^{tree}')" = f9c1428ccab72784cd2ce30e8d1d1e3e06a971e8
+        test "$(git rev-parse 'HEAD^1:.github/workflows/desktop-packages.yml')" = 3f32af8f30205cdb6547cbeb7960839d76dcd879
+        test "$(git rev-parse 'HEAD:.github/workflows/desktop-packages.yml')" != 3f32af8f30205cdb6547cbeb7960839d76dcd879
         # Replace only this review workflow in a disposable index. The historical
         # blob is known from the approved platform parent; all other paths/modes
         # must match the exact reviewed source tree (no self-referential commit pin).
@@ -66,12 +66,12 @@ jobs:
           export GIT_INDEX_FILE="$tmp/index"
         fi
         git read-tree HEAD
-        git update-index --cacheinfo 100644,56bff0ab15d82439b50e2aaa0a7691ad6e4d158f,.github/workflows/desktop-packages.yml
-        test "$(git write-tree)" = 821615d8ef3eecdf9c6b51caef353b38c920b9d5
+        git update-index --cacheinfo 100644,3f32af8f30205cdb6547cbeb7960839d76dcd879,.github/workflows/desktop-packages.yml
+        test "$(git write-tree)" = 8e7ed5ac77d1261f8c72dce818d6ce3720eeb5f9
         unset GIT_INDEX_FILE
         git diff --name-only HEAD^ HEAD
         test -z "$(git status --porcelain --untracked-files=no)"
-        printf 'Verified approved win source tree: %s\n' 821615d8ef3eecdf9c6b51caef353b38c920b9d5
+        printf 'Verified approved win source tree: %s\n' 8e7ed5ac77d1261f8c72dce818d6ce3720eeb5f9
         git rev-parse 'HEAD^{tree}'
       env:
         EXPECTED_COMMIT: ${{ inputs.expected_commit }}
@@ -263,6 +263,9 @@ jobs:
         $env:OMH_TEST_OUTPUT = Join-Path $env:RUNNER_TEMP 'omh-installed-chat'
         node ../scripts/smoke-installed-openui-chat.cjs
         if ($LASTEXITCODE -ne 0) { throw 'Installed controlled chat/privacy failed' }
+        $chat = Get-Content -LiteralPath (Join-Path $env:OMH_TEST_OUTPUT 'result.json') -Raw | ConvertFrom-Json
+        if ($chat.commit -cne $env:OMH_TEST_COMMIT -or $chat.installerSha256 -cne $env:OMH_TEST_PACKAGE_SHA256 -or $chat.platform -cne 'win32' -or $chat.mode -cne 'fixture' -or $chat.controlledProvider -cne 'ollama') { throw 'Controlled chat receipt provenance mismatch' }
+        foreach ($flag in @('controlledReplyRendered','upstreamCancellationObserved','circularComposerVisualAndAccessible','attachmentMenuKeyboardFocus','modelPickerKeyboardFocus','circularStopObserved')) { if ($chat.$flag -isnot [bool] -or -not $chat.$flag) { throw "Missing installed composer assertion: $flag" } }
         node ../scripts/smoke-installed-python.cjs
         if ($LASTEXITCODE -ne 0) { throw 'Installed consent/worksheet failed' }
         node ../scripts/smoke-installed-personal-picker.cjs
@@ -323,10 +326,11 @@ jobs:
         expected={
           'platform':sys.argv[2],'commit':os.environ['GITHUB_SHA'],
           'packageSha256':os.environ['OMH_DESKTOP_PACKAGE_SHA256'],
-          'launches':3,'approvedUIQueries':6,'approvedRecoveryQuery':1,
+          'launches':3,'approvedUIQueries':7,'approvedRecoveryQuery':1,
           'unauthorizedQueryHttp403':4,'unauthorizedEnableHttp403':1,
           'unauthorizedEnableDirectHttp403':1,'unlistedQueryHttp400':1,
-          'cancelledDialogs':3,'cancelledInFlight':1,'auditEvents':26,
+          'cancelledDialogs':4,'cancelledInFlight':1,'auditEvents':29,
+          'headerRefreshes':1,'labReturnNavigation':1,'cancelledRetryDialogs':1,'confirmedRetries':1,'freshUIQueriesAfterRetry':1,'activityDisclosureToggles':2,
           'databaseUnchanged':True,'databaseIntegrity':True,'checkpointReviewVerified':True,
           'privacy':True,'labRendererProviderRequests':0,'labRendererForeignRequests':0,
           'ownedEvidenceChildrenExited':True,'verifiedPackagedResources':int(sys.argv[3])
@@ -337,7 +341,7 @@ jobs:
         assert type(e['verifiedFrontendFiles']) is int and e['verifiedFrontendFiles']>0
         assert re.fullmatch(r'[0-9a-f]{64}',e['frontendInventorySha256'])
         assert re.fullmatch(r'[0-9a-f]{64}',e['packageSha256'])
-        print('Verified installed Lab receipt:',e['platform'],e['verifiedPackagedResources'],'resources;',e['verifiedFrontendFiles'],'frontend files; checkpoint aggregate and 26 audit events verified')
+        print('Verified installed Lab receipt:',e['platform'],e['verifiedPackagedResources'],'resources;',e['verifiedFrontendFiles'],'frontend files; checkpoint aggregate and 29 audit events verified')
         '@ | & $env:OMJB_PYTHON - $labLog win32 11
         if ($LASTEXITCODE -ne 0) { throw 'Installed Lab receipt validation failed' }
         Remove-Item Env:NODE_PATH
