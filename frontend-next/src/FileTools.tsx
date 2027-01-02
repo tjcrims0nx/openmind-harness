@@ -137,7 +137,7 @@ export function FileTools({files,onFiles,disabled,onLoading,onError}:Props){
  },[open]);
  function selected(input:HTMLInputElement){const items=Array.from(input.files??[]);input.value='';void pick(items);}
  return <><button ref={button} type="button" className="add-file" aria-label="Add photos or files" aria-expanded={open} title="Add photos or files"
-  disabled={disabled||reading.current} onClick={()=>setOpen(!open)}>+</button>
+  disabled={disabled||reading.current} onClick={()=>setOpen(!open)}><svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
   {open&&createPortal(<div ref={panel} className="file-menu" role="group" aria-label="Add attachments">
    {(Object.keys(icons) as (keyof typeof icons)[]).map(label=><button key={label} type="button" onClick={()=>{
     setOpen(false);button.current?.focus();
